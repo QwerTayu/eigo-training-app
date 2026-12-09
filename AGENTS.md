@@ -51,7 +51,7 @@
 
 | 場所 | 中身 |
 |---|---|
-| `src/domain` | メニュー・記録・今日の値・カード・難しさ・文法・仕事・録音・設定の型と純粋な関数。見本のメニューと設定 |
+| `src/domain` | メニュー・記録・記録に付ける教材・今日の値・カード・難しさ・文法・仕事・録音・設定の型と純粋な関数。見本のメニューと設定 |
 | `src/worker` | Worker の入口、`/api` の経路、Access の確かめ、設定、Durable Object |
 | `src/worker/testing` | テストと手元が使う、Access の代わり、Worker の起動、偽の LLM と偽の whisper、テストの録音 |
 | `src/web` | 画面、マニフェスト、アイコン、`_headers` |

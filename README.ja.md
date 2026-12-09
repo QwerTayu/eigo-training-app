@@ -2,7 +2,7 @@
 
 [English README](README.md)
 
-英語を話す練習のための、自分用の PWA。iPhone のホーム画面から開く。「今日」の画面に今日の練習のメニューが並び、分と回を記録でき、今日の分数・続いた日数・今週の回数が出る。「カード」の画面には、暮らしや仕事の場面の日本語の文が出る。英語で口に出してからめくって確かめ、「言えた」か「もう一度」を押す。カードの文は LLM がまとめて作り、いつまた出すかは間隔反復で決める。「録音」の画面では、お題について話すのを録る。Workers AI が録音を文字にし、アプリが 1 分あたりの語数と沈黙を数え、LLM が話した英語を添削する。「記録」の画面には、測る録音の数の移り変わりと、直近 4 週の毎日の分数が出る。Cloudflare の Worker 1 つが画面と API を出し、誰が開けるかは Cloudflare Access が決める。
+英語を話す練習のための、自分用の PWA。iPhone のホーム画面から開く。「今日」の画面に今日の練習のメニューと、今日の分数・続いた日数・今週の回数が出る。練習を押すと、することを書いたシートが開き、終わったらそこで分か回を記録し、使った教材の URL を付け、今日の記録を 1 つずつ戻せる。「カード」の画面には、暮らしや仕事の場面の日本語の文が出る。英語で口に出してからめくって確かめ、「言えた」か「もう一度」を押す。カードの文は LLM がまとめて作り、いつまた出すかは間隔反復で決める。「録音」の画面では、お題について話すのを録る。Workers AI が録音を文字にし、アプリが 1 分あたりの語数と沈黙を数え、LLM が話した英語を添削する。「記録」の画面には、測る録音の数の移り変わりと、直近 4 週の毎日の分数と、記録に付けた教材が出る。Cloudflare の Worker 1 つが画面と API を出し、誰が開けるかは Cloudflare Access が決める。
 
 作るときの決まりは `AGENTS.md`、見た目の決まりは [DESIGN.md](DESIGN.md)。
 
@@ -78,18 +78,34 @@ secret は `ANTHROPIC_API_KEY` だけを使う。workers.dev とプレビュー�
 
 ## メニューの形
 
-メニューは、設定の画面の「練習のメニュー」で変える。API で送るときは、並べた順に出る JSON の配列にする。毎日の練習は分で数える。毎週の練習は回で数え、`max` が要る。`optional` の練習は、毎日の目標に入らない。見本は [src/domain/sample-menu.json](src/domain/sample-menu.json)。
+メニューは、設定の画面の「練習のメニュー」で変える。API で送るときは、並べた順に出る JSON の配列にする。毎日の練習は分で数える。毎週の練習は回で数え、`max` が要る。`optional` の練習は、毎日の目標に入らない。`steps` はすることで、80 文字までの行を 8 行まで書け、練習のシートに番号を付けて出る。`takesSource: true` の練習のシートには、教材の URL とメモの欄が出る。`steps` も `takesSource` もない練習は、することがなく、URL の欄も出ない。見本は [src/domain/sample-menu.json](src/domain/sample-menu.json)。
 
 ```json
 [
-	{ "id": "shadowing", "label": "シャドーイング", "cadence": "daily", "target": { "kind": "minutes", "min": 10 } },
+	{
+		"id": "shadowing",
+		"label": "シャドーイング",
+		"cadence": "daily",
+		"target": { "kind": "minutes", "min": 10 },
+		"steps": ["音声を 1 回、聞くだけで流す", "文字を見ながら、少し遅れて声を重ねる"],
+		"takesSource": true
+	},
 	{ "id": "talk", "label": "英語で人と話す", "cadence": "weekly", "target": { "kind": "times", "min": 1, "max": 2 } }
 ]
 ```
 
 `id` には英小文字・数字・`-` を使う。メニューを入れ替えても、同じ練習には同じ `id` を使う。前の記録がそのまま数えられる。設定の画面で足した練習には、画面が乱数で `id` を付け、あとから変えさせない。名前や目標を変えても同じ練習のまま。練習を消しても前の記録は消えず、その日の分数と「記録」の画面の分数に入ったまま。
 
-毎日の練習には `"activity": "cards"` か `"activity": "recording"` を書ける。その画面で練習した分は、その練習に記録される。カードの画面はカードを出している間を、録音の画面は 1 回目を録り始めてから画面を離れるまでを数える。カードの画面と結び付いた練習が次にすることなら、「今日」の画面の下のボタンがカードの画面を開く。1 つの画面と結び付けられる練習は 1 つまで。設定の画面では、「画面と結び付ける練習」で選ぶ。
+毎日の練習には `"activity": "cards"` か `"activity": "recording"` を書ける。その画面で練習した分は、その練習に記録される。カードの画面はカードを出している間を、録音の画面は 1 回目を録り始めてから画面を離れるまでを数える。次にする練習がカードか録音の画面と結び付いていれば、「今日」の画面の下のボタンがその画面を開く。ほかの練習なら、その練習のシートを開く。1 つの画面と結び付けられる練習は 1 つまで。設定の画面では、「画面と結び付ける練習」で選ぶ。
+
+## 練習のシート
+
+「今日」の画面で練習を押しても、すぐには記録しない。その練習の進みと、することと、記録のボタンを並べたシートが開く。
+
+- 毎日の練習は、下の分数の 5 分前から 5 分ずつ 4 つの分数から選べ、初めは下の分数を選んである。「終わった、10 分を記録」で、選んだ分を記録する。毎週の練習は 1 回を記録する。
+- カードか録音の画面と結び付いた練習は、「〇〇の画面で始める」を先に置く。記録のボタンは、その画面を使わずに分を記録する。
+- 「今日の記録を 1 つ戻す」は、その練習の今日のいちばん新しい記録を消す。もう一度押すと、その前の記録を消す。その練習に今日の記録があるときだけ出る。
+- `takesSource` の練習は、URL の欄と、クリップボードを読む「貼り付け」と、URL を書くと出るメモの欄を出す。URL は `http://` か `https://` で始まるものだけ。アプリはそのページも題も取りに行かない。同じ URL を前にも記録していれば、いちばん新しい日を出す。URL を書いてからシートで録音の画面を始めると、その画面から送る録音に URL が付き、画面を離れるときに記録する分に URL とメモが付く。録音の結果に URL が出る。「記録」の画面には、URL を付けた記録が新しい順に並ぶ。
 
 ## カード
 
@@ -166,23 +182,25 @@ await fetch("/api/settings", {
 | メソッド | 経路 | 本文 | 答え |
 |---|---|---|---|
 | `GET` | `/api/today` | | 今日の画面の値 |
-| `POST` | `/api/log` | `{"itemId": "shadowing", "amount": 10}` | 今日の画面の値 |
+| `POST` | `/api/log` | `{"itemId": "shadowing", "amount": 10}`、教材を付けるときは `"source": {"url": "https://example.com/a", "memo": "..."}` も | 今日の画面の値 |
 | `POST` | `/api/log/undo` | `{"entryId": 12}` | 今日の画面の値 |
 | `GET` | `/api/menu` | | メニュー |
 | `PUT` | `/api/menu` | メニュー | メニュー |
+| `GET` | `/api/sources` | | URL を付けた新しい記録 100 件。URL・メモ・日・練習とその今の名前 |
+| `GET` | `/api/sources?url=https%3A%2F%2Fexample.com%2Fa` | | その URL を付けた記録。新しい順 |
 | `GET` | `/api/cards/session` | | 今日のカード（残り、今日言えた数、いちばん新しい仕事） |
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` か `{"result": "again"}` | 今日のカード |
 | `POST` | `/api/cards/generate` | `{}` か `{"replaceUnseen": true}` | 仕事（`202`） |
 | `GET` | `/api/jobs/:id` | | 仕事 |
 | `GET` | `/api/recordings` | | お題、新しい録音 5 つ、録音の画面が記録する練習 |
-| `POST` | `/api/recordings?topic=town` | 録音（`audio/wav`、16 kHz・モノラル・16 ビット、1 秒から 3 分） | 録音とその仕事（`202`） |
+| `POST` | `/api/recordings?topic=town`、教材を付けるときは `&source=https%3A%2F%2Fexample.com%2Fa` も | 録音（`audio/wav`、16 kHz・モノラル・16 ビット、1 秒から 3 分） | 録音とその仕事（`202`） |
 | `GET` | `/api/recordings/:id` | | 録音、いちばん新しい仕事、測る録音の何回目か、前の録音の数 |
 | `POST` | `/api/recordings/:id/retry` | `{}` | 録音とその仕事（`202`） |
 | `GET` | `/api/history` | | 直近 28 日の分数、毎日の目標、お題ごとの測る録音 |
 | `GET` | `/api/settings` | | 設定 |
 | `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...], "level": "easy", "unit": null}` | 設定 |
 
-`amount` は、毎日の練習なら分、毎週の練習なら回。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`replaceUnseen` を付けると、並べる前に、まだ一度も答えていないカードを消す。終わっていない仕事を返すときは消さない。`PUT /api/settings` の `level` は `easy`・`normal`・`hard`、`unit` は `src/domain/grammar.ts` の文法の id か `null`。どちらもない設定は、`easy` と `null` として読む。`POST /api/recordings/:id/retry` は、その録音のいちばん新しい仕事が失敗していなければ、何もしない。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
+`amount` は、毎日の練習なら分、毎週の練習なら回。`source` の URL は `http://` か `https://` で始まるものだけで、URL の形に直して残すので、`https://Example.com/a` と `https://example.com/a` は同じ教材になる。メモはなくてよく、200 文字まで。今日の画面の値には、練習ごとに今日の最後の記録 `lastEntry`（`id` と `amount`）が入る。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`replaceUnseen` を付けると、並べる前に、まだ一度も答えていないカードを消す。終わっていない仕事を返すときは消さない。`PUT /api/settings` の `level` は `easy`・`normal`・`hard`、`unit` は `src/domain/grammar.ts` の文法の id か `null`。どちらもない設定は、`easy` と `null` として読む。`POST /api/recordings/:id/retry` は、その録音のいちばん新しい仕事が失敗していなければ、何もしない。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
 
 ## ライセンス
 

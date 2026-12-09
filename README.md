@@ -2,7 +2,7 @@
 
 [日本語版 README](README.ja.md)
 
-A personal PWA for English speaking practice. You open it from the iPhone home screen. The 今日 (today) screen shows today's practice menu, lets you log minutes and counts, and shows today's minutes, your streak and this week's counts. The カード (cards) screen shows a Japanese sentence for a scene from daily life or work; you say it in English, flip the card to check, and mark it 言えた (said it) or もう一度 (again). An LLM writes the cards in batches, and spaced repetition decides when each card comes back. The 録音 (recording) screen records you talking about a topic. Workers AI turns the recording into text, the app counts words per minute and pauses, and an LLM corrects what you said. The 記録 (history) screen charts those numbers over your measured recordings, and your daily minutes over the last four weeks. One Cloudflare Worker serves the app and its API, and Cloudflare Access decides who may open it.
+A personal PWA for English speaking practice. You open it from the iPhone home screen. The 今日 (today) screen shows today's practice menu, today's minutes, your streak and this week's counts. Tapping a practice opens a sheet that says what to do for it; when you finish, you log the minutes or the count there, attach the URL of the material you used, and undo today's logs one at a time. The カード (cards) screen shows a Japanese sentence for a scene from daily life or work; you say it in English, flip the card to check, and mark it 言えた (said it) or もう一度 (again). An LLM writes the cards in batches, and spaced repetition decides when each card comes back. The 録音 (recording) screen records you talking about a topic. Workers AI turns the recording into text, the app counts words per minute and pauses, and an LLM corrects what you said. The 記録 (history) screen charts those numbers over your measured recordings and your daily minutes over the last four weeks, and lists the materials you attached to your logs. One Cloudflare Worker serves the app and its API, and Cloudflare Access decides who may open it.
 
 The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.md](DESIGN.md).
 
@@ -78,18 +78,34 @@ The only secret is `ANTHROPIC_API_KEY`. `workers_dev` and `preview_urls` stay `f
 
 ## Menu format
 
-The 練習のメニュー section of the settings screen edits the menu. Through the API, the menu is an ordered JSON list. A daily item counts minutes. A weekly item counts times and needs a `max`. `optional` items are left out of the daily goal. The sample is in [src/domain/sample-menu.json](src/domain/sample-menu.json).
+The 練習のメニュー section of the settings screen edits the menu. Through the API, the menu is an ordered JSON list. A daily item counts minutes. A weekly item counts times and needs a `max`. `optional` items are left out of the daily goal. `steps` lists what to do, up to 8 lines of 80 characters, and the item's sheet numbers them. `takesSource: true` adds a field for the material's URL and a memo to the item's sheet. Items without `steps` or `takesSource` read as having no steps and no URL field. The sample is in [src/domain/sample-menu.json](src/domain/sample-menu.json).
 
 ```json
 [
-	{ "id": "shadowing", "label": "シャドーイング", "cadence": "daily", "target": { "kind": "minutes", "min": 10 } },
+	{
+		"id": "shadowing",
+		"label": "シャドーイング",
+		"cadence": "daily",
+		"target": { "kind": "minutes", "min": 10 },
+		"steps": ["音声を 1 回、聞くだけで流す", "文字を見ながら、少し遅れて声を重ねる"],
+		"takesSource": true
+	},
 	{ "id": "talk", "label": "英語で人と話す", "cadence": "weekly", "target": { "kind": "times", "min": 1, "max": 2 } }
 ]
 ```
 
 An `id` uses lower-case letters, digits and `-`. Keep the same `id` for the same practice when you replace the menu, so that the old logs still count. The settings screen gives an item it adds a random `id` and never lets you change it, so renaming an item or changing its target keeps it the same practice. Deleting an item keeps its old logs, and they still count toward that day's minutes and the 記録 screen.
 
-A daily item can carry `"activity": "cards"` or `"activity": "recording"`. That screen then logs the minutes you spend on it to that item. The cards screen counts while it shows a card. The recording screen counts from your first recording until you leave the screen. When the item linked to the cards screen is the next one to do, the button at the bottom of the 今日 screen opens the cards screen. Each screen links to one item at most. On the settings screen, choose the link under 画面と結び付ける練習.
+A daily item can carry `"activity": "cards"` or `"activity": "recording"`. That screen then logs the minutes you spend on it to that item. The cards screen counts while it shows a card. The recording screen counts from your first recording until you leave the screen. When the next item to do is linked to the cards or the recording screen, the button at the bottom of the 今日 screen opens that screen. For any other item, it opens the item's sheet. Each screen links to one item at most. On the settings screen, choose the link under 画面と結び付ける練習.
+
+## Practice sheet
+
+Tapping a practice on the 今日 screen does not log it. It opens a sheet with the item's progress, its steps, and the buttons to log it.
+
+- A daily item offers four amounts around its lower target, 5 minutes apart, with the target chosen. 終わった、10 分を記録 logs the chosen minutes. A weekly item logs 1 回 (one time).
+- An item linked to the cards or the recording screen puts 〇〇の画面で始める first. Its log button logs the minutes without that screen.
+- 今日の記録を 1 つ戻す removes the newest log of that item today. Press it again to remove the one before. It shows only while the item has a log today.
+- An item with `takesSource` shows a URL field, a 貼り付け (paste) button that reads the clipboard, and a memo field once the URL is written. The URL must start with `http://` or `https://`. The app does not fetch the page or its title. When you have logged the same URL before, the sheet shows the latest day. When you start the recording screen from the sheet with a URL, each recording you send from that screen carries the URL, and the minutes it logs when you leave carry the URL and the memo. The recording's result shows the URL. The 記録 screen lists the logs with a URL, newest first.
 
 ## Cards
 
@@ -166,23 +182,25 @@ Every route sits behind Access in production. Every answer is JSON.
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | `GET` | `/api/today` | | Today's view |
-| `POST` | `/api/log` | `{"itemId": "shadowing", "amount": 10}` | Today's view |
+| `POST` | `/api/log` | `{"itemId": "shadowing", "amount": 10}`, or with `"source": {"url": "https://example.com/a", "memo": "..."}` | Today's view |
 | `POST` | `/api/log/undo` | `{"entryId": 12}` | Today's view |
 | `GET` | `/api/menu` | | The menu |
 | `PUT` | `/api/menu` | The menu | The menu |
+| `GET` | `/api/sources` | | The newest 100 logs with a URL: the URL, the memo, the day, the item and its current label |
+| `GET` | `/api/sources?url=https%3A%2F%2Fexample.com%2Fa` | | The logs with that URL, newest first |
 | `GET` | `/api/cards/session` | | Today's cards: the queue, how many you said today, the latest job |
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` or `{"result": "again"}` | Today's cards |
 | `POST` | `/api/cards/generate` | `{}` or `{"replaceUnseen": true}` | The job, with `202` |
 | `GET` | `/api/jobs/:id` | | The job |
 | `GET` | `/api/recordings` | | The topics, the 5 newest recordings, and the menu item the screen logs to |
-| `POST` | `/api/recordings?topic=town` | The recording as `audio/wav`, 16 kHz mono 16-bit, 1 second to 3 minutes | The recording and its job, with `202` |
+| `POST` | `/api/recordings?topic=town`, optionally `&source=https%3A%2F%2Fexample.com%2Fa` | The recording as `audio/wav`, 16 kHz mono 16-bit, 1 second to 3 minutes | The recording and its job, with `202` |
 | `GET` | `/api/recordings/:id` | | The recording, its latest job, its count among measured recordings, and the previous recording's numbers |
 | `POST` | `/api/recordings/:id/retry` | `{}` | The recording and its job, with `202` |
 | `GET` | `/api/history` | | Minutes for each of the last 28 days, the daily goal, and the measured recordings for each topic |
 | `GET` | `/api/settings` | | The settings |
 | `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...], "level": "easy", "unit": null}` | The settings |
 
-`amount` is minutes for a daily item and times for a weekly item. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/cards/generate` returns the unfinished job instead when there is one. With `replaceUnseen`, it first deletes the cards you have never answered, unless it returns an unfinished job. In `PUT /api/settings`, `level` is `easy`, `normal` or `hard`, and `unit` is a grammar id from `src/domain/grammar.ts` or `null`. Settings without them read as `easy` and `null`. `POST /api/recordings/:id/retry` does nothing when the latest job of that recording has not failed. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
+`amount` is minutes for a daily item and times for a weekly item. A `source` URL must start with `http://` or `https://` and is kept in its normalized form, so `https://Example.com/a` and `https://example.com/a` are the same material. The memo is optional, up to 200 characters. Today's view gives each item its `lastEntry` today, with its `id` and `amount`. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/cards/generate` returns the unfinished job instead when there is one. With `replaceUnseen`, it first deletes the cards you have never answered, unless it returns an unfinished job. In `PUT /api/settings`, `level` is `easy`, `normal` or `hard`, and `unit` is a grammar id from `src/domain/grammar.ts` or `null`. Settings without them read as `easy` and `null`. `POST /api/recordings/:id/retry` does nothing when the latest job of that recording has not failed. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
 
 ## Licence
 
