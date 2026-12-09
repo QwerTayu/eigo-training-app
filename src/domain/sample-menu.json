@@ -1,0 +1,12 @@
+[
+  { "id": "shadowing", "label": "シャドーイング", "cadence": "daily", "target": { "kind": "minutes", "min": 10 } },
+  { "id": "ja-to-en", "label": "日本語を見て英語で言う", "cadence": "daily", "target": { "kind": "minutes", "min": 10 } },
+  {
+    "id": "record-review",
+    "label": "録音して添削",
+    "cadence": "daily",
+    "target": { "kind": "minutes", "min": 5, "max": 30 },
+    "optional": true
+  },
+  { "id": "talk", "label": "英語で人と話す", "cadence": "weekly", "target": { "kind": "times", "min": 1, "max": 2 } }
+]
