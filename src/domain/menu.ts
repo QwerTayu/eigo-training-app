@@ -46,8 +46,8 @@ export type Menu = readonly PracticeItem[];
 
 /** 記録 1 件で足せる量の上限。 */
 export const MAX_AMOUNT = 600;
-const MAX_ITEMS = 30;
-const MAX_LABEL = 40;
+export const MAX_ITEMS = 30;
+export const MAX_LABEL = 40;
 export const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 /** 届いたメニューを確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。 */

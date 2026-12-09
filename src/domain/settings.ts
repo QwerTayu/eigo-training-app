@@ -52,10 +52,10 @@ export const DEFAULT_SETTINGS: Settings = {
   unit: null,
 };
 
-const MAX_SCENES = 20;
-const MAX_SCENE = 30;
-const MAX_TOPICS = 12;
-const MAX_TOPIC = 40;
+export const MAX_SCENES = 20;
+export const MAX_SCENE = 30;
+export const MAX_TOPICS = 12;
+export const MAX_TOPIC = 40;
 
 /**
  * 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。

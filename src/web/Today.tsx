@@ -112,6 +112,9 @@ function Sheet({ view, busy, onLog }: { view: TodayView; busy: boolean; onLog: (
           <h1>今日の練習</h1>
         </div>
         <Streak days={view.streak} />
+        <a class="text-button settings-button" href="#today/settings">
+          設定
+        </a>
       </header>
 
       <section class="minutes" aria-label="今日の分数">

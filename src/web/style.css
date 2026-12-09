@@ -109,6 +109,11 @@ a:focus-visible {
   gap: 12px;
 }
 
+/* 見出しの文字は左に、ステッカーと「設定」は右の端に寄せる。 */
+.masthead > :first-child {
+  flex-grow: 1;
+}
+
 .masthead p {
   margin: 0 0 4px;
   font-size: 15px;
@@ -1478,6 +1483,294 @@ h1 {
 
 .toast button:focus-visible {
   outline-color: var(--card);
+}
+
+/* 設定の画面。欄ごとに見出しと保存のボタンを持ち、欄の間を線で区切る。 */
+.settings > .settings-group + .settings-group {
+  margin-top: 12px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+
+.settings > .settings-group > h2 {
+  font-size: 22px;
+}
+
+.settings-sub {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-sub h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* 書き換える行。押すものではないので、厚みを付けない。 */
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field-label {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* iPhone の Safari が拡大しないよう、入力欄の文字は 16px 以上にする。 */
+.text {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.text:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.text[aria-invalid="true"] {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.problem {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* 2 つか 3 つから 1 つを選ぶ。選んだものは墨の地にする。 */
+.segments {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--paper2);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+
+.segments label {
+  position: relative;
+  min-height: 44px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--muted);
+  text-align: center;
+  cursor: pointer;
+}
+
+.segments label:has(input:checked) {
+  background: var(--ink);
+  color: var(--card);
+}
+
+.segments label:has(input:focus-visible) {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* 録り方の選びと、動かす・消すボタンを 1 行に並べる。消す前の確かめは、次の行に広げる。 */
+.row-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.row-line .segments {
+  flex: 1 1 150px;
+}
+
+.row-line .confirm {
+  flex-basis: 100%;
+}
+
+/* 動かす・消すボタン。地を付けない --blue の文字にし、行の右の端に寄せる。 */
+.row-tools {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-right: -10px;
+}
+
+.tool {
+  min-width: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tool[aria-disabled="true"] {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+.settings .plain[aria-disabled="true"] {
+  --lift: 1px;
+  color: var(--muted);
+  cursor: default;
+}
+
+/* 場面は 1 行に、入力欄と「消す」を並べる。 */
+.scene-row {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.scene-row .field {
+  flex: 1 1 200px;
+}
+
+.scene-row .tool {
+  min-height: 48px;
+}
+
+.scene-row .confirm {
+  flex-basis: 100%;
+}
+
+/* 練習は、見出しを押すと開く。 */
+.item-row {
+  padding: 0;
+  gap: 0;
+}
+
+.item-row summary {
+  min-height: 60px;
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  list-style: none;
+  border-radius: 16px;
+  cursor: pointer;
+}
+
+.item-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.item-row summary:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.item-row summary .item-text,
+.link-row .item-text {
+  flex-grow: 1;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+
+.item-row details[open] > summary .chevron {
+  transform: rotate(90deg);
+}
+
+.item-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--rule);
+}
+
+.range {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.add-row {
+  align-self: flex-start;
+}
+
+/* 保存。変えたところがあるときだけ押せ、押せる「保存する」は墨の地にする。 */
+.save-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.save-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.save:not([aria-disabled="true"]) {
+  background: var(--ink);
+  color: var(--card);
+}
+
+/* ほかの画面の設定へ進む行。 */
+.link-row {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.plain {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.text-button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 
 @keyframes rise {

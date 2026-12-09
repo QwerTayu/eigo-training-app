@@ -1,5 +1,6 @@
 import type { CardId, CardSession, ReviewResult } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
+import type { Menu } from "../domain/menu.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { Settings } from "../domain/settings.ts";
 import type { TodayView } from "../domain/today.ts";
@@ -96,6 +97,9 @@ export const sendRecording = (topicId: string, wav: Uint8Array<ArrayBuffer>) =>
   send<RecordingView>(`/api/recordings?topic=${encodeURIComponent(topicId)}`, { bytes: wav, type: "audio/wav" }, false);
 export const retryRecording = (id: RecordingId) => write<RecordingView>(`/api/recordings/${id}/retry`, {});
 export const fetchHistory = () => read<HistoryView>("/api/history");
+export const fetchMenu = () => read<Menu>("/api/menu");
+/** メニューを丸ごと入れ替える。前の記録は消えない。 */
+export const saveMenu = (menu: Menu) => write<Menu>("/api/menu", menu, { method: "PUT" });
 
 export function failureOf(error: unknown): Failure {
   return error instanceof ApiError ? error.failure : "failed";

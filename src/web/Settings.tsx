@@ -1,0 +1,684 @@
+import { useEffect, useState } from "preact/hooks";
+import { grammarOf } from "../domain/grammar.ts";
+import { LEVEL_INFO } from "../domain/level.ts";
+import { type Activity, MAX_ITEMS, MAX_LABEL, type Menu } from "../domain/menu.ts";
+import { InvalidInput } from "../domain/parse.ts";
+import { MAX_SCENE, MAX_SCENES, MAX_TOPIC, MAX_TOPICS, parseSettings, type Settings, type Topic } from "../domain/settings.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchSettings, saveMenu, saveSettings } from "./api.ts";
+import { ArrowIcon, ChevronIcon } from "./icons.tsx";
+import {
+  type ItemDraft,
+  link,
+  type MenuDraft,
+  menuDraft,
+  menuOf,
+  menuProblems,
+  move,
+  newId,
+  newItem,
+  removeItem,
+  type RowProblems,
+  sceneProblems,
+  setCadence,
+  topicProblems,
+} from "./settings-form.ts";
+
+type Load =
+  | { readonly kind: "loading" }
+  | { readonly kind: "ready"; readonly settings: Settings; readonly menu: Menu }
+  | { readonly kind: "failed"; readonly failure: Failure };
+
+type Notify = (text: string) => void;
+
+const NOTICE_MS = 6000;
+
+const ACTIVITY_NAME: Readonly<Record<Activity, string>> = { cards: "カードの画面", recording: "録音の画面" };
+const ACTIVITIES = Object.keys(ACTIVITY_NAME) as Activity[];
+
+/** 保存していない書きかけ。ほかの画面に移って戻っても残す。アプリを読み込み直すと消える。 */
+const kept = new Map<string, unknown>();
+
+/**
+ * 設定の画面。録音のお題・練習のメニュー・カードの場面・LLM を、欄ごとに書き換えて保存する。
+ * 欄ごとに送るので、ある欄を保存しても、ほかの欄の書きかけは送らない。
+ */
+export function SettingsScreen() {
+  const [load, setLoad] = useState<Load>({ kind: "loading" });
+  const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    Promise.all([fetchSettings(), fetchMenu()]).then(
+      ([settings, menu]) => setLoad({ kind: "ready", settings, menu }),
+      (error: unknown) => setLoad({ kind: "failed", failure: failureOf(error) }),
+    );
+  }, []);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const onSettings = (settings: Settings) => setLoad((now) => (now.kind === "ready" ? { ...now, settings } : now));
+  const onMenu = (menu: Menu) => setLoad((now) => (now.kind === "ready" ? { ...now, menu } : now));
+
+  return (
+    <>
+      <main class="screen settings" aria-busy={load.kind === "loading"}>
+        <header class="card-bar">
+          <a class="back" href="#today">
+            戻る
+          </a>
+        </header>
+        <h1>設定</h1>
+        {load.kind === "ready" && (
+          <>
+            <TopicsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
+            <MenuSection menu={load.menu} onSaved={onMenu} notify={setNotice} />
+            <CardsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
+            <ProviderSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
+          </>
+        )}
+        {load.kind === "failed" && (
+          <div class="message">
+            <p>{FAILURE_TEXT[load.failure]}</p>
+            <button type="button" class="plain stock" onClick={() => location.reload()}>
+              読み込み直す
+            </button>
+          </div>
+        )}
+      </main>
+      <div role="status">
+        {notice && (
+          <div class="toast" key={notice}>
+            <span>{notice}</span>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
+interface SettingsProps {
+  readonly settings: Settings;
+  readonly onSaved: (settings: Settings) => void;
+  readonly notify: Notify;
+}
+
+/** 欄 1 つの書きかけと、その保存。`saved` は帳面の値を、書きかけと同じ形にしたもの。違えば、まだ保存していない。 */
+interface Form<T> {
+  readonly draft: T;
+  readonly setDraft: (draft: T) => void;
+  readonly dirty: boolean;
+  /** 保存しようとしてからは、直すところを入力欄の下に出す。 */
+  readonly checked: boolean;
+  readonly saving: boolean;
+  readonly reset: () => void;
+  /** 直すところ（入力欄の id）があれば、そこを開いてフォーカスし、送らない。なければ `persist` で送り、届いた値を書きかけにする。 */
+  readonly save: (problemAt: string | null, persist: () => Promise<T>, what: string) => void;
+}
+
+function useForm<T>(name: string, saved: T, notify: Notify): Form<T> {
+  const [draft, setDraft] = useState<T>(() => (kept.has(name) ? (kept.get(name) as T) : saved));
+  const [checked, setChecked] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+
+  useEffect(() => {
+    if (dirty) kept.set(name, draft);
+    else kept.delete(name);
+  }, [draft, dirty]);
+
+  const save = async (problemAt: string | null, persist: () => Promise<T>, what: string) => {
+    if (saving || !dirty) return;
+    setChecked(true);
+    if (problemAt !== null) return reveal(problemAt);
+    setSaving(true);
+    try {
+      setDraft(await persist());
+      setChecked(false);
+      notify(`${what}を保存した`);
+    } catch (error) {
+      notify(`${what}を保存できなかった。${error instanceof InvalidInput ? "形が違う" : FAILURE_TEXT[failureOf(error)]}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const reset = () => {
+    setDraft(saved);
+    setChecked(false);
+  };
+
+  return { draft, setDraft, dirty, checked, saving, reset, save: (...args) => void save(...args) };
+}
+
+/** 設定のうち 1 つの欄を送る。`PUT /api/settings` は丸ごと入れ替えるので、送る直前に帳面の設定を読み、ほかの欄はそのまま送る。 */
+async function saveSlice<K extends "topics" | "scenes" | "provider">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
+  const latest = await fetchSettings();
+  const next = await saveSettings(parseSettings({ ...latest, [key]: value }));
+  onSaved(next);
+  return next[key];
+}
+
+/** 直すところのうち、画面でいちばん上の入力欄の id。id は `<prefix>-<行>-<欄>`。 */
+function firstProblem(prefix: string, problems: RowProblems<string>): string | null {
+  for (const [row, fields] of problems) {
+    const [field] = Object.keys(fields);
+    if (field !== undefined) return `${prefix}-${row}-${field}`;
+  }
+  return null;
+}
+
+/** 直すところを見せる。閉じた練習の中なら開く。 */
+function reveal(id: string) {
+  const field = document.getElementById(id);
+  field?.closest("details")?.setAttribute("open", "");
+  field?.focus();
+}
+
+/** 描き終えてから、その id のものにフォーカスを移す。 */
+function focusSoon(id: string) {
+  requestAnimationFrame(() => document.getElementById(id)?.focus());
+}
+
+function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
+  const form = useForm("topics", settings.topics, notify);
+  const topics = form.draft;
+  const problems = topicProblems(topics);
+  const shown: RowProblems<"title"> = form.checked ? problems : new Map();
+  const full = topics.length >= MAX_TOPICS;
+  const set = (i: number, topic: Topic) => form.setDraft(topics.with(i, topic));
+
+  const add = () => {
+    if (full) return;
+    const topic: Topic = { id: newId("topic"), title: "", measured: true };
+    form.setDraft([...topics, topic]);
+    focusSoon(`topic-${topic.id}-title`);
+  };
+
+  return (
+    <section class="settings-group" aria-labelledby="topics-title">
+      <h2 id="topics-title">録音のお題</h2>
+      <p class="hint">
+        測る録音のお題は、毎回同じ条件で録り、記録の画面で回ごとに比べる。名前を変えても同じお題のまま前の録音と比べるので、別のお題にするときは、消して足す。
+      </p>
+      <ol class="rows">
+        {topics.map((topic, i) => (
+          <li class="row" key={topic.id}>
+            <TextField
+              id={`topic-${topic.id}-title`}
+              label={`お題 ${i + 1}`}
+              hideLabel
+              value={topic.title}
+              maxLength={MAX_TOPIC}
+              problem={shown.get(topic.id)?.title}
+              onInput={(title) => set(i, { ...topic, title })}
+            />
+            <div class="row-line">
+            <Segments
+              name={`topic-${topic.id}-measured`}
+              label="録り方"
+              value={topic.measured ? "measured" : "practice"}
+              options={[
+                ["measured", "測る録音"],
+                ["practice", "練習"],
+              ]}
+              onChange={(mode) => set(i, { ...topic, measured: mode === "measured" })}
+            />
+            <RowTools
+              id={`topic-${topic.id}`}
+              name={topic.title.trim() || `お題 ${i + 1}`}
+              index={i}
+              count={topics.length}
+              consequence="このお題を消す。前の録音は消えず、測る録音は記録の画面に録ったときの名前で残る。"
+              onMove={(by) => form.setDraft(move(topics, i, by))}
+              onRemove={() => {
+                form.setDraft(topics.filter(({ id }) => id !== topic.id));
+                focusSoon("topic-add");
+              }}
+            />
+            </div>
+          </li>
+        ))}
+      </ol>
+      <button type="button" id="topic-add" class="plain stock add-row" aria-disabled={full} onClick={add}>
+        {full ? `お題は ${MAX_TOPICS} まで` : "お題を足す"}
+      </button>
+      <SaveBar form={form} onSave={() => form.save(firstProblem("topic", problems), () => saveSlice("topics", topics, onSaved), "お題")} />
+    </section>
+  );
+}
+
+function MenuSection({ menu, onSaved, notify }: { menu: Menu; onSaved: (menu: Menu) => void; notify: Notify }) {
+  const form = useForm<MenuDraft>("menu", menuDraft(menu), notify);
+  const draft = form.draft;
+  const problems = menuProblems(draft);
+  const shown: RowProblems<"label" | "min" | "max"> = form.checked ? problems : new Map();
+  const saved = new Set(menu.map(({ id }) => id));
+  const full = draft.items.length >= MAX_ITEMS;
+  const change = (id: string, patch: Partial<ItemDraft>) =>
+    form.setDraft({ ...draft, items: draft.items.map((item) => (item.id === id ? { ...item, ...patch } : item)) });
+
+  const add = () => {
+    if (full) return;
+    const item = newItem();
+    form.setDraft({ ...draft, items: [...draft.items, item] });
+    focusSoon(`item-${item.id}-label`);
+  };
+
+  const persist = async () => {
+    const next = await saveMenu(menuOf(draft));
+    onSaved(next);
+    return menuDraft(next);
+  };
+
+  return (
+    <section class="settings-group" aria-labelledby="menu-title">
+      <h2 id="menu-title">練習のメニュー</h2>
+      <p class="hint">今日の画面に、この順で並ぶ。練習を消しても前の記録は消えず、その日の分数に入ったまま。</p>
+      <ol class="rows">
+        {draft.items.map((item, i) => {
+          const field = (name: string) => `item-${item.id}-${name}`;
+          const daily = item.cadence === "daily";
+          const itemProblems = shown.get(item.id);
+          return (
+            <li class="row item-row" key={item.id}>
+              <details open={!saved.has(item.id)}>
+                <summary>
+                  <span class="item-text">
+                    <span class="item-label">{item.label.trim() || "名前のない練習"}</span>
+                    <span class="item-note">{itemProblems ? "直すところがある" : itemNote(item, draft.links)}</span>
+                  </span>
+                  <ChevronIcon />
+                </summary>
+                <div class="item-fields">
+                  <TextField
+                    id={field("label")}
+                    label="名前"
+                    value={item.label}
+                    maxLength={MAX_LABEL}
+                    problem={itemProblems?.label}
+                    onInput={(label) => change(item.id, { label })}
+                  />
+                  <Segments
+                    name={field("cadence")}
+                    label="数え方"
+                    value={item.cadence}
+                    options={[
+                      ["daily", "毎日、分で"],
+                      ["weekly", "毎週、回で"],
+                    ]}
+                    onChange={(cadence) => form.setDraft(setCadence(draft, item.id, cadence))}
+                  />
+                  <div class="range">
+                    <TextField
+                      id={field("min")}
+                      label={daily ? "下（分）" : "下（回）"}
+                      value={item.min}
+                      numeric
+                      problem={itemProblems?.min}
+                      onInput={(min) => change(item.id, { min })}
+                    />
+                    <TextField
+                      id={field("max")}
+                      label={daily ? "上（分、なくてよい）" : "上（回）"}
+                      value={item.max}
+                      numeric
+                      problem={itemProblems?.max}
+                      onInput={(max) => change(item.id, { max })}
+                    />
+                  </div>
+                  {daily && (
+                    <label class="toggle">
+                      <input type="checkbox" checked={item.optional} onChange={(event) => change(item.id, { optional: event.currentTarget.checked })} />
+                      <span>任意の練習にする（毎日の目標の分数に入れない）</span>
+                    </label>
+                  )}
+                  <RowTools
+                    id={`item-${item.id}`}
+                    name={item.label.trim() || "名前のない練習"}
+                    index={i}
+                    count={draft.items.length}
+                    consequence="この練習を消す。前の記録は消えず、その日の分数と記録の画面に入ったまま。"
+                    onMove={(by) => form.setDraft({ ...draft, items: move(draft.items, i, by) })}
+                    onRemove={() => {
+                      form.setDraft(removeItem(draft, item.id));
+                      focusSoon("item-add");
+                    }}
+                  />
+                </div>
+              </details>
+            </li>
+          );
+        })}
+      </ol>
+      <button type="button" id="item-add" class="plain stock add-row" aria-disabled={full} onClick={add}>
+        {full ? `練習は ${MAX_ITEMS} まで` : "練習を足す"}
+      </button>
+
+      <div class="settings-sub" role="group" aria-labelledby="links-title">
+        <h3 id="links-title">画面と結び付ける練習</h3>
+        <p class="hint">その画面で練習した分を、選んだ毎日の練習に記録する。1 つの練習に結び付ける画面は 1 つまで。</p>
+        {ACTIVITIES.map((activity) => (
+          <div class="field" key={activity}>
+            <label class="field-label" for={`link-${activity}`}>
+              {ACTIVITY_NAME[activity]}
+            </label>
+            <select
+              id={`link-${activity}`}
+              class="select"
+              value={draft.links[activity] ?? ""}
+              onChange={(event) => form.setDraft(link(draft, activity, event.currentTarget.value || null))}
+            >
+              <option value="">結び付けない</option>
+              {draft.items
+                .filter(({ cadence }) => cadence === "daily")
+                .map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label.trim() || "名前のない練習"}
+                  </option>
+                ))}
+            </select>
+          </div>
+        ))}
+      </div>
+      <SaveBar form={form} onSave={() => form.save(firstProblem("item", problems), persist, "メニュー")} />
+    </section>
+  );
+}
+
+/** 練習の見出しの下の一言。`毎日 5〜30 分・任意・録音の画面` */
+function itemNote(item: ItemDraft, links: MenuDraft["links"]): string {
+  const [min, max] = [item.min.trim(), item.max.trim()];
+  const amount = max === "" || max === min ? min : `${min}〜${max}`;
+  const daily = item.cadence === "daily";
+  return [
+    daily ? `毎日 ${amount} 分` : `毎週 ${amount} 回`,
+    ...(daily && item.optional ? ["任意"] : []),
+    ...ACTIVITIES.filter((activity) => links[activity] === item.id).map((activity) => ACTIVITY_NAME[activity]),
+  ].join("・");
+}
+
+/**
+ * カードの欄。文を作る場面をここで変える。難しさと文法の単元は、カードの画面の設定にあるので、そこを開く。
+ * カードの設定をここにも足すときは、この欄に並べる。
+ */
+function CardsSection({ settings, onSaved, notify }: SettingsProps) {
+  const form = useForm("scenes", settings.scenes, notify);
+  const scenes = form.draft;
+  const problems = sceneProblems(scenes);
+  const shown: RowProblems<"text"> = form.checked ? problems : new Map();
+  const full = scenes.length >= MAX_SCENES;
+
+  const add = () => {
+    if (full) return;
+    form.setDraft([...scenes, ""]);
+    focusSoon(`scene-${scenes.length}-text`);
+  };
+
+  return (
+    <section class="settings-group" aria-labelledby="cards-title">
+      <h2 id="cards-title">カード</h2>
+      <div class="settings-sub" role="group" aria-labelledby="scenes-title">
+        <h3 id="scenes-title">文を作る場面</h3>
+        <p class="hint">LLM は、この中から場面を選んで文を作る。消しても、もうあるカードは残る。</p>
+        <ol class="rows">
+          {scenes.map((scene, i) => (
+            <li class="row scene-row" key={i}>
+              <TextField
+                id={`scene-${i}-text`}
+                label={`場面 ${i + 1}`}
+                hideLabel
+                value={scene}
+                maxLength={MAX_SCENE}
+                problem={shown.get(String(i))?.text}
+                onInput={(text) => form.setDraft(scenes.with(i, text))}
+              />
+              <RowTools
+                id={`scene-${i}`}
+                name={scene.trim() || `場面 ${i + 1}`}
+                index={i}
+                count={scenes.length}
+                movable={false}
+                consequence="この場面を消す。もうあるカードは残る。"
+                onMove={() => undefined}
+                onRemove={() => {
+                  form.setDraft(scenes.toSpliced(i, 1));
+                  focusSoon("scene-add");
+                }}
+              />
+            </li>
+          ))}
+        </ol>
+        <button type="button" id="scene-add" class="plain stock add-row" aria-disabled={full} onClick={add}>
+          {full ? `場面は ${MAX_SCENES} まで` : "場面を足す"}
+        </button>
+        <SaveBar form={form} onSave={() => form.save(firstProblem("scene", problems), () => saveSlice("scenes", scenes, onSaved), "場面")} />
+      </div>
+
+      <div class="settings-sub" role="group" aria-labelledby="tuning-title">
+        <h3 id="tuning-title">難しさと文法の単元</h3>
+        <a class="item stock link-row" href="#cards/settings">
+          <span class="item-text">
+            <span class="item-label">カードの画面の設定で変える</span>
+            <span class="item-note">
+              いまは {LEVEL_INFO[settings.level].name}・{settings.unit === null ? "文法はおまかせ" : grammarOf(settings.unit).name}
+            </span>
+          </span>
+          <ChevronIcon />
+        </a>
+      </div>
+    </section>
+  );
+}
+
+function ProviderSection({ settings, onSaved, notify }: SettingsProps) {
+  const form = useForm("provider", settings.provider, notify);
+  return (
+    <section class="settings-group" aria-labelledby="provider-title">
+      <h2 id="provider-title">LLM</h2>
+      <p class="hint">
+        カードの文を作るのと、録音を添削するのに使う。もう並んでいる仕事は、並べたときの LLM のまま。Qwen は、Worker に Ollama
+        の場所を書いたときだけ使える。
+      </p>
+      <Segments
+        name="provider"
+        label="LLM"
+        value={form.draft}
+        options={[
+          ["claude", "Claude"],
+          ["qwen", "Qwen"],
+        ]}
+        onChange={form.setDraft}
+      />
+      <SaveBar form={form} onSave={() => form.save(null, () => saveSlice("provider", form.draft, onSaved), "LLM の設定")} />
+    </section>
+  );
+}
+
+/** 変えたところがあるときだけ出す。保存している間は、どちらも押せない。 */
+function SaveBar({ form, onSave }: { form: Pick<Form<unknown>, "dirty" | "saving" | "reset">; onSave: () => void }) {
+  if (!form.dirty && !form.saving) return null;
+  return (
+    <div class="save-bar">
+      <p class="hint">{form.saving ? "保存している" : "まだ保存していない"}</p>
+      <div class="save-buttons">
+        <button type="button" class="plain stock" aria-disabled={form.saving} onClick={() => !form.saving && form.reset()}>
+          元に戻す
+        </button>
+        <button type="button" class="plain stock save" aria-disabled={form.saving} onClick={onSave}>
+          保存する
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TextField({
+  id,
+  label,
+  value,
+  problem,
+  onInput,
+  maxLength,
+  numeric = false,
+  hideLabel = false,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  problem: string | undefined;
+  onInput: (value: string) => void;
+  maxLength?: number;
+  numeric?: boolean;
+  hideLabel?: boolean;
+}) {
+  return (
+    <div class="field">
+      <label class={hideLabel ? "visually-hidden" : "field-label"} for={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        class="text"
+        type="text"
+        value={value}
+        autocomplete="off"
+        enterKeyHint="done"
+        {...(maxLength === undefined ? {} : { maxLength })}
+        {...(numeric ? { inputMode: "numeric", pattern: "[0-9]*", maxLength: 3 } : {})}
+        aria-invalid={problem === undefined ? undefined : "true"}
+        aria-describedby={problem === undefined ? undefined : `${id}-problem`}
+        onInput={(event) => onInput(event.currentTarget.value)}
+      />
+      {problem !== undefined && (
+        <p class="problem" id={`${id}-problem`}>
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 2 つか 3 つから 1 つを選ぶ。選んだものは --ink の地にする。 */
+function Segments<T extends string>({
+  name,
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: T;
+  options: readonly (readonly [T, string])[];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <fieldset class="segments">
+      <legend class="visually-hidden">{label}</legend>
+      {options.map(([option, text]) => (
+        <label key={option}>
+          <input type="radio" class="visually-hidden" name={name} checked={value === option} onChange={() => onChange(option)} />
+          <span>{text}</span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
+/** 行を動かすボタンと消すボタン。消すときは、画面の中の枠で確かめる。 */
+function RowTools({
+  id,
+  name,
+  index,
+  count,
+  movable = true,
+  consequence,
+  onMove,
+  onRemove,
+}: {
+  id: string;
+  name: string;
+  index: number;
+  count: number;
+  movable?: boolean;
+  consequence: string;
+  onMove: (by: -1 | 1) => void;
+  onRemove: () => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const last = count <= 1;
+  const shift = (by: -1 | 1, edge: boolean) => {
+    if (edge) return;
+    onMove(by);
+    focusSoon(`${id}-${by < 0 ? "up" : "down"}`);
+  };
+
+  if (asking) {
+    return (
+      <div class="confirm">
+        <p>{consequence}</p>
+        <div class="confirm-buttons">
+          <button
+            type="button"
+            id={`${id}-cancel`}
+            class="plain stock"
+            onClick={() => {
+              setAsking(false);
+              focusSoon(`${id}-remove`);
+            }}
+          >
+            やめる
+          </button>
+          <button
+            type="button"
+            class="plain stock confirm-yes"
+            onClick={() => {
+              setAsking(false);
+              onRemove();
+            }}
+          >
+            消す
+          </button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div class="row-tools">
+      {movable && (
+        <>
+          <button type="button" id={`${id}-up`} class="text-button tool" aria-disabled={index === 0} onClick={() => shift(-1, index === 0)}>
+            <ArrowIcon direction="up" />
+            <span class="visually-hidden">上へ。{name}</span>
+          </button>
+          <button
+            type="button"
+            id={`${id}-down`}
+            class="text-button tool"
+            aria-disabled={index === count - 1}
+            onClick={() => shift(1, index === count - 1)}
+          >
+            <ArrowIcon direction="down" />
+            <span class="visually-hidden">下へ。{name}</span>
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        id={`${id}-remove`}
+        class="text-button tool"
+        aria-disabled={last}
+        onClick={() => {
+          if (last) return;
+          setAsking(true);
+          focusSoon(`${id}-cancel`);
+        }}
+      >
+        消す<span class="visually-hidden">。{name}</span>
+      </button>
+    </div>
+  );
+}
