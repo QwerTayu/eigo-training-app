@@ -1,19 +1,24 @@
 import type { CardId, CardSession, ReviewResult } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
+import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { TodayView } from "../domain/today.ts";
 
-/** うまくいかなかったわけ。`signIn` は Access のログインが切れたもの。`misconfigured` は LLM の設定が足りないもの。 */
-export type Failure = "signIn" | "notUndoable" | "misconfigured" | "offline" | "failed";
+/**
+ * うまくいかなかったわけ。`signIn` は Access のログインが切れたもの。`misconfigured` は LLM の設定が足りないもの。
+ * `unknownTopic` は、録っている間に設定からお題が外れたもの。
+ */
+export type Failure = "signIn" | "notUndoable" | "misconfigured" | "unknownTopic" | "offline" | "failed";
 
 export const FAILURE_TEXT: Readonly<Record<Failure, string>> = {
   signIn: "ログインが切れた。読み込み直すと、ログインの画面に進む",
   notUndoable: "あとの記録があるので、取り消せなかった",
   misconfigured: "LLM の設定が足りない。Worker の vars と secret を確かめる",
+  unknownTopic: "このお題は、もう設定にない",
   offline: "つながらなかった。電波のあるところで、もう一度",
   failed: "うまくいかなかった。もう一度",
 };
 
-const KNOWN_REASONS: ReadonlySet<unknown> = new Set<Failure>(["signIn", "notUndoable", "misconfigured"]);
+const KNOWN_REASONS: ReadonlySet<unknown> = new Set<Failure>(["signIn", "notUndoable", "misconfigured", "unknownTopic"]);
 
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -25,15 +30,18 @@ export class ApiError extends Error {
   }
 }
 
+/** 送る本文。JSON にするものか、そのまま送るもの（録音の WAV）。 */
+type Body = { readonly json: unknown } | { readonly bytes: Uint8Array<ArrayBuffer>; readonly type: string };
+
 /** 自分の Worker の答えなので、形は T のとおりに届く。 */
-async function call<T>(path: string, write?: { readonly body: unknown; readonly keepalive: boolean }): Promise<T> {
+async function call<T>(path: string, write?: { readonly body: Body; readonly keepalive: boolean }): Promise<T> {
   const init: RequestInit =
     write === undefined
       ? {}
       : {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(write.body),
+          headers: { "Content-Type": "json" in write.body ? "application/json" : write.body.type },
+          body: "json" in write.body ? JSON.stringify(write.body.json) : write.body.bytes,
           keepalive: write.keepalive,
         };
   const response = await fetch(path, init).catch(() => {
@@ -51,7 +59,11 @@ async function call<T>(path: string, write?: { readonly body: unknown; readonly 
 let writes: Promise<unknown> = Promise.resolve();
 
 /** `keepalive` の書き込みは画面を離れる間際に送るので、前の書き込みを待たずにすぐ送る。 */
-function write<T>(path: string, body: unknown, { keepalive = false } = {}): Promise<T> {
+function write<T>(path: string, json: unknown, { keepalive = false } = {}): Promise<T> {
+  return send<T>(path, { json }, keepalive);
+}
+
+function send<T>(path: string, body: Body, keepalive: boolean): Promise<T> {
   const sent = keepalive ? call<T>(path, { body, keepalive }) : writes.then(() => call<T>(path, { body, keepalive }));
   writes = Promise.all([writes, sent.catch(() => undefined)]);
   return sent;
@@ -69,6 +81,14 @@ export const generateCards = () => write<JobOf<"generateCards">>("/api/cards/gen
 export const fetchJob = (jobId: JobId) => read<Job>(`/api/jobs/${jobId}`);
 /** カードの画面で練習した分を記録する。画面を閉じる間際でも届くように keepalive で送る。 */
 export const logMinutes = (itemId: string, minutes: number) => write<TodayView>("/api/log", { itemId, amount: minutes }, { keepalive: true });
+
+export const fetchRecordings = () => read<RecordingsView>("/api/recordings");
+export const fetchRecording = (id: RecordingId) => read<RecordingView>(`/api/recordings/${id}`);
+/** 録音（16 kHz・モノラルの WAV）を送る。文字にするのは、帳面が後で行う。 */
+export const sendRecording = (topicId: string, wav: Uint8Array<ArrayBuffer>) =>
+  send<RecordingView>(`/api/recordings?topic=${encodeURIComponent(topicId)}`, { bytes: wav, type: "audio/wav" }, false);
+export const retryRecording = (id: RecordingId) => write<RecordingView>(`/api/recordings/${id}/retry`, {});
+export const fetchHistory = () => read<HistoryView>("/api/history");
 
 export function failureOf(error: unknown): Failure {
   return error instanceof ApiError ? error.failure : "failed";

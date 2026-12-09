@@ -1,0 +1,581 @@
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { JobErrorReason } from "../domain/jobs.ts";
+import {
+  MAX_RECORDING_MS,
+  MIN_RECORDING_MS,
+  PREP_SECONDS,
+  type RecordingId,
+  type RecordingStage,
+  type RecordingsView,
+  type RecordingView,
+  stageOf,
+} from "../domain/recordings.ts";
+import type { Topic } from "../domain/settings.ts";
+import { SAMPLE_RATE } from "../domain/wav.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchRecording, fetchRecordings, retryRecording, sendRecording } from "./api.ts";
+import { CheckIcon } from "./icons.tsx";
+import { useVisible } from "./practice-time.ts";
+import { closeMic, MicError, type MicProblem, openMic, startTake, type Take, toWav } from "./recorder.ts";
+import { type Better, clock, improved, markChanges, shortDate } from "./recording-screen.ts";
+
+type Load<T> = { readonly kind: "loading" } | { readonly kind: "ready"; readonly value: T } | { readonly kind: "failed"; readonly failure: Failure };
+
+const POLL_MS = 3000;
+const NOTICE_MS = 6000;
+const TICK_MS = 200;
+
+/** `#recording/12` なら 12。 */
+function recordingInHash(): RecordingId | null {
+  const match = /^#recording\/(\d{1,15})$/.exec(location.hash);
+  return match ? (Number(match[1]) as RecordingId) : null;
+}
+
+/** 録音の画面。`#recording` はお題を選んで録るところ、`#recording/<id>` はその録音の数と添削。 */
+export function Recording() {
+  const [id, setId] = useState(recordingInHash);
+  useEffect(() => {
+    const follow = () => setId(recordingInHash());
+    addEventListener("hashchange", follow);
+    return () => removeEventListener("hashchange", follow);
+  }, []);
+  return id === null ? <Studio /> : <TakeView id={id} key={id} />;
+}
+
+/** 録る流れ。測るお題は、頭の中で準備する 30 秒のあとに録り始め、止めたらすぐ送る。練習のお題は、止めたあと録り直せる。 */
+type Flow =
+  | { readonly step: "choose" }
+  | { readonly step: "opening"; readonly topic: Topic }
+  | { readonly step: "prep"; readonly topic: Topic; readonly stream: MediaStream; readonly endsAt: number }
+  | { readonly step: "recording"; readonly topic: Topic; readonly stream: MediaStream; readonly take: Take; readonly startedAt: number }
+  | { readonly step: "converting"; readonly topic: Topic }
+  | { readonly step: "review"; readonly topic: Topic; readonly wav: Uint8Array<ArrayBuffer> }
+  | { readonly step: "sending"; readonly topic: Topic; readonly wav: Uint8Array<ArrayBuffer> }
+  | { readonly step: "unsent"; readonly topic: Topic; readonly wav: Uint8Array<ArrayBuffer>; readonly failure: Failure }
+  | { readonly step: "micFailed"; readonly problem: MicProblem | "unreadable" };
+
+const MIC_TEXT: Readonly<Record<MicProblem | "unreadable", string>> = {
+  denied: "マイクを使えなかった。iPhone の設定で、このアプリのマイクを許す",
+  unsupported: "このブラウザでは録音できない",
+  failed: "マイクを開けなかった。ほかのアプリがマイクを使っていないか確かめる",
+  unreadable: "録った音を読めなかった。もう一度録る",
+};
+
+const wavMs = (wav: Uint8Array) => Math.round(((wav.length - 44) / 2 / SAMPLE_RATE) * 1000);
+
+function Studio() {
+  const [load, setLoad] = useState<Load<RecordingsView>>({ kind: "loading" });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [flow, setFlow] = useState<Flow>({ step: "choose" });
+  const [now, setNow] = useState(() => performance.now());
+  const [notice, setNotice] = useState<string | null>(null);
+  const visible = useVisible();
+  /** 開いているマイク。画面を離れたら閉じる。 */
+  const mic = useRef<MediaStream | null>(null);
+
+  useEffect(() => {
+    if (flow.step !== "choose" || !visible) return;
+    fetchRecordings().then(
+      (value) => setLoad({ kind: "ready", value }),
+      (error: unknown) => setLoad({ kind: "failed", failure: failureOf(error) }),
+    );
+  }, [flow.step, visible]);
+
+  useEffect(() => () => mic.current && closeMic(mic.current), []);
+
+  useEffect(() => {
+    if (flow.step !== "prep" && flow.step !== "recording") return;
+    const timer = setInterval(() => setNow(performance.now()), TICK_MS);
+    return () => clearInterval(timer);
+  }, [flow.step]);
+
+  // 準備の 30 秒が終わったら録り始め、上限の長さに届いたら止める。
+  useEffect(() => {
+    if (flow.step === "prep" && now >= flow.endsAt) begin(flow.topic, flow.stream);
+    if (flow.step === "recording" && now - flow.startedAt >= MAX_RECORDING_MS) void stop(flow);
+  }, [now]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const release = () => {
+    if (mic.current) closeMic(mic.current);
+    mic.current = null;
+  };
+
+  async function start(topic: Topic) {
+    setFlow({ step: "opening", topic });
+    try {
+      mic.current = await openMic();
+    } catch (error) {
+      return setFlow({ step: "micFailed", problem: error instanceof MicError ? error.problem : "failed" });
+    }
+    const at = performance.now();
+    setNow(at);
+    if (topic.measured) setFlow({ step: "prep", topic, stream: mic.current, endsAt: at + PREP_SECONDS * 1000 });
+    else begin(topic, mic.current);
+  }
+
+  function begin(topic: Topic, stream: MediaStream) {
+    const at = performance.now();
+    setNow(at);
+    setFlow({ step: "recording", topic, stream, take: startTake(stream), startedAt: at });
+  }
+
+  async function stop({ topic, take }: Extract<Flow, { step: "recording" }>) {
+    setFlow({ step: "converting", topic });
+    let wav: Uint8Array<ArrayBuffer>;
+    try {
+      wav = await toWav(await take.stop());
+    } catch {
+      return setFlow({ step: "micFailed", problem: "unreadable" });
+    } finally {
+      release();
+    }
+    if (wavMs(wav) < MIN_RECORDING_MS) {
+      setNotice("1 秒より短いので、送らなかった");
+      return setFlow({ step: "choose" });
+    }
+    if (topic.measured) void send(topic, wav);
+    else setFlow({ step: "review", topic, wav });
+  }
+
+  async function send(topic: Topic, wav: Uint8Array<ArrayBuffer>) {
+    setFlow({ step: "sending", topic, wav });
+    try {
+      const view = await sendRecording(topic.id, wav);
+      setFlow({ step: "choose" });
+      location.hash = `#recording/${view.recording.id}`;
+    } catch (error) {
+      setFlow({ step: "unsent", topic, wav, failure: failureOf(error) });
+    }
+  }
+
+  const cancel = () => {
+    release();
+    setFlow({ step: "choose" });
+  };
+
+  const view = load.kind === "ready" ? load.value : null;
+  const topic = view?.topics.find(({ id }) => id === chosen) ?? view?.topics[0] ?? null;
+
+  return (
+    <>
+      <main class="screen" aria-busy={load.kind === "loading"}>
+        {flow.step === "choose" && view && topic && (
+          <Chooser view={view} topic={topic} onChoose={setChosen} onStart={() => void start(topic)} />
+        )}
+        {flow.step === "choose" && load.kind === "failed" && (
+          <div class="message">
+            <p>{FAILURE_TEXT[load.failure]}</p>
+            <button type="button" class="plain stock" onClick={() => location.reload()}>
+              読み込み直す
+            </button>
+          </div>
+        )}
+        {flow.step === "opening" && (
+          <Stage label="マイクを開いている" topic={flow.topic}>
+            <p class="stage-note">初めてなら、マイクを使ってよいか聞かれる。</p>
+          </Stage>
+        )}
+        {flow.step === "prep" && (
+          <>
+            <Stage label="頭の中で準備する" topic={flow.topic}>
+              <p class="big-clock" role="timer" aria-live="off">
+                {clock(Math.max(0, flow.endsAt - now) + 999)}
+              </p>
+              <p class="stage-note">紙には書かない。0 になったら録音が始まり、録り直しはしない。</p>
+            </Stage>
+            <button type="button" class="plain stock stage-cancel" onClick={cancel}>
+              やめる
+            </button>
+          </>
+        )}
+        {flow.step === "recording" && (
+          <>
+            <Stage label="録音している" live topic={flow.topic}>
+              <p class="big-clock" role="timer" aria-live="off">
+                {clock(now - flow.startedAt)}
+              </p>
+              <p class="stage-note">
+                {clock(MAX_RECORDING_MS)} で止まる。{flow.topic.measured ? "止めると、そのまま送る。" : "止めたあと、録り直せる。"}
+              </p>
+            </Stage>
+            <button type="button" class="next stock" onClick={() => void stop(flow)}>
+              {flow.topic.measured ? "止めて送る" : "止める"}
+            </button>
+          </>
+        )}
+        {(flow.step === "converting" || flow.step === "sending") && (
+          <Stage label="送っている" topic={flow.topic}>
+            <p class="stage-note">送ったら、文字にして数え、添削する。アプリを閉じても続く。</p>
+            <Dots />
+          </Stage>
+        )}
+        {flow.step === "review" && (
+          <>
+            <Stage label="録れた" topic={flow.topic}>
+              <p class="big-clock">{clock(wavMs(flow.wav))}</p>
+              <p class="stage-note">送ると、文字にして数え、添削する。</p>
+            </Stage>
+            <div class="answers">
+              <button type="button" class="answer stock" onClick={() => void start(flow.topic)}>
+                録り直す
+              </button>
+              <button type="button" class="next stock" onClick={() => void send(flow.topic, flow.wav)}>
+                送る
+              </button>
+            </div>
+          </>
+        )}
+        {flow.step === "unsent" && (
+          <>
+            <Stage label="送れなかった" topic={flow.topic}>
+              <p class="stage-note">{FAILURE_TEXT[flow.failure]}</p>
+              <p class="stage-note">録った音は、この画面を開いている間だけ残る。</p>
+            </Stage>
+            <div class="answers">
+              <button type="button" class="answer stock" onClick={cancel}>
+                やめる
+              </button>
+              <button type="button" class="next stock" onClick={() => void send(flow.topic, flow.wav)}>
+                もう一度送る
+              </button>
+            </div>
+          </>
+        )}
+        {flow.step === "micFailed" && (
+          <div class="message">
+            <p>{MIC_TEXT[flow.problem]}</p>
+            <button type="button" class="plain stock" onClick={cancel}>
+              戻る
+            </button>
+          </div>
+        )}
+      </main>
+      <Notice text={notice} />
+    </>
+  );
+}
+
+function Chooser({
+  view,
+  topic,
+  onChoose,
+  onStart,
+}: {
+  view: RecordingsView;
+  topic: Topic;
+  onChoose: (id: string) => void;
+  onStart: () => void;
+}) {
+  return (
+    <>
+      <h1>録音</h1>
+      <section class="topics">
+        <h2 id="topic-heading">お題</h2>
+        <ul class="items" role="radiogroup" aria-labelledby="topic-heading">
+          {view.topics.map((item) => (
+            <li key={item.id}>
+              <button
+                type="button"
+                class="item stock"
+                role="radio"
+                aria-checked={item.id === topic.id}
+                data-chosen={String(item.id === topic.id)}
+                onClick={() => onChoose(item.id)}
+              >
+                <span class="check round">{item.id === topic.id && <CheckIcon />}</span>
+                <span class="item-text">
+                  <span class="item-label">{item.title}</span>
+                  <span class="item-note">{item.measured ? "測る録音" : "練習"}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <p class="rule">
+          {topic.measured
+            ? `測る録音は、頭の中で ${PREP_SECONDS} 秒準備してから録り、録り直さない。毎回同じ条件で比べる。`
+            : "練習の録音は、止めたあと録り直せる。"}
+        </p>
+      </section>
+      <button type="button" class="next stock start" onClick={onStart}>
+        {topic.measured ? "準備を始める" : "録音を始める"}
+      </button>
+      {view.recent.length > 0 && (
+        <section class="recent">
+          <h2>最近の録音</h2>
+          <ul>
+            {view.recent.map((item) => (
+              <li key={item.id}>
+                <a href={`#recording/${item.id}`}>
+                  <span class="recent-title">{item.topicTitle}</span>
+                  <span class="recent-note">
+                    {shortDate(item.day)}・{item.mode === "measured" ? "測る録音" : "練習"}・{recentState(item.stage, item.wordsPerMinute)}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+function recentState(stage: RecordingStage, wordsPerMinute: number | null): string {
+  switch (stage) {
+    case "transcribing":
+      return "文字にしている";
+    case "correcting":
+      return `${wordsPerMinute} 語/分、添削している`;
+    case "transcribeFailed":
+      return "文字にできなかった";
+    case "correctFailed":
+      return `${wordsPerMinute} 語/分、添削できなかった`;
+    case "done":
+      return `${wordsPerMinute} 語/分`;
+  }
+}
+
+function Stage({ label, topic, live = false, children }: { label: string; topic: Topic; live?: boolean; children: ComponentChildren }) {
+  return (
+    <section class="stage">
+      <p class="stage-label">
+        {live && <span class="live" aria-hidden="true" />}
+        {label}
+      </p>
+      <h1 class="stage-topic">{topic.title}</h1>
+      {children}
+    </section>
+  );
+}
+
+const JOB_ERROR_TEXT: Readonly<Record<JobErrorReason, string>> = {
+  misconfigured: "設定が足りなかった。Worker の vars・secret・AI バインディングを確かめる",
+  unreachable: "つながらなかったか、時間内に答えがなかった",
+  providerError: "エラーが返ってきた",
+  refused: "LLM が添削を断った",
+  badOutput: "答えの形が違った",
+  duplicates: "前と同じ答えだった",
+  noSpeech: "声が聞き取れなかった。マイクに近づいて、もう一度録る",
+  timedOut: "途中で止まり、やり直しても終わらなかった",
+};
+
+/** 録音 1 回の数と添削。文字にしている間と添削している間は、見えているときだけ様子を見に行く。 */
+function TakeView({ id }: { id: RecordingId }) {
+  const [load, setLoad] = useState<Load<RecordingView>>({ kind: "loading" });
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const visible = useVisible();
+
+  const refresh = () =>
+    fetchRecording(id).then(
+      (value) => setLoad({ kind: "ready", value }),
+      (error: unknown) => setLoad({ kind: "failed", failure: failureOf(error) }),
+    );
+
+  const stage = load.kind === "ready" ? stageOf(load.value.recording, load.value.job) : null;
+  const working = stage === "transcribing" || stage === "correcting";
+
+  useEffect(() => {
+    if (visible) void refresh();
+  }, [visible]);
+
+  useEffect(() => {
+    if (!working || !visible) return;
+    const timer = setInterval(() => void refresh(), POLL_MS);
+    return () => clearInterval(timer);
+  }, [working, visible]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const retry = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      setLoad({ kind: "ready", value: await retryRecording(id) });
+    } catch (error) {
+      setNotice(FAILURE_TEXT[failureOf(error)]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <main class="screen" aria-busy={load.kind === "loading"}>
+        <header class="card-bar">
+          <a class="back" href="#recording">
+            戻る
+          </a>
+        </header>
+        <h1 class="visually-hidden">録音</h1>
+        {load.kind === "ready" && stage && <Take view={load.value} stage={stage} busy={busy} onRetry={() => void retry()} />}
+        {load.kind === "failed" && (
+          <div class="message">
+            <p>{FAILURE_TEXT[load.failure]}</p>
+          </div>
+        )}
+      </main>
+      <Notice text={notice} />
+    </>
+  );
+}
+
+function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: RecordingStage; busy: boolean; onRetry: () => void }) {
+  const { recording, ordinal, previous, job } = view;
+  const { speech, feedback } = recording;
+  const error = job?.status === "failed" ? job.error : null;
+  const mistakes = feedback?.mistakes.length ?? null;
+  return (
+    <>
+      <article class="take">
+        <div class="take-head">
+          <p class="take-meta">
+            <span>{ordinal === null ? "練習の録音" : `測る録音 ${ordinal} 回目`}</span>
+            <span>{shortDate(recording.day)}</span>
+          </p>
+          <p class="take-topic">{recording.topicTitle}</p>
+          <p class="take-length">{clock(recording.durationMs)}</p>
+        </div>
+        {speech ? (
+          <dl class="tiles graph">
+            <Tile label="語 / 分" value={speech.numbers.wordsPerMinute} before={previous?.numbers.wordsPerMinute ?? null} better="more" />
+            <Tile label="2 秒以上の沈黙" value={speech.numbers.silences} before={previous?.numbers.silences ?? null} better="fewer" />
+            <Tile label="文法の間違い" value={mistakes} before={previous?.mistakes ?? null} better="fewer" />
+          </dl>
+        ) : (
+          <div class="take-wait">
+            {stage === "transcribing" ? (
+              <>
+                <p>文字にして、数えている</p>
+                <Dots />
+              </>
+            ) : (
+              <p>文字にできなかった。{error && JOB_ERROR_TEXT[error.reason]}</p>
+            )}
+          </div>
+        )}
+        {recording.mode === "measured" && <p class="take-note">準備は頭の中で {PREP_SECONDS} 秒、録り直しなし</p>}
+      </article>
+
+      {speech && (
+        <section class="review">
+          <h2>添削</h2>
+          {stage === "correcting" && (
+            <div class="review-wait">
+              <p>{job?.provider === "qwen" ? "添削している。数分かかることがある。" : "添削している。1 分ほどかかることがある。"}</p>
+              <Dots />
+            </div>
+          )}
+          {stage === "correctFailed" && <p class="review-wait">添削できなかった。{error && JOB_ERROR_TEXT[error.reason]}</p>}
+          {feedback && (
+            <>
+              <div class="review-block">
+                <h3>自然な言い直し</h3>
+                <p lang="en" class="rewrite">
+                  {markChanges(speech.transcript, feedback.rewrite).map(({ text, changed }, i) =>
+                    changed ? <mark key={i}>{text}</mark> : text,
+                  )}
+                </p>
+              </div>
+              <div class="review-block">
+                <h3>間違いと理由</h3>
+                {feedback.mistakes.length === 0 ? (
+                  <p class="done-line">
+                    <CheckIcon />
+                    文法の間違いはなかった
+                  </p>
+                ) : (
+                  <ol class="mistakes">
+                    {feedback.mistakes.map(({ said, better, why }, i) => (
+                      <li key={i}>
+                        <p lang="en">
+                          <del>{said}</del>
+                          <span class="visually-hidden">を</span>
+                          <ins>{better}</ins>
+                          <span class="visually-hidden">に直す</span>
+                        </p>
+                        <p class="why">{why}</p>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </div>
+              {feedback.phrases.length > 0 && (
+                <div class="review-block">
+                  <h3>次に使える表現</h3>
+                  <ul class="phrases">
+                    {feedback.phrases.map(({ en, ja }, i) => (
+                      <li key={i}>
+                        <p lang="en">{en}</p>
+                        <p class="why">{ja}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </>
+          )}
+          <details class="transcript">
+            <summary>文字にしたもの</summary>
+            <p lang="en">{speech.transcript}</p>
+          </details>
+        </section>
+      )}
+
+      {(stage === "transcribeFailed" || stage === "correctFailed") && error?.reason !== "noSpeech" && (
+        <button type="button" class="next stock" aria-disabled={busy} onClick={onRetry}>
+          {stage === "transcribeFailed" ? "もう一度文字にする" : "もう一度添削する"}
+        </button>
+      )}
+    </>
+  );
+}
+
+function Tile({ label, value, before, better }: { label: string; value: number | null; before: number | null; better: Better }) {
+  return (
+    <div class="tile">
+      <dt>{label}</dt>
+      <dd>
+        <b>{value ?? "…"}</b>
+        {before !== null && (
+          <span class="was" data-better={String(value !== null && improved(value, before, better))}>
+            前回 {before}
+          </span>
+        )}
+      </dd>
+    </div>
+  );
+}
+
+function Dots() {
+  return (
+    <span class="writing" aria-hidden="true">
+      <span />
+      <span />
+      <span />
+    </span>
+  );
+}
+
+function Notice({ text }: { text: string | null }) {
+  return (
+    <div role="status">
+      {text && (
+        <div class="toast" key={text}>
+          <span>{text}</span>
+        </div>
+      )}
+    </div>
+  );
+}

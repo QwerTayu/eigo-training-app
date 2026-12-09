@@ -1,8 +1,9 @@
 import { useEffect, useState } from "preact/hooks";
 import { Cards } from "./Cards.tsx";
+import { Recording } from "./Recording.tsx";
 import { Today } from "./Today.tsx";
 
-/** 下のタブ。録音と記録は、まだ中身がない。 */
+/** 下のタブ。記録は、まだ中身がない。`#recording/12` のように、タブの下の画面も同じタブにする。 */
 const TABS = [
   { hash: "#today", label: "今日" },
   { hash: "#cards", label: "カード" },
@@ -12,7 +13,7 @@ const TABS = [
 
 type Tab = (typeof TABS)[number];
 
-const currentTab = (): Tab => TABS.find(({ hash }) => hash === location.hash) ?? TABS[0];
+const currentTab = (): Tab => TABS.find(({ hash }) => location.hash === hash || location.hash.startsWith(`${hash}/`)) ?? TABS[0];
 
 export function App() {
   const [tab, setTab] = useState(currentTab);
@@ -29,6 +30,8 @@ export function App() {
         <Today />
       ) : tab.hash === "#cards" ? (
         <Cards />
+      ) : tab.hash === "#recording" ? (
+        <Recording />
       ) : (
         <main class="screen">
           <h1>{tab.label}</h1>
