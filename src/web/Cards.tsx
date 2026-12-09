@@ -1,9 +1,10 @@
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { type Card, type CardId, CARDS_PER_BATCH, type CardSession, type ReviewResult } from "../domain/cards.ts";
+import { grammarOf } from "../domain/grammar.ts";
 import type { JobErrorReason } from "../domain/jobs.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchCards, fetchJob, generateCards, reviewCard } from "./api.ts";
-import { afterAnswer, type CardScreen, screenOf } from "./card-screen.ts";
+import { afterAnswer, batchText, type CardScreen, levelChangeText, screenOf } from "./card-screen.ts";
 import { CheckIcon } from "./icons.tsx";
 import { useMinutesLog, useVisible } from "./practice-time.ts";
 
@@ -31,6 +32,7 @@ export function Cards() {
   const [flipped, setFlipped] = useState<CardId | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [judgeShown, setJudgeShown] = useJudgeShown();
   const visible = useVisible();
   const flipButton = useRef<HTMLButtonElement>(null);
   const english = useRef<HTMLParagraphElement>(null);
@@ -109,6 +111,8 @@ export function Cards() {
     try {
       const job = await generateCards();
       setLoad({ kind: "ready", session: { ...load.session, job } });
+      const changed = levelChangeText(job.input);
+      if (changed) setNotice(changed);
     } catch (error) {
       setNotice(FAILURE_TEXT[failureOf(error)]);
     } finally {
@@ -123,11 +127,16 @@ export function Cards() {
           <Screen
             screen={screen}
             flipped={card !== null && flipped === card.id}
+            judgeShown={judgeShown}
             busy={busy}
             refs={{ flipButton, english }}
             onFlip={flip}
             onAnswer={answer}
             onGenerate={() => void generate()}
+            onHideJudge={() => {
+              setJudgeShown(false);
+              english.current?.focus({ preventScroll: true });
+            }}
           />
         )}
         {load.kind === "failed" && (
@@ -153,14 +162,17 @@ export function Cards() {
 interface ScreenProps {
   readonly screen: CardScreen;
   readonly flipped: boolean;
+  /** めくったあとに、答えのめやすを出すか。 */
+  readonly judgeShown: boolean;
   readonly busy: boolean;
   readonly refs: { readonly flipButton: Ref<HTMLButtonElement>; readonly english: Ref<HTMLParagraphElement> };
   readonly onFlip: (card: Card) => void;
   readonly onAnswer: (card: Card, result: ReviewResult) => void;
   readonly onGenerate: () => void;
+  readonly onHideJudge: () => void;
 }
 
-function Screen({ screen, flipped, busy, refs, onFlip, onAnswer, onGenerate }: ScreenProps) {
+function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onGenerate, onHideJudge }: ScreenProps) {
   switch (screen.kind) {
     case "card": {
       const { card, cleared, total } = screen;
@@ -197,10 +209,12 @@ function Screen({ screen, flipped, busy, refs, onFlip, onAnswer, onGenerate }: S
                 <p class="flash-en" lang="en" tabIndex={-1} ref={refs.english}>
                   {card.en}
                 </p>
+                <CardNotes card={card} />
               </div>
             )}
           </article>
 
+          {flipped && judgeShown && <Judge onHide={onHideJudge} />}
           {flipped ? (
             <div class="answers">
               <button type="button" class="answer stock" onClick={() => onAnswer(card, "again")}>
@@ -223,7 +237,7 @@ function Screen({ screen, flipped, busy, refs, onFlip, onAnswer, onGenerate }: S
       return (
         <Status title="文を作っている">
           <p>
-            場面に合わせて、日本語と英語の文を {job.input.count} 組作る。
+            {batchText(job.input)}
             {job.provider === "qwen" ? "数分かかることがある。" : "1 分ほどかかることがある。"}
           </p>
           <p>アプリを閉じても作り続け、次に開いたときにカードが出る。</p>
@@ -280,6 +294,65 @@ function Screen({ screen, flipped, busy, refs, onFlip, onAnswer, onGenerate }: S
   }
 }
 
+/** めくったカードの、英語の下の欄。別の言い方・文法・言い回し。裏の欄を足す前のカードには出さない。 */
+function CardNotes({ card: { alt, grammar, phrase } }: { card: Card }) {
+  if (alt === null && grammar === null && phrase === null) return null;
+  return (
+    <dl class="flash-notes">
+      {alt !== null && (
+        <div>
+          <dt>別の言い方</dt>
+          <dd lang="en" class="notes-en">
+            {alt}
+          </dd>
+        </div>
+      )}
+      {grammar !== null && (
+        <div>
+          <dt>文法</dt>
+          <dd>
+            <b>{grammarOf(grammar.id).name}</b>
+            {grammar.rule !== null && <span>{grammar.rule}</span>}
+          </dd>
+        </div>
+      )}
+      {phrase !== null && (
+        <div>
+          <dt>言い回し</dt>
+          <dd>
+            <b lang="en">{phrase.en}</b>
+            <span>{phrase.ja}</span>
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+/** 言えたか、もう一度かの決め方。答えのボタンのすぐ上に出す。 */
+function Judge({ onHide }: { onHide: () => void }) {
+  return (
+    <section class="judge" aria-labelledby="judge-title">
+      <div class="judge-head">
+        <h2 id="judge-title">答えのめやす</h2>
+        <button type="button" class="text-button" onClick={onHide}>
+          隠す
+        </button>
+      </div>
+      <dl>
+        <div>
+          <dt>言えた</dt>
+          <dd>意味が通じ、文法の間違いがなく、3&nbsp;秒ほどで言い始められた。言い方は違ってよい</dd>
+        </div>
+        <div>
+          <dt>もう一度</dt>
+          <dd>詰まった。文法を間違えた（時制・冠詞・語順など）。意味が変わった</dd>
+        </div>
+      </dl>
+    </section>
+  );
+}
+
 function Status({ title, children }: { title: string; children: ComponentChildren }) {
   return (
     <>
@@ -290,4 +363,30 @@ function Status({ title, children }: { title: string; children: ComponentChildre
       </section>
     </>
   );
+}
+
+const JUDGE_KEY = "cards.judge";
+
+/**
+ * 答えのめやすを出すか。この端末のブラウザにだけ覚える。覚えたものを読めなければ出し、
+ * 書けなければ、開いている間だけ変える。
+ */
+function useJudgeShown(): [boolean, (shown: boolean) => void] {
+  const [shown, setShown] = useState(() => {
+    try {
+      return localStorage.getItem(JUDGE_KEY) !== "hidden";
+    } catch {
+      return true;
+    }
+  });
+  const change = (next: boolean) => {
+    setShown(next);
+    try {
+      if (next) localStorage.removeItem(JUDGE_KEY);
+      else localStorage.setItem(JUDGE_KEY, "hidden");
+    } catch {
+      // プライベートブラウズなどで書けない。開いている間だけ変える。
+    }
+  };
+  return [shown, change];
 }

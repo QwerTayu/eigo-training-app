@@ -1,5 +1,7 @@
-import { type Card, type CardId, type CardSession, DAILY_NEW_CARDS, type ReviewResult } from "../domain/cards.ts";
+import { type Card, type CardId, type CardSession, DAILY_NEW_CARDS, type GenerateCardsInput, type ReviewResult } from "../domain/cards.ts";
+import { grammarOf } from "../domain/grammar.ts";
 import type { JobError, JobOf } from "../domain/jobs.ts";
+import { EASIER_AT, HARDER_AT, LEVEL_INFO } from "../domain/level.ts";
 
 /** カードの画面に出すもの。 */
 export type CardScreen =
@@ -35,3 +37,25 @@ export function afterAnswer(session: CardSession, cardId: CardId, result: Review
   const rest = session.queue.filter(({ id }) => id !== cardId);
   return result === "said" ? { ...session, queue: rest, cleared: session.cleared + 1 } : { ...session, queue: [...rest, card] };
 }
+
+/** 文を作っている間に出す、作る文の難しさと文法。 */
+export function batchText({ level, grammar, count }: GenerateCardsInput): string {
+  const { name, cefr } = LEVEL_INFO[level];
+  const patterns = grammar.map((id) => `「${grammarOf(id).name}」`).join("と");
+  return `${name}（${cefr}）で、${patterns}を練習する文を ${count} 組作る。`;
+}
+
+/** 答えに合わせて難しさを変えたときの知らせ。変えていなければ null。 */
+export function levelChangeText({ level, levelChange }: GenerateCardsInput): string | null {
+  const { name } = LEVEL_INFO[level];
+  switch (levelChange) {
+    case "harder":
+      return `言えたが ${tenths(HARDER_AT)} 割以上だったので、難しさを「${name}」に上げた`;
+    case "easier":
+      return `もう一度が ${tenths(EASIER_AT)} 割以上だったので、難しさを「${name}」に下げた`;
+    case null:
+      return null;
+  }
+}
+
+const tenths = (ratio: number) => Math.round(ratio * 10);

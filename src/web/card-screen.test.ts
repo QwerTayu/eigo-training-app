@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { Card, CardId, CardSession } from "../domain/cards.ts";
 import { parseDay } from "../domain/day.ts";
 import type { JobId, JobOf } from "../domain/jobs.ts";
-import { afterAnswer, screenOf } from "./card-screen.ts";
+import { afterAnswer, batchText, levelChangeText, screenOf } from "./card-screen.ts";
 
 const card = (id: number): Card => ({
   id: id as CardId,
@@ -83,5 +83,21 @@ describe("afterAnswer", () => {
 
   test("残りにないカードへの答えは、何も変えない", () => {
     expect(afterAnswer(session, 99 as CardId, "said")).toBe(session);
+  });
+});
+
+describe("batchText と levelChangeText", () => {
+  const input = { scenes: ["店で頼む"], count: 10, level: "normal", grammar: ["past", "present"], levelChange: null } as const;
+
+  test("作る文の難しさと文法を出す", () => {
+    expect(batchText(input)).toBe("ふつう（B1）で、「過去形」と「現在形」を練習する文を 10 組作る。");
+  });
+
+  test("難しさを変えたときだけ、変えたわけと新しい難しさを知らせる", () => {
+    expect(levelChangeText(input)).toBeNull();
+    expect(levelChangeText({ ...input, levelChange: "harder" })).toBe("言えたが 8 割以上だったので、難しさを「ふつう」に上げた");
+    expect(levelChangeText({ ...input, level: "easy", levelChange: "easier" })).toBe(
+      "もう一度が 4 割以上だったので、難しさを「やさしい」に下げた",
+    );
   });
 });

@@ -495,6 +495,112 @@ h1 {
   border-radius: 4px;
 }
 
+/* 英語の下の欄。別の言い方・文法・言い回しを、左に札、右に中身で並べる。 */
+.flash-notes {
+  margin: 8px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  display: grid;
+  gap: 10px;
+}
+
+.flash-notes > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+
+.flash-notes dt {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.flash-notes dd {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.flash-notes dd b,
+.notes-en {
+  font-weight: 700;
+}
+
+.flash-notes dd span {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+/* 答えのめやす。答えのボタンのすぐ上に置く。 */
+.judge {
+  margin-top: auto;
+  padding: 2px 16px 14px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+}
+
+.judge + .answers {
+  margin-top: 0;
+}
+
+.judge-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -10px;
+}
+
+.judge h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.judge dl {
+  margin: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.judge dl > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
+}
+
+.judge dt {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.judge dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+/* 小さな操作。リンクと同じ青の文字で、地を付けない。 */
+.text-button {
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue);
+}
+
 .answers {
   margin-top: auto;
   display: grid;
