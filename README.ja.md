@@ -101,14 +101,33 @@ secret は `ANTHROPIC_API_KEY` だけを使う。workers.dev とプレビュー�
 
 「言えた」を押すと、カードは次の箱に進む。箱ごとに 1・2・4・8・16 日空け、最後の箱のカードは 16 日ごとに出る。「もう一度」を押すと 1 の箱に戻り、その日のうちにもう一度出る。毎日、出す日の来たカードのあとに、新しいカードを 10 枚まで出す。
 
-設定では、LLM（`claude` か `qwen`）と、カードの文を作る場面と、録音のお題を決める。リポジトリには、誰のものでもない場面とお題だけを置いている。自分の場面とお題は、ブラウザのコンソールから入れる。`PUT /api/settings` は設定を丸ごと入れ替えるので、3 つとも送る。
+めくると、英語の下に、同じことの別の言い方、そのカードで練習する文法の名前と日本語で 1 行の決まり、文に決まった言い回しがあればその言い回しと意味が出る。この欄を足す前に作ったカードには、英語だけが出る。答えのボタンのすぐ上には、言えたかの決め方が出る。意味が通じ、文法の間違いがなく、3 秒ほどで言い始められたら「言えた」。言い方は違ってよい。詰まった、文法を間違えた（時制・冠詞・語順など）、意味が変わったなら「もう一度」。「隠す」を押すと、その端末では出なくなる。設定から、また出せる。
+
+### 難しさと文法
+
+10 組ずつ作る文には、難しさと、1 つか 2 つの文法の型がある。
+
+| 難しさ | CEFR | 語数 |
+|---|---|---|
+| やさしい（`easy`） | A2 | 4〜8 語ほど |
+| ふつう（`normal`） | B1 | 6〜12 語ほど |
+| 難しい（`hard`） | B2 | 8〜16 語ほど |
+
+語数の上限を 3 語以上超えた文は使わない。難しさは、設定の難しさ（はじめはやさしい）から始める。文を作る仕事を並べるたびに、今の難しさで作ったカードへの答えを見る。数えるのはカードごと・日ごとの最初の答えだけで、最近の 20 回を使う。10 回以上あれば、言えたが 8 割以上で 1 段難しく、もう一度が 4 割以上で 1 段やさしくする。変えた難しさは設定に書き、画面で知らせる。自分で難しさを選ぶと、選んだあとにその難しさで作ったカードの答えから数え直す。
+
+文法の型は、学校で習う順に、現在形から仮定法まで並べてある。一覧は [src/domain/grammar.ts](src/domain/grammar.ts) にある。設定で単元を決めていれば、どのカードもその型を練習する。決めていなければ、まだ身に付いていない最初の型を主にし、身に付いた型のうち、いちばん長く練習していないものを 1 つ混ぜる。身に付いたとは、その型の最近の最初の答え 20 回（10 回以上）で、言えたが 8 割以上のこと。
+
+カードの画面の「設定」で、難しさと単元を変えられる。まだ出していないカードが残っていて、文を作っていないときは、「作り直す」でそのカードを捨て、今の設定で作り直せる。答えたカードは残る。
+
+設定では、LLM（`claude` か `qwen`）と、カードの文を作る場面と、録音のお題を決める。リポジトリには、誰のものでもない場面とお題だけを置いている。自分の場面とお題は、ブラウザのコンソールから入れる。`PUT /api/settings` は設定を丸ごと入れ替えるので、今の設定を読んでから、難しさと単元も含めて全部送る。
 
 ```js
+const settings = await (await fetch("/api/settings")).json();
 await fetch("/api/settings", {
 	method: "PUT",
 	headers: { "Content-Type": "application/json" },
 	body: JSON.stringify({
-		provider: "claude",
+		...settings,
 		scenes: ["店で頼む", "上司に相談する"],
 		topics: [
 			{ id: "town", title: "住んでいる町を紹介する", measured: true },
@@ -155,7 +174,7 @@ await fetch("/api/settings", {
 | `PUT` | `/api/menu` | メニュー | メニュー |
 | `GET` | `/api/cards/session` | | 今日のカード（残り、今日言えた数、いちばん新しい仕事） |
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` か `{"result": "again"}` | 今日のカード |
-| `POST` | `/api/cards/generate` | `{}` | 仕事（`202`） |
+| `POST` | `/api/cards/generate` | `{}` か `{"replaceUnseen": true}` | 仕事（`202`） |
 | `GET` | `/api/jobs/:id` | | 仕事 |
 | `GET` | `/api/recordings` | | お題、新しい録音 5 つ、録音の画面が記録する練習 |
 | `POST` | `/api/recordings?topic=town` | 録音（`audio/wav`、16 kHz・モノラル・16 ビット、1 秒から 3 分） | 録音とその仕事（`202`） |
@@ -163,9 +182,9 @@ await fetch("/api/settings", {
 | `POST` | `/api/recordings/:id/retry` | `{}` | 録音とその仕事（`202`） |
 | `GET` | `/api/history` | | 直近 28 日の分数、毎日の目標、お題ごとの測る録音 |
 | `GET` | `/api/settings` | | 設定 |
-| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...]}` | 設定 |
+| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...], "level": "easy", "unit": null}` | 設定 |
 
-`amount` は、毎日の練習なら分、毎週の練習なら回。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`POST /api/recordings/:id/retry` は、その録音のいちばん新しい仕事が失敗していなければ、何もしない。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
+`amount` は、毎日の練習なら分、毎週の練習なら回。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`replaceUnseen` を付けると、並べる前に、まだ一度も答えていないカードを消す。終わっていない仕事を返すときは消さない。`PUT /api/settings` の `level` は `easy`・`normal`・`hard`、`unit` は `src/domain/grammar.ts` の文法の id か `null`。どちらもない設定は、`easy` と `null` として読む。`POST /api/recordings/:id/retry` は、その録音のいちばん新しい仕事が失敗していなければ、何もしない。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
 
 ## ライセンス
 

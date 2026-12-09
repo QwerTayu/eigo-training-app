@@ -101,14 +101,33 @@ Each card is a short Japanese sentence and the English you would say in that mom
 
 Answering 言えた sends a card to the next box. The boxes wait 1, 2, 4, 8 and 16 days, and a card in the last box comes back every 16 days. もう一度 puts the card back in box 1 and shows it again later the same day. Each day shows the cards that are due, then up to 10 new cards.
 
-The settings choose the LLM (`claude` or `qwen`), the scenes the cards are written for, and the topics you record. The repository ships generic scenes and topics. Replace them with your own from the browser console. `PUT /api/settings` replaces the whole settings, so send all three fields:
+After you flip a card, the back shows the English, one other natural way to say it, the grammar pattern the card practices with a one-line rule in Japanese, and a fixed expression with its meaning when the sentence has one. Cards written before these fields existed show the English only. Above the answer buttons, the screen shows how to judge your answer. Press 言えた when the meaning got across with no grammar mistake and you started within about 3 seconds, even in different words. Press もう一度 when you got stuck, made a grammar mistake (tense, articles, word order), or changed the meaning. 隠す hides this rule on that device. The settings bring it back.
+
+### Level and grammar
+
+Each batch of 10 cards has a level and one or two grammar patterns.
+
+| Level | CEFR | Words |
+|---|---|---|
+| やさしい (`easy`) | A2 | about 4 to 8 |
+| ふつう (`normal`) | B1 | about 6 to 12 |
+| 難しい (`hard`) | B2 | about 8 to 16 |
+
+The app drops a sentence that runs more than 2 words over the level's limit. The level starts at the one in the settings, やさしい by default. Each time the app queues a batch, it looks at your answers to the cards written at the current level. It counts only the first answer to each card on each day, and it uses the latest 20 of those. With at least 10, it moves one level up when 80% or more were 言えた, and one level down when 40% or more were もう一度. It writes the new level to the settings and tells you on screen. When you choose a level yourself, the count starts again from the cards written at that level after your choice.
+
+The grammar patterns follow the order taught at school, from the present tense to the subjunctive. The list is in [src/domain/grammar.ts](src/domain/grammar.ts). When the settings name a unit, every card practices that pattern. Without a unit, the batch practices the first pattern you have not yet learned, and mixes in the learned pattern you practiced least recently. A pattern counts as learned when its latest 20 first answers (at least 10) are 80% or more 言えた.
+
+The 設定 button on the cards screen changes the level and the unit. When cards you have not seen yet are left and no batch is being written, 作り直す discards those cards and writes a new batch with the current settings. Cards you have answered stay.
+
+The settings choose the LLM (`claude` or `qwen`), the scenes the cards are written for, and the topics you record. The repository ships generic scenes and topics. Replace them with your own from the browser console. `PUT /api/settings` replaces the whole settings, so read them first and send every field back, the level and the unit included:
 
 ```js
+const settings = await (await fetch("/api/settings")).json();
 await fetch("/api/settings", {
 	method: "PUT",
 	headers: { "Content-Type": "application/json" },
 	body: JSON.stringify({
-		provider: "claude",
+		...settings,
 		scenes: ["店で頼む", "上司に相談する"],
 		topics: [
 			{ id: "town", title: "住んでいる町を紹介する", measured: true },
@@ -155,7 +174,7 @@ Every route sits behind Access in production. Every answer is JSON.
 | `PUT` | `/api/menu` | The menu | The menu |
 | `GET` | `/api/cards/session` | | Today's cards: the queue, how many you said today, the latest job |
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` or `{"result": "again"}` | Today's cards |
-| `POST` | `/api/cards/generate` | `{}` | The job, with `202` |
+| `POST` | `/api/cards/generate` | `{}` or `{"replaceUnseen": true}` | The job, with `202` |
 | `GET` | `/api/jobs/:id` | | The job |
 | `GET` | `/api/recordings` | | The topics, the 5 newest recordings, and the menu item the screen logs to |
 | `POST` | `/api/recordings?topic=town` | The recording as `audio/wav`, 16 kHz mono 16-bit, 1 second to 3 minutes | The recording and its job, with `202` |
@@ -163,9 +182,9 @@ Every route sits behind Access in production. Every answer is JSON.
 | `POST` | `/api/recordings/:id/retry` | `{}` | The recording and its job, with `202` |
 | `GET` | `/api/history` | | Minutes for each of the last 28 days, the daily goal, and the measured recordings for each topic |
 | `GET` | `/api/settings` | | The settings |
-| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...]}` | The settings |
+| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...], "level": "easy", "unit": null}` | The settings |
 
-`amount` is minutes for a daily item and times for a weekly item. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/cards/generate` returns the unfinished job instead when there is one. `POST /api/recordings/:id/retry` does nothing when the latest job of that recording has not failed. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
+`amount` is minutes for a daily item and times for a weekly item. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/cards/generate` returns the unfinished job instead when there is one. With `replaceUnseen`, it first deletes the cards you have never answered, unless it returns an unfinished job. In `PUT /api/settings`, `level` is `easy`, `normal` or `hard`, and `unit` is a grammar id from `src/domain/grammar.ts` or `null`. Settings without them read as `easy` and `null`. `POST /api/recordings/:id/retry` does nothing when the latest job of that recording has not failed. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
 
 ## Licence
 
