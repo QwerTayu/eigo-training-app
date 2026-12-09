@@ -1,6 +1,10 @@
 // 手元で動かすときだけの入口。`npm run dev` が使い、本番の設定（wrangler.jsonc の main）からは読まない。
 // Access を通らない代わりに、手元のマシンのブラウザで、この入口から開いたページだけを通す。
+import type { ProviderName } from "../domain/settings.ts";
 import { type Admit, createApp, refuse } from "./app.ts";
+import { readClaudeModel, readQwenConfig } from "./config.ts";
+import { claude, type Llm, qwen, type Send } from "./llm.ts";
+import { Notebook as DeployedNotebook } from "./notebook.ts";
 
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1"]);
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1"]);
@@ -22,5 +26,29 @@ const admitLocal: Admit = async ({ url, headers }) => {
   return local && ours ? null : refuse("foreignPage");
 };
 
-export { Notebook } from "./notebook.ts";
+const send: Send = (url, init) => fetch(url, init);
+
+/**
+ * 手元の帳面。`npm run fake-llm` の偽の LLM に送れるようにする。
+ * - vars の ANTHROPIC_BASE_URL が手元の http の URL なら、Claude への頼みをそこに送る。鍵は送らない。
+ * - QWEN_URL が手元の URL なら、MESH を通さずに直に送る（手元では VPC のバインディングが動かない）。
+ * どちらでもなければ、本番と同じにつなぐ。
+ */
+export class Notebook extends DeployedNotebook {
+  protected override llmFor(provider: ProviderName): Llm {
+    const { env } = this;
+    const fakeClaude = loopbackOrigin(env.ANTHROPIC_BASE_URL);
+    if (provider === "claude" && fakeClaude) return claude({ apiKey: "fake-llm", baseUrl: fakeClaude, model: readClaudeModel(env) }, send);
+    if (provider === "qwen" && loopbackOrigin(env.QWEN_URL)) return qwen(readQwenConfig(env), send);
+    return super.llmFor(provider);
+  }
+}
+
+/** 手元の http の URL なら、その origin。 */
+function loopbackOrigin(value: unknown): string | null {
+  if (typeof value !== "string" || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return url.protocol === "http:" && LOOPBACK_NAMES.has(url.hostname) && url.pathname === "/" ? url.origin : null;
+}
+
 export default createApp(admitLocal);

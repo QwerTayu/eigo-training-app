@@ -1,0 +1,256 @@
+// 手元の入口を workerd で動かし、カード・文を作る仕事・設定の /api を確かめる。
+// 帳面は本物の SQLite の Durable Object で、仕事は本物の alarm で動く。LLM だけが testing/fake-llm.ts の偽物。
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { TestHarness } from "wrangler";
+import type { CardDraft, CardSession } from "../domain/cards.ts";
+import { type Job, RUNNING_TIMEOUT_MS } from "../domain/jobs.ts";
+import { DEFAULT_SETTINGS } from "../domain/settings.ts";
+import type { TodayView } from "../domain/today.ts";
+import { type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
+import { example, startApp } from "./testing/local.ts";
+
+const ORIGIN = "http://127.0.0.1:8787";
+
+let fake: FakeLlm;
+let app: TestHarness;
+
+beforeAll(async () => {
+  fake = await startFakeLlm();
+  app = await startApp({ main: "src/worker/dev.ts", vars: { ANTHROPIC_BASE_URL: fake.url, QWEN_URL: fake.url } });
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+  await fake?.close();
+});
+beforeEach(async () => {
+  const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+  for (const table of ["card_reviews", "cards", "jobs", "settings", "logs", "menu"]) await storage.exec(`DELETE FROM ${table}`);
+  await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+  fake.requests.length = 0;
+});
+
+/** このページの JavaScript から送ったリクエスト。 */
+function send(path: string, init: { method?: string; body?: unknown } = {}) {
+  const { method = "GET", body } = init;
+  const fromPage = method === "GET" ? { "Sec-Fetch-Site": "same-origin" } : { Origin: ORIGIN };
+  return app.getWorker().fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: { "CF-Connecting-IP": "127.0.0.1", ...fromPage },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function json<T>(response: Response, status = 200): Promise<T> {
+  const body: unknown = await response.json();
+  expect(response.status, JSON.stringify(body)).toBe(status);
+  return body as T;
+}
+
+const session = async () => json<CardSession>(await send("/api/cards/session"));
+const enqueue = async () => json<Job>(await send("/api/cards/generate", { method: "POST", body: {} }), 202);
+const answer = async (cardId: number, result: string) =>
+  json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
+
+/** 仕事が status になるまで待つ。alarm は本物なので、少し待つ。 */
+async function until(id: number, done: (job: Job) => boolean): Promise<Job> {
+  for (let i = 0; i < 200; i++) {
+    const job = await json<Job>(await send(`/api/jobs/${id}`));
+    if (done(job)) return job;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Job ${id} didn't reach the state in time`);
+}
+const finished = (id: number) => until(id, ({ status }) => status === "done" || status === "failed");
+
+/** 文を作る仕事を 1 つ終わらせて、今日の分を返す。 */
+async function generated(): Promise<CardSession> {
+  expect((await finished((await enqueue()).id)).status).toBe("done");
+  return session();
+}
+
+const drafts = ({ queue }: CardSession): CardDraft[] => queue.map(({ scene, ja, en }) => ({ scene, ja, en }));
+
+describe("文を作る仕事", () => {
+  test("並べるとすぐ queued で返り、alarm で動いて done になる。作ったカードが今日の分に出る", async () => {
+    const queued = await enqueue();
+    expect(queued).toMatchObject({
+      kind: "generateCards",
+      status: "queued",
+      provider: "claude",
+      input: { scenes: DEFAULT_SETTINGS.scenes, count: 10 },
+      attempts: 0,
+      startedAt: null,
+      result: null,
+      error: null,
+    });
+
+    const done = await finished(queued.id);
+    expect(done).toMatchObject({ status: "done", attempts: 1, result: { added: 10, skipped: 0 }, error: null });
+    expect(done.finishedAt).toBeGreaterThanOrEqual(done.startedAt ?? Number.POSITIVE_INFINITY);
+
+    const today = await session();
+    expect(today).toMatchObject({ cardCount: 10, unseen: 10, cleared: 0, logTo: "ja-to-en", job: { id: queued.id, status: "done" } });
+    expect(today.queue).toHaveLength(10);
+    expect(new Set(today.queue.map(({ scene }) => scene))).toEqual(new Set(DEFAULT_SETTINGS.scenes));
+  });
+
+  test("Claude には、vars のモデルと structured outputs で頼み、本物の鍵は送らない", async () => {
+    await generated();
+    expect(fake.requests).toHaveLength(1);
+    const [request] = fake.requests;
+    expect(request).toMatchObject({
+      path: "/v1/messages",
+      headers: { "x-api-key": "fake-llm", "anthropic-version": "2026-10-21" },
+      body: { model: example.vars?.CLAUDE_MODEL, output_config: { effort: "low", format: { type: "json_schema" } } },
+    });
+  });
+
+  test("2 回目は、もう帳面にある英文を避けるよう LLM に見せる", async () => {
+    const first = await generated();
+    await generated();
+    const user = String((fake.requests[1]?.body.messages as { content: string }[] | undefined)?.[0]?.content);
+    for (const { en } of first.queue) expect(user).toContain(JSON.stringify(en));
+  });
+
+  test("終わっていない仕事があれば、新しく並べずにその仕事を返す", async () => {
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
+    const first = await enqueue();
+    await until(first.id, ({ status }) => status === "running");
+    expect(await enqueue()).toMatchObject({ id: first.id, status: "running" });
+    expect((await session()).job).toMatchObject({ id: first.id, status: "running" });
+    release();
+    expect((await finished(first.id)).status).toBe("done");
+    expect(fake.requests).toHaveLength(1);
+  });
+
+  test("答えの形の違い、LLM のエラー、断りは、わけを付けて失敗にし、カードは増えない", async () => {
+    const cases = [
+      [{ kind: "text", text: "Sure! Here are some cards." }, { reason: "badOutput", detail: "The answer was not JSON" }],
+      [{ kind: "text", text: '{"items":[]}' }, { reason: "badOutput", detail: 'The answer had no "cards" list' }],
+      [
+        { kind: "status", status: 529, body: { type: "error", error: { type: "overloaded_error", message: "Overloaded" } } },
+        { reason: "providerError", detail: "HTTP 529 overloaded_error" },
+      ],
+      [{ kind: "refusal" }, { reason: "refused" }],
+    ] as const;
+    for (const [reply, error] of cases) {
+      fake.queue(reply);
+      const job = await finished((await enqueue()).id);
+      expect(job, reply.kind).toMatchObject({ status: "failed", result: null, error });
+    }
+    expect(await session()).toMatchObject({ cardCount: 0, queue: [], job: { status: "failed", error: { reason: "refused" } } });
+  });
+
+  test("前からある英文は入れない。全部が前と同じなら duplicates で失敗にする", async () => {
+    const first = await generated();
+    const old = drafts(first);
+    fake.queue({ kind: "text", text: JSON.stringify({ cards: old }) });
+    expect(await finished((await enqueue()).id)).toMatchObject({ status: "failed", error: { reason: "duplicates" } });
+
+    const fresh = { scene: "店で頼む", ja: "袋は要りません。", en: "I don't need a bag, thanks." };
+    const shouted = { ...old[0], en: old[0]?.en.toUpperCase() };
+    fake.queue({ kind: "text", text: JSON.stringify({ cards: [shouted, fresh] }) });
+    expect(await finished((await enqueue()).id)).toMatchObject({ status: "done", result: { added: 1, skipped: 1 } });
+    expect((await session()).cardCount).toBe(11);
+  });
+
+  test("止まったまま時間が過ぎた仕事は、1 回目は並べ直して動かし、2 回目は timedOut で失敗にする", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    const stuck = (id: number, attempts: number) =>
+      storage.exec(
+        `INSERT INTO jobs (id, kind, status, provider, input, attempts, created_at, started_at)
+         VALUES (?, 'generateCards', 'running', 'claude', ?, ?, 0, ?)`,
+        id,
+        JSON.stringify({ scenes: ["店で頼む"], count: 10 }),
+        attempts,
+        Date.now() - RUNNING_TIMEOUT_MS - 1000,
+      );
+
+    await stuck(901, 1);
+    expect(await enqueue()).toMatchObject({ id: 901, status: "queued", attempts: 1 });
+    expect(await finished(901)).toMatchObject({ status: "done", attempts: 2, result: { added: 10 } });
+
+    await stuck(902, 2);
+    const next = await enqueue();
+    expect(next.id).not.toBe(902);
+    expect(await json<Job>(await send("/api/jobs/902"))).toMatchObject({ status: "failed", error: { reason: "timedOut" } });
+    expect((await finished(next.id)).status).toBe("done");
+  });
+
+  test("設定を qwen にすると、Ollama の /api/chat に頼む", async () => {
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, provider: "qwen" } }));
+    const job = await finished((await enqueue()).id);
+    expect(job).toMatchObject({ provider: "qwen", status: "done", result: { added: 10 } });
+    expect(fake.requests.map(({ path, body }) => [path, body.model, body.stream])).toEqual([
+      ["/api/chat", example.vars?.QWEN_MODEL, false],
+    ]);
+  });
+
+  test("ない仕事は 404", async () => {
+    expect((await send("/api/jobs/999999")).status).toBe(404);
+    expect((await send("/api/jobs/first")).status).toBe(404);
+  });
+});
+
+describe("カードに答える", () => {
+  test("もう一度のカードは後ろに回り、言えたカードは今日の残りから外れて、言えた数に入る", async () => {
+    const start = await generated();
+    const [first, second] = start.queue;
+    if (!first || !second) return expect.unreachable();
+
+    const again = await answer(first.id, "again");
+    expect(again.queue.map(({ id }) => id)).toEqual([...start.queue.slice(1), first].map(({ id }) => id));
+    expect(again.cleared).toBe(0);
+
+    const said = await answer(second.id, "said");
+    expect(said).toMatchObject({ cleared: 1, unseen: 8 });
+    expect(said.queue.map(({ id }) => id)).not.toContain(second.id);
+    expect(said.queue.at(-1)?.id).toBe(first.id);
+  });
+
+  test("今日もう言えたカードに 2 度答えても、何も変わらない", async () => {
+    const [card] = (await generated()).queue;
+    if (!card) return expect.unreachable();
+    const once = await answer(card.id, "said");
+    expect(await answer(card.id, "said")).toEqual(once);
+    expect(await answer(card.id, "again")).toEqual(once);
+  });
+
+  test("ないカードは 404、答えの形が違えば 400", async () => {
+    const [card] = (await generated()).queue;
+    expect((await send("/api/cards/999999/review", { method: "POST", body: { result: "said" } })).status).toBe(404);
+    expect((await send("/api/cards/abc/review", { method: "POST", body: { result: "said" } })).status).toBe(404);
+    for (const body of [{ result: "maybe" }, {}, "said"]) {
+      const response = await send(`/api/cards/${card?.id}/review`, { method: "POST", body });
+      expect([response.status, await response.json()]).toEqual([400, expect.objectContaining({ reason: "badRequest" })]);
+    }
+  });
+
+  test("カードの練習の分は、結び付けた練習に記録し、今日の画面に出る", async () => {
+    const { logTo } = await session();
+    const view = await json<TodayView>(await send("/api/log", { method: "POST", body: { itemId: logTo, amount: 3 } }));
+    expect(view.daily.find(({ item }) => item.activity === "cards")).toMatchObject({ minutes: 3 });
+  });
+
+  test("カードがなければ、今日の分も仕事もない", async () => {
+    expect(await session()).toMatchObject({ queue: [], cleared: 0, unseen: 0, cardCount: 0, job: null });
+  });
+});
+
+describe("/api/settings", () => {
+  test("はじめは見本の場面と claude。PUT で丸ごと入れ替え、次の仕事から使う", async () => {
+    expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
+    const mine = { provider: "claude", scenes: ["店で頼む", "道や交通で困る"] };
+    expect(await json(await send("/api/settings", { method: "PUT", body: mine }))).toEqual(mine);
+    expect(await json(await send("/api/settings"))).toEqual(mine);
+    expect((await enqueue()).input.scenes).toEqual(mine.scenes);
+  });
+
+  test("形の違う設定は 400 で断り、前の設定のまま", async () => {
+    for (const body of [{ provider: "gpt", scenes: ["店で頼む"] }, { provider: "claude", scenes: [] }, []]) {
+      expect((await send("/api/settings", { method: "PUT", body })).status).toBe(400);
+    }
+    expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
+  });
+});

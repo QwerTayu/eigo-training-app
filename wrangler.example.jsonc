@@ -25,8 +25,19 @@
     // team のドメインは https:// を付けずに書く。AUD は、アプリの画面の「Application Audience (AUD) Tag」。
     // 例の値のままなら、/api は 500 の misconfigured を返す。
     "ACCESS_TEAM_DOMAIN": "example.cloudflareaccess.com",
-    "ACCESS_AUD": "0000000000000000000000000000000000000000000000000000000000000000"
+    "ACCESS_AUD": "0000000000000000000000000000000000000000000000000000000000000000",
+    // カードの文を作る Claude のモデル。短い文を 10 組作るだけなので、速くて安い Haiku にしている。
+    // 鍵は secret の ANTHROPIC_API_KEY に置き、ここには書かない。
+    "CLAUDE_MODEL": "claude-haiku-5-5",
+    // Qwen を動かす Ollama。Cloudflare Mesh の IPv4 で書く（Mesh は名前ではなく IP で届ける）。
+    // 例の値のままで設定を qwen にすると、文を作る仕事は 500 の misconfigured で断られる。
+    "QWEN_URL": "http://192.0.2.1:11434",
+    "QWEN_MODEL": "qwen3:8b"
   },
+  // ANTHROPIC_API_KEY は wrangler secret put で入れる。ここには名前だけを書く。
+  "secrets": { "required": ["ANTHROPIC_API_KEY"] },
+  // Qwen に届く道。Cloudflare Mesh の網に、Worker から HTTP で入る。手元では動かない（npm run dev は --local で外す）。
+  "vpc_networks": [{ "binding": "MESH", "network_id": "cf1:network", "remote": true }],
 
   // メニューと記録を持つ帳面。全部で 1 つだけ。
   "durable_objects": { "bindings": [{ "name": "NOTEBOOK", "class_name": "Notebook" }] },

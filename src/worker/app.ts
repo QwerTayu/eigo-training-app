@@ -1,14 +1,20 @@
+import type { CardId } from "../domain/cards.ts";
 import { type Day, dayAt } from "../domain/day.ts";
+import type { JobId } from "../domain/jobs.ts";
 import { ITEM_ID, MAX_AMOUNT, parseMenu } from "../domain/menu.ts";
 import { InvalidInput, readInteger, readMatching, readRecord } from "../domain/parse.ts";
+import { parseSettings } from "../domain/settings.ts";
 import { ConfigError, readConfig } from "./config.ts";
-import type { Notebook, Outcome } from "./notebook.ts";
+import type { LlmEnv } from "./llm.ts";
+import type { JobOutcome, Notebook, Outcome } from "./notebook.ts";
 
-export interface Env {
+export interface Env extends LlmEnv {
   /** wrangler.jsonc の vars。 */
   readonly TIME_ZONE?: unknown;
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
+  /** 手元の入口（dev.ts）だけが読む。Claude への頼みを、手元の偽の LLM に送る。 */
+  readonly ANTHROPIC_BASE_URL?: unknown;
   readonly NOTEBOOK: DurableObjectNamespace<Notebook>;
 }
 
@@ -52,39 +58,55 @@ interface Call {
   readonly request: Request;
   readonly notebook: DurableObjectStub<Notebook>;
   readonly today: Day;
+  /** 経路の `:name` に当たった部分。 */
+  readonly params: Readonly<Record<string, string | undefined>>;
 }
 
 type Handler = (call: Call) => Promise<Response>;
+type Route = readonly [URLPattern, Readonly<Record<string, Handler>>];
 
-const ROUTES: ReadonlyMap<string, Readonly<Record<string, Handler>>> = new Map([
-  ["/api/today", { GET: async ({ notebook, today }) => Response.json(await notebook.today(today)) }],
-  [
-    "/api/log",
-    {
-      POST: async ({ request, notebook, today }) => {
-        const { itemId, amount } = readRecord(await readBody(request), "the body");
-        const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
-        return answer(await notebook.log(today, id, readInteger(amount, "amount", 1, MAX_AMOUNT), Date.now()));
-      },
+const route = (pathname: string, handlers: Readonly<Record<string, Handler>>): Route => [new URLPattern({ pathname }), handlers];
+
+const ROUTES: readonly Route[] = [
+  route("/api/today", { GET: async ({ notebook, today }) => Response.json(await notebook.today(today)) }),
+  route("/api/log", {
+    POST: async ({ request, notebook, today }) => {
+      const { itemId, amount } = readRecord(await readBody(request), "the body");
+      const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
+      return answer(await notebook.log(today, id, readInteger(amount, "amount", 1, MAX_AMOUNT), Date.now()));
     },
-  ],
-  [
-    "/api/log/undo",
-    {
-      POST: async ({ request, notebook, today }) => {
-        const { entryId } = readRecord(await readBody(request), "the body");
-        return answer(await notebook.undo(today, readInteger(entryId, "entryId", 1, Number.MAX_SAFE_INTEGER)));
-      },
+  }),
+  route("/api/log/undo", {
+    POST: async ({ request, notebook, today }) => {
+      const { entryId } = readRecord(await readBody(request), "the body");
+      return answer(await notebook.undo(today, readInteger(entryId, "entryId", 1, Number.MAX_SAFE_INTEGER)));
     },
-  ],
-  [
-    "/api/menu",
-    {
-      GET: async ({ notebook }) => Response.json(await notebook.menu()),
-      PUT: async ({ request, notebook }) => Response.json(await notebook.replaceMenu(parseMenu(await readBody(request)))),
+  }),
+  route("/api/menu", {
+    GET: async ({ notebook }) => Response.json(await notebook.menu()),
+    PUT: async ({ request, notebook }) => Response.json(await notebook.replaceMenu(parseMenu(await readBody(request)))),
+  }),
+  route("/api/cards/session", { GET: async ({ notebook, today }) => Response.json(await notebook.cardSession(today)) }),
+  route("/api/cards/:id(\\d{1,15})/review", {
+    POST: async ({ request, notebook, today, params }) => {
+      const { result } = readRecord(await readBody(request), "the body");
+      if (result !== "said" && result !== "again") throw new InvalidInput('Set result to "said" or "again"');
+      const session = await notebook.reviewCard(today, Number(params.id) as CardId, result, Date.now());
+      return session ? Response.json(session) : refuse("notFound");
     },
-  ],
-]);
+  }),
+  route("/api/cards/generate", { POST: async ({ notebook }) => answerJob(await notebook.generateCards(Date.now())) }),
+  route("/api/jobs/:id(\\d{1,15})", {
+    GET: async ({ notebook, params }) => {
+      const job = await notebook.job(Number(params.id) as JobId);
+      return job ? Response.json(job) : refuse("notFound");
+    },
+  }),
+  route("/api/settings", {
+    GET: async ({ notebook }) => Response.json(await notebook.settings()),
+    PUT: async ({ request, notebook }) => Response.json(await notebook.replaceSettings(parseSettings(await readBody(request)))),
+  }),
+];
 
 /** メニューを入れ替えても収まる大きさ。 */
 const MAX_BODY = 64 * 1024;
@@ -95,15 +117,16 @@ export function createApp(admit: Admit): ExportedHandler<Env> {
     const url = new URL(request.url);
     const refusal = await admit(request, env);
     if (refusal) return refusal;
-    const route = ROUTES.get(url.pathname);
-    if (!route) return refuse("notFound");
-    const handler = Object.hasOwn(route, request.method) ? route[request.method] : undefined;
-    if (!handler) return new Response(null, { status: STATUS.methodNotAllowed, headers: { Allow: Object.keys(route).join(", ") } });
+    const found = matchRoute(url);
+    if (!found) return refuse("notFound");
+    const { handlers, params } = found;
+    const handler = Object.hasOwn(handlers, request.method) ? handlers[request.method] : undefined;
+    if (!handler) return new Response(null, { status: STATUS.methodNotAllowed, headers: { Allow: Object.keys(handlers).join(", ") } });
     // 書き換えるリクエストは、このアプリのページからだけ受ける。
     if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) return refuse("foreignPage");
     const { timeZone } = readConfig(env);
     const notebook = env.NOTEBOOK.get(env.NOTEBOOK.idFromName("me"));
-    return handler({ request, notebook, today: dayAt(Date.now(), timeZone) });
+    return handler({ request, notebook, today: dayAt(Date.now(), timeZone), params });
   };
 
   return {
@@ -114,6 +137,14 @@ export function createApp(admit: Admit): ExportedHandler<Env> {
       return fresh;
     },
   };
+}
+
+function matchRoute(url: URL): { handlers: Readonly<Record<string, Handler>>; params: Call["params"] } | null {
+  for (const [pattern, handlers] of ROUTES) {
+    const match = pattern.exec(url);
+    if (match) return { handlers, params: match.pathname.groups };
+  }
+  return null;
 }
 
 async function readBody(request: Request): Promise<unknown> {
@@ -128,6 +159,11 @@ async function readBody(request: Request): Promise<unknown> {
 
 function answer(outcome: Outcome): Response {
   return "view" in outcome ? Response.json(outcome.view) : refuse(outcome.refused);
+}
+
+/** 並べた仕事は 202 で返す。終わるのを待たない。 */
+function answerJob(outcome: JobOutcome): Response {
+  return "job" in outcome ? Response.json(outcome.job, { status: 202 }) : refuse(outcome.refused, outcome.problem);
 }
 
 function explainFailure(error: unknown): Response {

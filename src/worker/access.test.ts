@@ -12,7 +12,10 @@ let app: TestHarness;
 
 beforeAll(async () => {
   restore = access.install();
-  app = await startApp({ vars: { ACCESS_TEAM_DOMAIN: access.teamDomain, ACCESS_AUD: access.audience } });
+  // ANTHROPIC_BASE_URL は手元の入口だけが読む。本番の入口では効かないことを確かめるために置く。
+  app = await startApp({
+    vars: { ACCESS_TEAM_DOMAIN: access.teamDomain, ACCESS_AUD: access.audience, ANTHROPIC_BASE_URL: "http://127.0.0.1:9" },
+  });
 }, 60_000);
 afterAll(async () => {
   await app.close();
@@ -44,6 +47,8 @@ describe("本番の入口", () => {
     await expectSignIn(await send("/api/nothing", null));
     await expectSignIn(await send("/api/log", null, { method: "POST", body: { itemId: "shadowing", amount: 10 } }));
     await expectSignIn(await send("/api/menu", null, { method: "PUT", body: [] }));
+    await expectSignIn(await send("/api/cards/generate", null, { method: "POST", body: {} }));
+    await expectSignIn(await send("/api/settings", null, { method: "PUT", body: { provider: "qwen", scenes: ["店で頼む"] } }));
     expect(await (await send("/api/today", await access.token())).json()).toMatchObject({ minutes: 0 });
   });
 
@@ -62,6 +67,16 @@ describe("本番の入口", () => {
       "not-a-jwt",
     ];
     for (const token of wrong) await expectSignIn(await send("/api/today", token));
+  });
+
+  test("Claude の鍵の secret がなければ、文を作る仕事を並べずに 500 の misconfigured。ANTHROPIC_BASE_URL は効かない", async () => {
+    const token = await access.token();
+    const response = await send("/api/cards/generate", token, { method: "POST", body: {} });
+    expect([response.status, await response.json()]).toEqual([
+      500,
+      { reason: "misconfigured", problem: "Set the ANTHROPIC_API_KEY secret with wrangler secret put" },
+    ]);
+    expect(await (await send("/api/cards/session", token)).json()).toMatchObject({ job: null, cardCount: 0 });
   });
 
   test("公開鍵を取れなければ、通さずに 503", async () => {

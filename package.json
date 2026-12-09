@@ -9,7 +9,8 @@
     "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
-    "dev": "wrangler dev src/worker/dev.ts --ip 127.0.0.1 --infer-origin-from-routes=false",
+    "dev": "wrangler dev src/worker/dev.ts --ip 127.0.0.1 --infer-origin-from-routes=false --local",
+    "fake-llm": "node tools/fake-llm.ts",
     "build": "wrangler deploy --dry-run --outdir dist/worker --config wrangler.example.jsonc",
     "typecheck": "tsc --build",
     "test": "vitest run",
