@@ -1,9 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import { Cards } from "./Cards.tsx";
+import { History } from "./History.tsx";
 import { Recording } from "./Recording.tsx";
 import { Today } from "./Today.tsx";
 
-/** 下のタブ。記録は、まだ中身がない。`#recording/12` のように、タブの下の画面も同じタブにする。 */
+/** 下のタブ。`#recording/12` のように、タブの下の画面も同じタブにする。 */
 const TABS = [
   { hash: "#today", label: "今日" },
   { hash: "#cards", label: "カード" },
@@ -26,18 +27,7 @@ export function App() {
 
   return (
     <div class="app">
-      {tab.hash === "#today" ? (
-        <Today />
-      ) : tab.hash === "#cards" ? (
-        <Cards />
-      ) : tab.hash === "#recording" ? (
-        <Recording />
-      ) : (
-        <main class="screen">
-          <h1>{tab.label}</h1>
-          <p class="message">まだない</p>
-        </main>
-      )}
+      {tab.hash === "#today" ? <Today /> : tab.hash === "#cards" ? <Cards /> : tab.hash === "#recording" ? <Recording /> : <History />}
       <nav class="tabs" aria-label="画面">
         {TABS.map(({ hash, label }) => (
           <a key={hash} href={hash} aria-current={hash === tab.hash ? "page" : undefined}>

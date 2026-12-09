@@ -591,7 +591,9 @@ h1 {
 
 .topics h2,
 .recent h2,
-.review h2 {
+.review h2,
+.days h2,
+.chart-card h2 {
   margin: 0;
   font-size: 17px;
   font-weight: 700;
@@ -963,6 +965,209 @@ h1 {
   font-size: 15px;
   font-weight: 500;
   line-height: 1.7;
+}
+
+/* 記録の画面。測るお題を選び、回ごとの数と、日ごとの分数を見る。 */
+/* お題の名前は折り返さない。並びきらなければ、次の行に送って幅を広げる。 */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chip {
+  flex: 1 1 auto;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 6px 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--card);
+}
+
+.chip[aria-pressed="true"]:focus-visible {
+  outline-color: var(--blue);
+}
+
+.chart-card {
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  overflow: hidden;
+}
+
+.chart-card > header,
+.days > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.chart-card > header {
+  padding: 12px 16px 4px;
+}
+
+.chart-card > header span,
+.days > header span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.chart-empty {
+  margin: 0;
+  padding: 8px 16px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.chart {
+  padding: 0 12px 8px;
+}
+
+.chart svg,
+.days svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.axis {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+}
+
+.line {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.dot {
+  fill: var(--card);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.value {
+  fill: var(--ink);
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.date {
+  fill: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.numbers {
+  width: 100%;
+  border-collapse: collapse;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+
+.numbers th,
+.numbers td {
+  padding: 7px 16px 7px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: right;
+}
+
+.numbers th:first-child {
+  padding-left: 16px;
+  text-align: left;
+}
+
+.numbers thead th {
+  padding-top: 8px;
+  padding-bottom: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.numbers td {
+  font-family: var(--mono);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.numbers tbody th {
+  padding-top: 0;
+  padding-bottom: 0;
+  font-weight: 500;
+}
+
+.numbers tbody th a {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.numbers tbody tr:last-child th,
+.numbers tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.numbers tr[data-latest="true"] {
+  background: var(--paper2);
+}
+
+.numbers tr[data-latest="true"] th {
+  font-weight: 700;
+}
+
+.days {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bar {
+  fill: var(--edge);
+}
+
+/* 目標に届いた日。届いたことなので、ミントの濃い色で塗る。 */
+.bar[data-met="true"] {
+  fill: var(--mint-deep);
+}
+
+.goal {
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.days-range {
+  margin: 0;
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 /* 記録したことと、取り消し */
