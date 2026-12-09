@@ -28,13 +28,16 @@ const JOB_ERROR_TEXT: Readonly<Record<JobErrorReason, string>> = {
   timedOut: "途中で止まり、やり直しても終わらなかった",
 };
 
+const CARD_SETTINGS_HASH = "#cards/settings";
+
 export function Cards() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [flipped, setFlipped] = useState<CardId | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [judgeShown, setJudgeShown] = useJudgeShown();
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // 設定の画面の「カードの画面の設定で変える」は、`#cards/settings` で開く。
+  const [settingsOpen, setSettingsOpen] = useState(() => location.hash === CARD_SETTINGS_HASH);
   const visible = useVisible();
   const flipButton = useRef<HTMLButtonElement>(null);
   const english = useRef<HTMLParagraphElement>(null);
@@ -130,6 +133,12 @@ export function Cards() {
     }
   };
 
+  /** 設定を閉じる。`#cards/settings` で開いていたら、読み込み直しても開かないように `#cards` に戻す。 */
+  const closeSettings = () => {
+    setSettingsOpen(false);
+    if (location.hash === CARD_SETTINGS_HASH) history.replaceState(null, "", "#cards");
+  };
+
   /** まだ出していないカードを捨てて作り直し、設定を閉じて、作っている様子かカードを出す。 */
   const replaceUnseen = async () => {
     if (busy || load.kind !== "ready") return;
@@ -137,7 +146,7 @@ export function Cards() {
     setBusy(true);
     try {
       const job = await generateCards(true);
-      setSettingsOpen(false);
+      closeSettings();
       setNotice([`${unseen} 枚を捨てて、作り直している`, levelChangeText(job.input)].filter(Boolean).join("。"));
       await refresh();
     } catch (error) {
@@ -158,7 +167,7 @@ export function Cards() {
             judgeShown={judgeShown}
             onJudgeShown={setJudgeShown}
             onReplace={() => void replaceUnseen()}
-            onClose={() => setSettingsOpen(false)}
+            onClose={closeSettings}
             onNotice={setNotice}
           />
         )}
