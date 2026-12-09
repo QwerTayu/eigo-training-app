@@ -15,7 +15,7 @@ import type { Topic } from "../domain/settings.ts";
 import { SAMPLE_RATE } from "../domain/wav.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchRecording, fetchRecordings, retryRecording, sendRecording } from "./api.ts";
 import { CheckIcon } from "./icons.tsx";
-import { useVisible } from "./practice-time.ts";
+import { useMinutesLog, useVisible } from "./practice-time.ts";
 import { closeMic, MicError, type MicProblem, openMic, startTake, type Take, toWav } from "./recorder.ts";
 import { type Better, clock, improved, markChanges, shortDate } from "./recording-screen.ts";
 
@@ -31,15 +31,44 @@ function recordingInHash(): RecordingId | null {
   return match ? (Number(match[1]) as RecordingId) : null;
 }
 
-/** 録音の画面。`#recording` はお題を選んで録るところ、`#recording/<id>` はその録音の数と添削。 */
+/**
+ * 録音の画面。`#recording` はお題を選んで録るところ、`#recording/<id>` はその録音の数と添削。
+ * 録り始めてから画面を離れるまでを、結び付いた練習（見本では「録音して添削」）の分として記録する。
+ */
 export function Recording() {
   const [id, setId] = useState(recordingInHash);
+  const [logTo, setLogTo] = useState<string | null>(null);
+  const [engaged, setEngaged] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const visible = useVisible();
+  const practice = useMinutesLog(logTo, visible && engaged, (minutes, failure) =>
+    setNotice(failure ? FAILURE_TEXT[failure] : `${minutes} 分を記録した`),
+  );
+
   useEffect(() => {
     const follow = () => setId(recordingInHash());
     addEventListener("hashchange", follow);
     return () => removeEventListener("hashchange", follow);
   }, []);
-  return id === null ? <Studio /> : <TakeView id={id} key={id} />;
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  /** 録り始めた、止めた、送った。`sent` は送り終えたとき。 */
+  const onActivity = (sent = false) => {
+    setEngaged(true);
+    practice.touch(sent);
+  };
+
+  return (
+    <>
+      {id === null ? <Studio onView={(view) => setLogTo(view.logTo)} onActivity={onActivity} /> : <TakeView id={id} key={id} />}
+      <Notice text={notice} />
+    </>
+  );
 }
 
 /** 録る流れ。測るお題は、頭の中で準備する 30 秒のあとに録り始め、止めたらすぐ送る。練習のお題は、止めたあと録り直せる。 */
@@ -63,7 +92,7 @@ const MIC_TEXT: Readonly<Record<MicProblem | "unreadable", string>> = {
 
 const wavMs = (wav: Uint8Array) => Math.round(((wav.length - 44) / 2 / SAMPLE_RATE) * 1000);
 
-function Studio() {
+function Studio({ onView, onActivity }: { onView: (view: RecordingsView) => void; onActivity: (sent?: boolean) => void }) {
   const [load, setLoad] = useState<Load<RecordingsView>>({ kind: "loading" });
   const [chosen, setChosen] = useState<string | null>(null);
   const [flow, setFlow] = useState<Flow>({ step: "choose" });
@@ -76,7 +105,10 @@ function Studio() {
   useEffect(() => {
     if (flow.step !== "choose" || !visible) return;
     fetchRecordings().then(
-      (value) => setLoad({ kind: "ready", value }),
+      (value) => {
+        setLoad({ kind: "ready", value });
+        onView(value);
+      },
       (error: unknown) => setLoad({ kind: "failed", failure: failureOf(error) }),
     );
   }, [flow.step, visible]);
@@ -107,6 +139,7 @@ function Studio() {
   };
 
   async function start(topic: Topic) {
+    onActivity();
     setFlow({ step: "opening", topic });
     try {
       mic.current = await openMic();
@@ -120,12 +153,14 @@ function Studio() {
   }
 
   function begin(topic: Topic, stream: MediaStream) {
+    onActivity();
     const at = performance.now();
     setNow(at);
     setFlow({ step: "recording", topic, stream, take: startTake(stream), startedAt: at });
   }
 
   async function stop({ topic, take }: Extract<Flow, { step: "recording" }>) {
+    onActivity();
     setFlow({ step: "converting", topic });
     let wav: Uint8Array<ArrayBuffer>;
     try {
@@ -147,6 +182,7 @@ function Studio() {
     setFlow({ step: "sending", topic, wav });
     try {
       const view = await sendRecording(topic.id, wav);
+      onActivity(true);
       setFlow({ step: "choose" });
       location.hash = `#recording/${view.recording.id}`;
     } catch (error) {
