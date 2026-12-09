@@ -1,8 +1,8 @@
 // 文を作る LLM。どの LLM にも同じ形で頼み、答えは JSON の文字列で受け取る。
 // LLM の答えは外から来たものとして扱う。形を確かめて型に直すのは、頼んだ側（card-writer.ts）。
-import type { JobErrorReason } from "../domain/jobs.ts";
 import type { ProviderName } from "../domain/settings.ts";
 import { type ClaudeConfig, ConfigError, type QwenConfig, readClaudeConfig, readQwenConfig } from "./config.ts";
+import { JobFailure } from "./job-failure.ts";
 
 /** HTTP の口。Claude には Worker の fetch、Qwen には Workers VPC の MESH バインディングの fetch を渡す。 */
 export type Send = (url: string, init: RequestInit) => Promise<Response>;
@@ -17,19 +17,8 @@ export interface LlmRequest {
 }
 
 export interface Llm {
-  /** 答えの JSON の文字列。うまくいかなければ LlmFailure を投げる。 */
+  /** 答えの JSON の文字列。うまくいかなければ JobFailure を投げる。 */
   complete(request: LlmRequest): Promise<string>;
-}
-
-/** 頼んだのに答えを得られなかったわけ。`message` は仕事の失敗の `detail` にそのまま入る。 */
-export class LlmFailure extends Error {
-  override readonly name = "LlmFailure";
-  readonly reason: JobErrorReason;
-
-  constructor(reason: JobErrorReason, detail: string) {
-    super(detail);
-    this.reason = reason;
-  }
 }
 
 /** LLM につなぐための vars・secret・バインディング。 */
@@ -125,36 +114,36 @@ async function post(send: Send, url: string, headers: Record<string, string>, bo
     status = response.status;
     text = await response.text();
   } catch {
-    throw new LlmFailure("unreachable", timedOut ? `No answer in ${LLM_TIMEOUT_MS / 1000} s` : "Couldn't connect");
+    throw new JobFailure("unreachable", timedOut ? `No answer in ${LLM_TIMEOUT_MS / 1000} s` : "Couldn't connect");
   } finally {
     clearTimeout(timer);
   }
   const json = parseJson(text);
   if (status < 200 || status > 299) {
     // 鍵を断られたのは、設定の間違い。
-    throw new LlmFailure(status === 401 || status === 403 ? "misconfigured" : "providerError", `HTTP ${status}${errorOf(json)}`);
+    throw new JobFailure(status === 401 || status === 403 ? "misconfigured" : "providerError", `HTTP ${status}${errorOf(json)}`);
   }
-  if (!isRecord(json)) throw new LlmFailure("providerError", "The answer was not a JSON object");
+  if (!isRecord(json)) throw new JobFailure("providerError", "The answer was not a JSON object");
   return json;
 }
 
 function claudeText({ stop_reason: stop, stop_details: details, content }: Readonly<Record<string, unknown>>): string {
   if (stop === "refusal") {
     const category = isRecord(details) && typeof details.category === "string" ? ` (${details.category})` : "";
-    throw new LlmFailure("refused", `Claude declined${category}`);
+    throw new JobFailure("refused", `Claude declined${category}`);
   }
-  if (stop === "max_tokens") throw new LlmFailure("badOutput", "The answer was cut off at max_tokens");
+  if (stop === "max_tokens") throw new JobFailure("badOutput", "The answer was cut off at max_tokens");
   const text = Array.isArray(content)
     ? content.flatMap((block: unknown) => (isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : []))
     : [];
-  if (text.length === 0) throw new LlmFailure("badOutput", "The answer had no text");
+  if (text.length === 0) throw new JobFailure("badOutput", "The answer had no text");
   return text.join("");
 }
 
 function ollamaText({ message, done_reason: reason }: Readonly<Record<string, unknown>>): string {
-  if (reason === "length") throw new LlmFailure("badOutput", "The answer was cut off at the length limit");
+  if (reason === "length") throw new JobFailure("badOutput", "The answer was cut off at the length limit");
   if (!isRecord(message) || typeof message.content !== "string" || message.content === "") {
-    throw new LlmFailure("badOutput", "The answer had no message");
+    throw new JobFailure("badOutput", "The answer had no message");
   }
   return message.content;
 }

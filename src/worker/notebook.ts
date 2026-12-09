@@ -21,7 +21,8 @@ import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import type { Env } from "./app.ts";
 import { cardRequest, parseCardDrafts } from "./card-writer.ts";
 import { ConfigError } from "./config.ts";
-import { connect, type Llm, LlmFailure } from "./llm.ts";
+import { JobFailure } from "./job-failure.ts";
+import { connect, type Llm } from "./llm.ts";
 
 /** 記録を変えたときの答え。断ったときは、わけだけを返す。 */
 export type Outcome = { readonly view: TodayView } | { readonly refused: "unknownItem" | "notUndoable" };
@@ -402,7 +403,7 @@ function toJob(row: JobRow): Job {
 }
 
 function jobErrorOf(error: unknown): JobError {
-  if (error instanceof LlmFailure) return { reason: error.reason, detail: error.message };
+  if (error instanceof JobFailure) return { reason: error.reason, detail: error.message };
   if (error instanceof ConfigError) return { reason: "misconfigured", detail: error.message };
   console.error(`A job failed unexpectedly: ${error}`);
   return { reason: "providerError", detail: "Unexpected error while running the job" };

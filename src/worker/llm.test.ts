@@ -1,7 +1,8 @@
 // LLM への頼み方と、答えの受け取り方を、偽の HTTP の口で確かめる。本物の LLM には送らない。
 import { describe, expect, test } from "vitest";
 import { ConfigError } from "./config.ts";
-import { claude, connect, type LlmRequest, LlmFailure, type Send } from "./llm.ts";
+import { JobFailure } from "./job-failure.ts";
+import { claude, connect, type LlmRequest, type Send } from "./llm.ts";
 
 const REQUEST: LlmRequest = {
   system: "You write cards.",
@@ -36,13 +37,13 @@ const claudeAnswer = (fields: Record<string, unknown>) =>
 
 const claudeConfig = { apiKey: "test-key", baseUrl: "http://127.0.0.1:9", model: "claude-test-model" };
 
-async function failureOf(promise: Promise<unknown>): Promise<LlmFailure> {
+async function failureOf(promise: Promise<unknown>): Promise<JobFailure> {
   const error = await promise.then(
     () => expect.unreachable("it should fail"),
     (caught: unknown) => caught,
   );
-  expect(error).toBeInstanceOf(LlmFailure);
-  return error as LlmFailure;
+  expect(error).toBeInstanceOf(JobFailure);
+  return error as JobFailure;
 }
 
 describe("claude", () => {
@@ -97,7 +98,7 @@ describe("claude", () => {
     expect([html.reason, html.message]).toEqual(["providerError", "HTTP 502"]);
   });
 
-  test("つながらないときと、答えが JSON でないときも、投げずに LlmFailure にする", async () => {
+  test("つながらないときと、答えが JSON でないときも、投げずに JobFailure にする", async () => {
     const offline = await failureOf(
       claude(claudeConfig, async () => {
         throw new TypeError("fetch failed");

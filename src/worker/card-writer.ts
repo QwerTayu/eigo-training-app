@@ -1,6 +1,7 @@
 // カードの文を LLM に頼む文面と、LLM の答えをカードに直す関数。
 import { type CardDraft, englishKey, type GenerateCardsInput } from "../domain/cards.ts";
-import { isRecord, type JsonSchema, LlmFailure, type LlmRequest } from "./llm.ts";
+import { JobFailure } from "./job-failure.ts";
+import { isRecord, type JsonSchema, type LlmRequest } from "./llm.ts";
 
 const SYSTEM = `You write speaking-practice cards for an adult Japanese learner of English.
 Each card is one moment in a scene: a short Japanese sentence the learner wants to say, and the English a fluent speaker would actually say in that moment.
@@ -54,9 +55,9 @@ export function parseCardDrafts(text: string, { scenes, count }: GenerateCardsIn
   try {
     value = JSON.parse(text);
   } catch {
-    throw new LlmFailure("badOutput", "The answer was not JSON");
+    throw new JobFailure("badOutput", "The answer was not JSON");
   }
-  if (!isRecord(value) || !Array.isArray(value.cards)) throw new LlmFailure("badOutput", 'The answer had no "cards" list');
+  if (!isRecord(value) || !Array.isArray(value.cards)) throw new JobFailure("badOutput", 'The answer had no "cards" list');
   const known = new Set(scenes);
   const seen = new Set<string>();
   const drafts: CardDraft[] = [];
@@ -66,7 +67,7 @@ export function parseCardDrafts(text: string, { scenes, count }: GenerateCardsIn
     seen.add(englishKey(draft.en));
     drafts.push(draft);
   }
-  if (drafts.length === 0) throw new LlmFailure("badOutput", "The answer had no usable cards");
+  if (drafts.length === 0) throw new JobFailure("badOutput", "The answer had no usable cards");
   return drafts.slice(0, count);
 }
 

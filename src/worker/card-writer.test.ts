@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { GenerateCardsInput } from "../domain/cards.ts";
 import { cardRequest, parseCardDrafts } from "./card-writer.ts";
-import { LlmFailure } from "./llm.ts";
+import { JobFailure } from "./job-failure.ts";
 
 const INPUT: GenerateCardsInput = { scenes: ["店で頼む", "上司に相談する"], count: 3 };
 const ORDER = { scene: "店で頼む", ja: "これを 2 つください。", en: "Can I get two of these?" };
@@ -9,12 +9,12 @@ const ASK = { scene: "上司に相談する", ja: "少し相談してもいい�
 
 const answer = (cards: unknown) => JSON.stringify({ cards });
 
-function failureOf(run: () => unknown): LlmFailure {
+function failureOf(run: () => unknown): JobFailure {
   try {
     run();
   } catch (error) {
-    expect(error).toBeInstanceOf(LlmFailure);
-    return error as LlmFailure;
+    expect(error).toBeInstanceOf(JobFailure);
+    return error as JobFailure;
   }
   return expect.unreachable("it should fail");
 }
