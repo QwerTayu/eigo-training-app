@@ -1788,7 +1788,8 @@ h1 {
   align-items: start;
 }
 
-.add-row {
+.add-row,
+.reset-open {
   align-self: flex-start;
 }
 
@@ -1925,7 +1926,7 @@ html:has(.sheet[open]) {
   color: var(--muted);
 }
 
-.steps ol {
+.steps :is(ol, ul) {
   margin: 0;
   padding-left: 20px;
   font-size: 15px;

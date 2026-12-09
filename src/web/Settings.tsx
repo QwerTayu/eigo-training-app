@@ -1,10 +1,10 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { grammarOf } from "../domain/grammar.ts";
 import { LEVEL_INFO } from "../domain/level.ts";
 import { type Activity, MAX_ITEMS, MAX_LABEL, MAX_STEPS, type Menu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
 import { MAX_SCENE, MAX_SCENES, MAX_TOPIC, MAX_TOPICS, parseSettings, type Settings, type Topic } from "../domain/settings.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchSettings, saveMenu, saveSettings } from "./api.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchSettings, resetRecords, saveMenu, saveSettings } from "./api.ts";
 import { ArrowIcon, ChevronIcon } from "./icons.tsx";
 import {
   type ItemDraft,
@@ -78,6 +78,7 @@ export function SettingsScreen() {
             <MenuSection menu={load.menu} onSaved={onMenu} notify={setNotice} />
             <CardsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <ProviderSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
+            <RecordsSection notify={setNotice} />
           </>
         )}
         {load.kind === "failed" && (
@@ -512,6 +513,117 @@ function ProviderSection({ settings, onSaved, notify }: SettingsProps) {
       />
       <SaveBar form={form} onSave={() => form.save(null, () => saveSlice("provider", form.draft, onSaved), "LLM の設定")} />
     </section>
+  );
+}
+
+/** 記録を消すと消えるものと、残るもの。確かめるシートに、この順で並べる。 */
+const RESET_DELETES = [
+  "練習の記録。今日の分数、続いた日数、今週の回数も 0 に戻る",
+  "記録に付けた教材の URL とメモ",
+  "カードへの答え。どのカードも、まだ出していないカードに戻る",
+  "録音と、文字にしたもの・添削",
+];
+const RESET_KEEPS = ["練習のメニュー", "録音のお題、カードの場面・難しさ・文法の単元、LLM の設定", "カードの文"];
+
+/** 試しに付けた記録を消して、始め直す。消す前に、消えるものと残るものをシートで見せて確かめる。 */
+function RecordsSection({ notify }: { notify: Notify }) {
+  const [asking, setAsking] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const closed = () => {
+    setAsking(false);
+    requestAnimationFrame(() => opener.current?.focus());
+  };
+  return (
+    <section class="settings-group" aria-labelledby="records-title">
+      <h2 id="records-title">記録</h2>
+      <p class="hint">試しに付けた記録を消して、始め直せる。メニュー・設定・カードの文は残る。</p>
+      <button type="button" ref={opener} class="plain stock reset-open" aria-haspopup="dialog" onClick={() => setAsking(true)}>
+        記録を消す
+      </button>
+      {asking && <ResetSheet notify={notify} onClose={closed} />}
+    </section>
+  );
+}
+
+/**
+ * 記録を消す前に確かめるシート。開いたら「やめる」へフォーカスを移す。やめる、中身の外、Escape のどれでも、消さずに閉じる。
+ * 消している間は閉じず、消せたらシートを閉じて知らせを出し、消せなければシートの中にわけを出す。
+ */
+function ResetSheet({ notify, onClose }: { notify: Notify; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [resetting, setResetting] = useState(false);
+  const [status, setStatus] = useState<string | null>(null);
+
+  useEffect(() => {
+    dialog.current?.showModal();
+    cancel.current?.focus();
+  }, []);
+
+  const dismiss = () => !resetting && dialog.current?.close();
+
+  const reset = async () => {
+    if (resetting) return;
+    setResetting(true);
+    setStatus(null);
+    try {
+      await resetRecords();
+      notify("記録を消した");
+      dialog.current?.close();
+    } catch (error) {
+      setStatus(`消せなかった。${FAILURE_TEXT[failureOf(error)]}`);
+      setResetting(false);
+    }
+  };
+
+  return (
+    <dialog
+      ref={dialog}
+      class="sheet"
+      aria-modal="true"
+      aria-labelledby="reset-title"
+      aria-describedby="reset-note"
+      onClose={onClose}
+      onCancel={(event) => resetting && event.preventDefault()}
+      onClick={(event) => event.target === event.currentTarget && dismiss()}
+    >
+      <div class="sheet-body">
+        <span class="grabber" aria-hidden="true" />
+        <header class="sheet-head">
+          <div>
+            <h2 id="reset-title">記録を消す</h2>
+            <p id="reset-note">消した記録は、元に戻せない。</p>
+          </div>
+        </header>
+        <section class="steps" aria-labelledby="reset-deletes">
+          <h3 id="reset-deletes">消すもの</h3>
+          <ul>
+            {RESET_DELETES.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+        <section class="steps" aria-labelledby="reset-keeps">
+          <h3 id="reset-keeps">残すもの</h3>
+          <ul>
+            {RESET_KEEPS.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+        <div class="confirm-buttons">
+          <button type="button" ref={cancel} class="plain stock" aria-disabled={resetting} onClick={dismiss}>
+            やめる
+          </button>
+          <button type="button" class="plain stock confirm-yes" aria-disabled={resetting} onClick={() => void reset()}>
+            {resetting ? "消している" : "消す"}
+          </button>
+        </div>
+        <p class="sheet-status" role="status">
+          {status}
+        </p>
+      </div>
+    </dialog>
   );
 }
 
