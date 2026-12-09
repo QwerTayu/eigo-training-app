@@ -1,0 +1,32 @@
+{
+  "name": "eigo-training-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "英語を話す練習の、今日のメニューと記録を持つ PWA",
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || ^24.0.0 || >=26.0.0"
+  },
+  "scripts": {
+    "dev": "wrangler dev src/worker/dev.ts --ip 127.0.0.1 --infer-origin-from-routes=false",
+    "build": "wrangler deploy --dry-run --outdir dist/worker --config wrangler.example.jsonc",
+    "typecheck": "tsc --build",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm run test && npm run build",
+    "icons": "node tools/icons/main.ts",
+    "screenshot": "node tools/screenshot.ts"
+  },
+  "dependencies": {
+    "jose": "6.2.19",
+    "preact": "^11.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261202.1",
+    "@types/node": "^24.19.4",
+    "puppeteer-core": "^26.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.0"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  // Node で動くもの: 設定ファイル、テスト、開発の道具
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "lib": ["ES2024"],
+    "types": ["node"],
+    "resolveJsonModule": true,
+    "tsBuildInfoFile": "./node_modules/.cache/tsc/node.tsbuildinfo"
+  },
+  "include": ["*.config.ts", "src/**/*.test.ts", "src/worker/testing/**/*.ts", "tools/**/*.ts"]
+}
