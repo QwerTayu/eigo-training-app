@@ -15,6 +15,7 @@
   --mint-deep: oklch(48% 0.12 155);
   --coral: oklch(70% 0.2 22);
   --shadow: oklch(20% 0.014 255 / 0.3);
+  --scrim: oklch(20% 0.014 255 / 0.42);
   --font: "Fredoka", "Zen Maru Gothic", ui-rounded, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
 
@@ -1781,6 +1782,215 @@ a.text-button {
   text-decoration: none;
 }
 
+/* 練習のシート。今日の画面で練習の行を押すと下から出し、することと記録の操作を置く。
+   dialog は画面全体を覆う --scrim の地にし、中身の外を押すと閉じる。::backdrop は使わない。 */
+html:has(.sheet[open]) {
+  overflow: hidden;
+}
+
+.sheet {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: var(--scrim);
+  color: var(--ink);
+}
+
+.sheet[open] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  animation: fade 200ms ease-out;
+}
+
+.sheet::backdrop {
+  background: transparent;
+}
+
+.sheet-body {
+  max-height: calc(100% - env(safe-area-inset-top, 0px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 12px 24px max(24px, calc(env(safe-area-inset-bottom, 0px) + 12px));
+  border-radius: 28px 28px 0 0;
+  background: var(--paper);
+  animation: sheet-up 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.grabber {
+  flex-shrink: 0;
+  align-self: center;
+  width: 44px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--rule);
+}
+
+.sheet-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.sheet-head h2 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.sheet-head p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.sheet-head .text-button {
+  flex-shrink: 0;
+  margin: -8px -10px 0 0;
+  font-size: 15px;
+}
+
+.steps {
+  padding: 12px 16px 6px;
+  border-radius: 20px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.steps h3 {
+  margin: 0;
+  padding-bottom: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.steps ol {
+  margin: 0;
+  padding-left: 20px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.steps li {
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.source {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.source-line {
+  display: flex;
+  gap: 8px;
+}
+
+.source-line .text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.paste {
+  flex-shrink: 0;
+  min-height: 48px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+.seen {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* やった分数。丸い札の形の、1 つだけ選ぶもの。選んだ札を --ink の地にする。 */
+.amounts {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.amounts legend {
+  padding: 0;
+  margin-bottom: 8px;
+}
+
+.amounts .chip {
+  flex: 0 0 auto;
+  min-width: 64px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.amounts .chip:has(input:checked) {
+  background: var(--ink);
+  color: var(--card);
+}
+
+.amounts .chip:has(input:focus-visible) {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.sheet .next {
+  flex-shrink: 0;
+  margin-top: 0;
+}
+
+.sheet .log {
+  flex-shrink: 0;
+  min-height: 52px;
+  font-size: 17px;
+}
+
+.undo {
+  align-self: center;
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: underline;
+}
+
+.sheet-status {
+  margin: -8px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: center;
+  color: var(--muted);
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
 @keyframes rise {
   from {
     opacity: 0;
@@ -1804,6 +2014,11 @@ a.text-button {
   .writing span {
     animation: none;
     opacity: 0.6;
+  }
+
+  .sheet[open],
+  .sheet-body {
+    animation: none;
   }
 
   .live {

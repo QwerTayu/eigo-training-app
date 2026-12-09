@@ -1,31 +1,28 @@
-import { useEffect, useState } from "preact/hooks";
-import type { PracticeItem } from "../domain/menu.ts";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { TodayView } from "../domain/today.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchToday, logPractice, undoEntry } from "./api.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchToday } from "./api.ts";
 import { dailyNote, formatDay, range } from "./format.ts";
 import { CheckIcon, PlusIcon } from "./icons.tsx";
+import { PracticeSheet } from "./PracticeSheet.tsx";
+import { ACTIVITY } from "./practice-sheet.ts";
 
 type Load =
   | { readonly kind: "loading" }
   | { readonly kind: "ready"; readonly view: TodayView }
   | { readonly kind: "failed"; readonly failure: Failure };
 
-/** 下に少しのあいだ出す知らせ。`undo` があれば、その記録を取り消せる。 */
-interface Notice {
-  readonly text: string;
-  readonly undo: number | null;
-}
-
 const NOTICE_MS = 6000;
 
-/** 1 回押したときに足す量。毎日の練習は下の分数、毎週の練習は 1 回。 */
-const stepOf = (item: PracticeItem) => (item.cadence === "daily" ? item.target.min : 1);
-const unitOf = (item: PracticeItem) => (item.cadence === "daily" ? "分" : "回");
+/** 練習のシートを開く。押したボタンを渡すと、閉じたときにそこへフォーカスを戻す。 */
+type Open = (itemId: string, from: HTMLElement) => void;
 
 export function Today() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  /** シートを開いている練習。 */
+  const [open, setOpen] = useState<string | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const refresh = () =>
@@ -46,37 +43,40 @@ export function Today() {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  async function change(send: () => Promise<TodayView>, noticeFor: (view: TodayView) => Notice) {
-    if (busy) return;
+  async function apply(send: () => Promise<TodayView>): Promise<Failure | null> {
     setBusy(true);
     try {
-      const view = await send();
-      setLoad({ kind: "ready", view });
-      setNotice(noticeFor(view));
+      setLoad({ kind: "ready", view: await send() });
+      return null;
     } catch (error) {
-      setNotice({ text: FAILURE_TEXT[failureOf(error)], undo: null });
+      return failureOf(error);
     } finally {
       setBusy(false);
     }
   }
 
-  const log = (item: PracticeItem) => {
-    const amount = stepOf(item);
-    void change(
-      () => logPractice(item.id, amount),
-      (view) => ({
-        text: `${item.label} ${amount} ${unitOf(item)}を記録した`,
-        undo: [...view.daily, ...view.weekly].find((progress) => progress.item.id === item.id)?.lastEntry?.id ?? null,
-      }),
-    );
+  const openSheet: Open = (itemId, from) => {
+    opener.current = from;
+    setOpen(itemId);
   };
 
-  const undo = (entryId: number) => void change(() => undoEntry(entryId), () => ({ text: "取り消した", undo: null }));
+  /** 閉じたら、開いたボタンへフォーカスを戻す。記録して下のボタンが変わっていれば、その練習の行へ戻す。 */
+  const closeSheet = () => {
+    const itemId = open;
+    setOpen(null);
+    requestAnimationFrame(() => {
+      const back = opener.current?.isConnected ? opener.current : document.querySelector<HTMLElement>(`[data-item="${itemId}"]`);
+      back?.focus();
+    });
+  };
+
+  const view = load.kind === "ready" ? load.view : null;
+  const progress = view && open !== null ? [...view.daily, ...view.weekly].find(({ item }) => item.id === open) : undefined;
 
   return (
     <>
       <main class="screen" aria-busy={load.kind === "loading"}>
-        {load.kind === "ready" && <Sheet view={load.view} busy={busy} onLog={log} />}
+        {view && <Page view={view} onOpen={openSheet} />}
         {load.kind === "failed" && (
           <div class="message">
             <p>{FAILURE_TEXT[load.failure]}</p>
@@ -86,15 +86,24 @@ export function Today() {
           </div>
         )}
       </main>
+      {view && progress && (
+        <PracticeSheet
+          key={progress.item.id}
+          progress={progress}
+          today={view.today}
+          busy={busy}
+          apply={apply}
+          onLogged={(text) => {
+            closeSheet();
+            setNotice(text);
+          }}
+          onClose={closeSheet}
+        />
+      )}
       <div role="status">
         {notice && (
-          <div class="toast" key={notice.text + String(notice.undo)}>
-            <span>{notice.text}</span>
-            {notice.undo !== null && (
-              <button type="button" onClick={() => notice.undo !== null && undo(notice.undo)}>
-                取り消す
-              </button>
-            )}
+          <div class="toast" key={notice}>
+            <span>{notice}</span>
           </div>
         )}
       </div>
@@ -102,7 +111,7 @@ export function Today() {
   );
 }
 
-function Sheet({ view, busy, onLog }: { view: TodayView; busy: boolean; onLog: (item: PracticeItem) => void }) {
+function Page({ view, onOpen }: { view: TodayView; onOpen: Open }) {
   const next = view.daily.find(({ item, met }) => !item.optional && !met)?.item;
   return (
     <>
@@ -144,15 +153,15 @@ function Sheet({ view, busy, onLog }: { view: TodayView; busy: boolean; onLog: (
               type="button"
               class="item stock"
               data-met={String(progress.met)}
-              aria-disabled={busy}
-              onClick={() => onLog(progress.item)}
+              data-item={progress.item.id}
+              aria-haspopup="dialog"
+              onClick={(event) => onOpen(progress.item.id, event.currentTarget)}
             >
               <span class="check">{progress.met && <CheckIcon />}</span>
               <span class="item-text">
                 <span class="item-label">{progress.item.label}</span>
                 <span class="item-note">{dailyNote(progress)}</span>
               </span>
-              <span class="visually-hidden">。押すと {stepOf(progress.item)} 分を記録する</span>
             </button>
           </li>
         ))}
@@ -168,8 +177,9 @@ function Sheet({ view, busy, onLog }: { view: TodayView; busy: boolean; onLog: (
                 key={item.id}
                 class="week-cell"
                 data-met={String(met)}
-                aria-disabled={busy}
-                onClick={() => onLog(item)}
+                data-item={item.id}
+                aria-haspopup="dialog"
+                onClick={(event) => onOpen(item.id, event.currentTarget)}
               >
                 <span>
                   <small>{item.label}</small>
@@ -180,20 +190,19 @@ function Sheet({ view, busy, onLog }: { view: TodayView; busy: boolean; onLog: (
                 <span class="plus stock" aria-hidden="true">
                   <PlusIcon />
                 </span>
-                <span class="visually-hidden">。押すと 1 回を記録する</span>
               </button>
             ))}
           </div>
         </section>
       )}
 
-      {next?.activity === "cards" ? (
-        <a class="next stock" href="#cards">
-          カードの続きから
+      {next?.activity ? (
+        <a class="next stock" href={ACTIVITY[next.activity].hash}>
+          {ACTIVITY[next.activity].next}
         </a>
       ) : next ? (
-        <button type="button" class="next stock" aria-disabled={busy} onClick={() => onLog(next)}>
-          {next.label} {next.target.min} 分を記録
+        <button type="button" class="next stock" aria-haspopup="dialog" onClick={(event) => onOpen(next.id, event.currentTarget)}>
+          次は{next.label}
         </button>
       ) : (
         <p class="done-note">

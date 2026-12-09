@@ -3,6 +3,7 @@ import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { Menu } from "../domain/menu.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { Settings } from "../domain/settings.ts";
+import type { Source, SourceUrl, SourcesView } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 
 /**
@@ -77,7 +78,9 @@ function send<T>(path: string, body: Body, keepalive: boolean, method: Method = 
 const read = <T>(path: string): Promise<T> => writes.then(() => call<T>(path));
 
 export const fetchToday = () => read<TodayView>("/api/today");
-export const logPractice = (itemId: string, amount: number) => write<TodayView>("/api/log", { itemId, amount });
+/** 練習を記録する。`source` があれば、その教材を記録に付ける。 */
+export const logPractice = (itemId: string, amount: number, source: Source | null) =>
+  write<TodayView>("/api/log", source === null ? { itemId, amount } : { itemId, amount, source });
 export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", { entryId });
 
 export const fetchCards = () => read<CardSession>("/api/cards/session");
@@ -98,6 +101,8 @@ export const sendRecording = (topicId: string, wav: Uint8Array<ArrayBuffer>) =>
 export const retryRecording = (id: RecordingId) => write<RecordingView>(`/api/recordings/${id}/retry`, {});
 export const fetchHistory = () => read<HistoryView>("/api/history");
 export const fetchMenu = () => read<Menu>("/api/menu");
+/** 教材を付けた記録。`url` を渡すと、その教材の記録だけ。 */
+export const fetchSources = (url?: SourceUrl) => read<SourcesView>(url === undefined ? "/api/sources" : `/api/sources?url=${encodeURIComponent(url)}`);
 /** メニューを丸ごと入れ替える。前の記録は消えない。 */
 export const saveMenu = (menu: Menu) => write<Menu>("/api/menu", menu, { method: "PUT" });
 
