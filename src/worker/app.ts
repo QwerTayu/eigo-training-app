@@ -92,6 +92,9 @@ const ROUTES: readonly Route[] = [
       return answer(await notebook.undo(today, readInteger(entryId, "entryId", 1, Number.MAX_SAFE_INTEGER)));
     },
   }),
+  route("/api/records/reset", {
+    POST: async ({ notebook, today }) => Response.json(await notebook.resetRecords(today)),
+  }),
   route("/api/sources", {
     GET: async ({ request, notebook }) => {
       const url = new URL(request.url).searchParams.get("url");

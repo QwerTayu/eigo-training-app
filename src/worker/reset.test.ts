@@ -1,0 +1,229 @@
+// 手元の入口を workerd で動かし、記録を消す POST /api/records/reset を確かめる。
+// 帳面は本物の SQLite の Durable Object で、仕事は本物の alarm で動く。whisper と LLM だけが testing/fake-llm.ts の偽物。
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { TestHarness } from "wrangler";
+import type { CardSession } from "../domain/cards.ts";
+import { addDays } from "../domain/day.ts";
+import type { Job } from "../domain/jobs.ts";
+import type { HistoryView, RecordingsView, RecordingView } from "../domain/recordings.ts";
+import { DEFAULT_SETTINGS } from "../domain/settings.ts";
+import type { SourcesView } from "../domain/sources.ts";
+import type { TodayView } from "../domain/today.ts";
+import { recordingOf } from "./testing/audio.ts";
+import { type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
+import { startApp } from "./testing/local.ts";
+
+const ORIGIN = "http://127.0.0.1:8787";
+const MEASURED = DEFAULT_SETTINGS.topics.find(({ measured }) => measured)?.id ?? "";
+
+let fake: FakeLlm;
+let app: TestHarness;
+
+beforeAll(async () => {
+  fake = await startFakeLlm();
+  app = await startApp({ main: "src/worker/dev.ts", vars: { ANTHROPIC_BASE_URL: fake.url, WHISPER_URL: fake.url } });
+}, 60_000);
+afterAll(async () => {
+  await app?.close();
+  await fake?.close();
+});
+beforeEach(async () => {
+  const store = await storage();
+  for (const table of ["recording_audio", "recordings", "card_answers", "card_reviews", "cards", "jobs", "settings", "logs", "menu"]) {
+    await store.exec(`DELETE FROM ${table}`);
+  }
+  await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+  fake.requests.length = 0;
+});
+
+const storage = () => app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+
+/** 表の行の数。API から見えない音と復習の状態も、消えたかを確かめる。 */
+async function rows(table: string): Promise<number> {
+  const [row] = (await (await storage()).exec(`SELECT COUNT(*) AS n FROM ${table}`)) as { n: number }[];
+  return row?.n ?? Number.NaN;
+}
+
+/** このページの JavaScript から送ったリクエスト。 */
+function send(path: string, init: { method?: string; body?: unknown; type?: string; origin?: string } = {}) {
+  const { method = "GET", body, type = "application/json", origin = ORIGIN } = init;
+  const fromPage = method === "GET" ? { "Sec-Fetch-Site": "same-origin" } : { Origin: origin, "Content-Type": type };
+  return app.getWorker().fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: { "CF-Connecting-IP": "127.0.0.1", ...fromPage },
+    ...(body === undefined ? {} : { body: body instanceof Uint8Array ? body : JSON.stringify(body) }),
+  });
+}
+
+async function json<T>(response: Response, status = 200): Promise<T> {
+  const body: unknown = await response.json();
+  expect(response.status, JSON.stringify(body).slice(0, 300)).toBe(status);
+  return body as T;
+}
+
+/** 少し待っては読み直し、`done` になったら返す。仕事は本物の alarm で動く。 */
+async function until<T>(path: string, done: (value: T) => boolean): Promise<T> {
+  for (let i = 0; i < 200; i++) {
+    const value = await json<T>(await send(path));
+    if (done(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`${path} didn't settle in time`);
+}
+
+/** 話して、2.5 秒黙って、また話す 10 秒の録音。 */
+const TALK = recordingOf([
+  [0.5, false],
+  [4, true],
+  [2.5, false],
+  [3, true],
+]);
+/** 声のない録音。文字にできずに失敗し、音が帳面に残る。 */
+const SILENCE = recordingOf([[3, false]]);
+
+const reset = (origin = ORIGIN) => send("/api/records/reset", { method: "POST", body: {}, origin });
+const view = async () => json<TodayView>(await send("/api/today"));
+const log = async (body: unknown) => json<TodayView>(await send("/api/log", { method: "POST", body }));
+const session = async () => json<CardSession>(await send("/api/cards/session"));
+const generate = async () => json<Job>(await send("/api/cards/generate", { method: "POST", body: {} }), 202);
+const finished = (job: Job) => until<Job>(`/api/jobs/${job.id}`, ({ status }) => status === "done" || status === "failed");
+const answer = async (cardId: number, result: "said" | "again") =>
+  json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
+const upload = async (audio: Uint8Array) =>
+  json<RecordingView>(await send(`/api/recordings?topic=${MEASURED}`, { method: "POST", body: audio, type: "audio/wav" }), 202);
+/** 録音の仕事が、添削まで済むか失敗するまで待つ。 */
+const settled = (id: number) =>
+  until<RecordingView>(`/api/recordings/${id}`, ({ job }) => job?.status === "failed" || (job?.kind === "correctRecording" && job.status === "done"));
+
+describe("POST /api/records/reset", () => {
+  test("練習の記録と教材、カードへの答え、録音と音、終わった仕事を消し、メニュー・設定・カードの文は残す", async () => {
+    const settings = { ...DEFAULT_SETTINGS, level: "normal", unit: "past" };
+    await json(await send("/api/settings", { method: "PUT", body: settings }));
+    const menu = await json<unknown>(await send("/api/menu"));
+    await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/a", memo: "記事" } });
+    await log({ itemId: "talk", amount: 1 });
+    const cardJob = await finished(await generate());
+    const cards = (await session()).queue;
+    const [said, again] = cards;
+    if (!said || !again) return expect.unreachable();
+    await answer(said.id, "said");
+    await answer(again.id, "again");
+    const spoken = await settled((await upload(TALK)).recording.id);
+    const silent = await settled((await upload(SILENCE)).recording.id);
+    expect(silent.job).toMatchObject({ kind: "transcribeRecording", status: "failed" });
+    expect(await rows("recording_audio")).toBeGreaterThan(0);
+    expect(await rows("card_reviews")).toBe(2);
+
+    const after = await json<TodayView>(await reset());
+    expect(after).toMatchObject({ minutes: 0, streak: 0 });
+    expect(after.daily.map(({ minutes, lastEntry }) => [minutes, lastEntry])).toEqual(after.daily.map(() => [0, null]));
+    expect(after.weekly.map(({ count, lastEntry }) => [count, lastEntry])).toEqual([[0, null]]);
+    expect(await view()).toEqual(after);
+
+    const history = await json<HistoryView>(await send("/api/history"));
+    expect(history.days.filter(({ minutes }) => minutes > 0)).toEqual([]);
+    expect(history.topics.flatMap(({ points }) => points)).toEqual([]);
+    expect((await json<SourcesView>(await send("/api/sources"))).entries).toEqual([]);
+    expect((await json<RecordingsView>(await send("/api/recordings"))).recent).toEqual([]);
+    for (const { recording } of [spoken, silent]) expect((await send(`/api/recordings/${recording.id}`)).status).toBe(404);
+    for (const job of [cardJob, spoken.job, silent.job]) expect((await send(`/api/jobs/${job?.id}`)).status).toBe(404);
+    for (const table of ["logs", "card_answers", "card_reviews", "recordings", "recording_audio", "jobs"]) expect(await rows(table), table).toBe(0);
+
+    // どのカードも、まだ出していないカードに戻る。
+    expect(await session()).toMatchObject({ queue: cards, cardCount: cards.length, unseen: cards.length, cleared: 0, job: null });
+    expect(await json(await send("/api/menu"))).toEqual(menu);
+    expect(await json(await send("/api/settings"))).toEqual(settings);
+  });
+
+  test("もう一度送っても 200 で同じ答えを返す。消す前の記録の取り消しが遅れて届いても、あとの記録は消えない", async () => {
+    const entryId = (await log({ itemId: "shadowing", amount: 10 })).daily[0]?.lastEntry?.id;
+    const once = await json<TodayView>(await reset());
+    expect(await json<TodayView>(await reset())).toEqual(once);
+
+    const logged = await log({ itemId: "shadowing", amount: 5 });
+    expect(await json<TodayView>(await send("/api/log/undo", { method: "POST", body: { entryId } }))).toEqual(logged);
+  });
+
+  test("録音の仕事は、動いていても並んでいても録音と一緒に消え、あとから何も書かない", async () => {
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
+    const correcting = await upload(TALK);
+    await until<RecordingView>(`/api/recordings/${correcting.recording.id}`, ({ job }) => job?.kind === "correctRecording" && job.status === "running");
+    const waiting = await upload(TALK);
+    expect(waiting.job).toMatchObject({ kind: "transcribeRecording", status: "queued" });
+
+    await json(await reset());
+    release();
+    // 仕事は alarm で 1 つずつ動く。あとに並べた文を作る仕事が終われば、止めていた添削も終わっている。
+    expect((await finished(await generate())).status).toBe("done");
+
+    expect((await json<RecordingsView>(await send("/api/recordings"))).recent).toEqual([]);
+    expect(await (await storage()).exec("SELECT kind FROM jobs")).toEqual([{ kind: "generateCards" }]);
+    expect(await rows("recordings")).toBe(0);
+    // 並んでいた録音は、文字にしに行かない。
+    expect(fake.requests.map(({ path }) => path)).toEqual(["/whisper", "/v1/messages", "/v1/messages"]);
+  });
+
+  test("作っている文の仕事は止めず、できたカードは帳面に入る", async () => {
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
+    const job = await generate();
+    await until<Job>(`/api/jobs/${job.id}`, ({ status }) => status === "running");
+
+    await json(await reset());
+    expect((await session()).job).toMatchObject({ id: job.id, status: "running" });
+    release();
+    expect(await finished(job)).toMatchObject({ status: "done", result: { added: 10 } });
+    expect((await session()).cardCount).toBe(10);
+  });
+
+  test("列を足す前の帳面の記録・録音・答えも消し、そのころのカードは残す", async () => {
+    const { today } = await view();
+    const yesterday = addDays(today, -1);
+    const store = await storage();
+    await store.exec("DROP INDEX logs_by_source");
+    for (const column of ["source_memo", "source_url"]) await store.exec(`ALTER TABLE logs DROP COLUMN ${column}`);
+    await store.exec("ALTER TABLE recordings DROP COLUMN source_url");
+    for (const column of ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"]) await store.exec(`ALTER TABLE cards DROP COLUMN ${column}`);
+    await store.exec("INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, 'shadowing', 'minutes', 10, 0)", yesterday);
+    await store.exec(
+      "INSERT INTO cards (id, scene, ja, en, en_key, created_at) VALUES (1, '店で頼む', '袋は要りません。', 'No bag, thanks.', 'no bag, thanks', 0)",
+    );
+    await store.exec(
+      "INSERT INTO card_reviews (card_id, box, due, reviewed_on, reviewed_at, introduced_on) VALUES (1, 2, ?, ?, 0, ?)",
+      addDays(today, 1),
+      yesterday,
+      yesterday,
+    );
+    await store.exec("INSERT INTO card_answers (card_id, day, result, answered_at) VALUES (1, ?, 'said', 0)", yesterday);
+    await store.exec(
+      "INSERT INTO recordings (id, day, created_at, topic_id, topic_title, mode, duration_ms) VALUES (1, ?, 0, ?, 'お題', 'measured', 10000)",
+      yesterday,
+      MEASURED,
+    );
+    await store.exec("INSERT INTO recording_audio (recording_id, seq, data) VALUES (1, 0, x'00')");
+    await store.exec(
+      `INSERT INTO jobs (kind, status, provider, input, attempts, created_at)
+       VALUES ('transcribeRecording', 'failed', 'workersAi', '{"recordingId":1}', 1, 0)`,
+    );
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+    expect((await view()).streak).toBe(1);
+    expect(await session()).toMatchObject({ cardCount: 1, unseen: 0 });
+
+    await json(await reset());
+    expect((await view()).streak).toBe(0);
+    for (const table of ["logs", "card_answers", "card_reviews", "recordings", "recording_audio", "jobs"]) expect(await rows(table), table).toBe(0);
+    expect(await session()).toMatchObject({
+      cardCount: 1,
+      unseen: 1,
+      queue: [{ id: 1, scene: "店で頼む", ja: "袋は要りません。", en: "No bag, thanks.", alt: null, grammar: null, phrase: null }],
+    });
+  });
+
+  test("ほかのページからは 403 で断り、何も消さない。GET は 405", async () => {
+    await log({ itemId: "shadowing", amount: 10 });
+    expect(await json(await reset("https://example.com"), 403)).toEqual({ reason: "foreignPage" });
+    expect((await send("/api/records/reset")).status).toBe(405);
+    expect((await view()).minutes).toBe(10);
+  });
+});

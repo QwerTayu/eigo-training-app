@@ -323,6 +323,23 @@ export class Notebook extends DurableObject<Env> {
     return { view: this.today(today) };
   }
 
+  /**
+   * 記録を全部消して、メニュー・設定・カードの文だけを残す。消すのは、練習の記録と付けた教材、カードへの答えと復習の状態
+   * （どのカードもまだ出していないカードに戻る）、録音と音・文字にしたもの・添削、終わった仕事。
+   *
+   * 録音の仕事は、並んでいても動いていても録音と一緒に消す。動いている仕事は、終わったときに #settle が仕事のないことを見て、
+   * 何も書かない。文を作る仕事は、終わっていなければ残し、作ったカードは帳面に入る。送り直しても同じ帳面になる。
+   */
+  async resetRecords(today: Day): Promise<TodayView> {
+    this.ctx.storage.transactionSync(() => {
+      // 音は録音を指すので、録音より先に消す。
+      for (const table of ["logs", "card_answers", "card_reviews", "recording_audio", "recordings"]) this.#sql.exec(`DELETE FROM ${table}`);
+      this.#sql.exec("DELETE FROM jobs WHERE status IN ('done', 'failed') OR kind IN ('transcribeRecording', 'correctRecording')");
+    });
+    await this.#wake();
+    return this.today(today);
+  }
+
   menu(): Menu {
     const [row] = this.#sql.exec<{ items: string }>("SELECT items FROM menu WHERE id = 1").toArray();
     return parseMenu(JSON.parse(row?.items ?? "null"));
