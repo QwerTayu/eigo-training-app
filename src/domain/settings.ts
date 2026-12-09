@@ -1,3 +1,5 @@
+import { type GrammarId, isGrammarId } from "./grammar.ts";
+import { DEFAULT_LEVEL, isLevel, type Level } from "./level.ts";
 import { ITEM_ID } from "./menu.ts";
 import { InvalidInput, readBoolean, readMatching, readRecord, readText } from "./parse.ts";
 
@@ -22,6 +24,10 @@ export interface Settings {
   readonly scenes: readonly string[];
   /** 録音のお題。画面に出す順に並ぶ。 */
   readonly topics: readonly Topic[];
+  /** これから作る文の難しさ。文を作るときに、答えに合わせて 1 段ずつ変わる。 */
+  readonly level: Level;
+  /** 本などで今学んでいる文法の単元。null なら、進み具合と答えから選ぶ。 */
+  readonly unit: GrammarId | null;
 }
 
 /** 誰のものでもない見本。自分の場面とお題は `PUT /api/settings` で入れる。 */
@@ -42,6 +48,8 @@ export const DEFAULT_SETTINGS: Settings = {
     { id: "weekend", title: "週末にしたことを話す", measured: false },
     { id: "plans", title: "今日の予定を話す", measured: false },
   ],
+  level: DEFAULT_LEVEL,
+  unit: null,
 };
 
 const MAX_SCENES = 20;
@@ -49,9 +57,12 @@ const MAX_SCENE = 30;
 const MAX_TOPICS = 12;
 const MAX_TOPIC = 40;
 
-/** 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。 */
+/**
+ * 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。
+ * level と unit がなければ、はじめの値（やさしい、単元なし）にする。難しさを足す前の帳面の設定も、そのまま読める。
+ */
 export function parseSettings(value: unknown): Settings {
-  const { provider, scenes, topics } = readRecord(value, "the settings");
+  const { provider, scenes, topics, level = DEFAULT_LEVEL, unit = null } = readRecord(value, "the settings");
   if (!PROVIDERS.has(provider)) throw new InvalidInput('Set provider to "claude" or "qwen"');
   if (!Array.isArray(scenes) || scenes.length === 0 || scenes.length > MAX_SCENES) {
     throw new InvalidInput(`Write scenes as a list of 1 to ${MAX_SCENES} names`);
@@ -63,7 +74,9 @@ export function parseSettings(value: unknown): Settings {
   }
   const list = topics.map((topic: unknown, i) => readTopic(topic, `topics[${i}]`));
   if (new Set(list.map(({ id }) => id)).size !== list.length) throw new InvalidInput("Give each topic its own id");
-  return { provider: provider as ProviderName, scenes: names, topics: list };
+  if (!isLevel(level)) throw new InvalidInput('Set level to "easy", "normal" or "hard"');
+  if (unit !== null && !isGrammarId(unit)) throw new InvalidInput("Set unit to null or a grammar id");
+  return { provider: provider as ProviderName, scenes: names, topics: list, level, unit };
 }
 
 function readTopic(value: unknown, path: string): Topic {

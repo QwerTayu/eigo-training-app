@@ -243,24 +243,30 @@ describe("カードに答える", () => {
 describe("/api/settings", () => {
   test("はじめは見本の場面と claude。PUT で丸ごと入れ替え、次の仕事から使う", async () => {
     expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
-    const mine = { provider: "claude", scenes: ["店で頼む", "道や交通で困る"], topics: [{ id: "town", title: "町の紹介", measured: true }] };
+    const mine = {
+      provider: "claude",
+      scenes: ["店で頼む", "道や交通で困る"],
+      topics: [{ id: "town", title: "町の紹介", measured: true }],
+      level: "normal",
+      unit: "past",
+    };
     expect(await json(await send("/api/settings", { method: "PUT", body: mine }))).toEqual(mine);
     expect(await json(await send("/api/settings"))).toEqual(mine);
     expect((await enqueue()).input.scenes).toEqual(mine.scenes);
   });
 
   test("形の違う設定は 400 で断り、前の設定のまま", async () => {
-    for (const body of [{ provider: "gpt", scenes: ["店で頼む"] }, { provider: "claude", scenes: [] }, []]) {
+    for (const body of [{ provider: "gpt", scenes: ["店で頼む"] }, { provider: "claude", scenes: [] }, { ...DEFAULT_SETTINGS, level: "expert" }, []]) {
       expect((await send("/api/settings", { method: "PUT", body })).status).toBe(400);
     }
     expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
   });
 
-  test("お題のない前の形の設定は、帳面が起きたときに見本のお題を足す。場面と LLM はそのまま", async () => {
+  test("お題も難しさもない前の形の設定は、見本のお題を足し、やさしく単元なしとして読む。場面と LLM はそのまま", async () => {
     const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
     const before = { provider: "qwen", scenes: ["店で頼む"] };
     await storage.exec("INSERT OR REPLACE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(before));
     await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
-    expect(await json(await send("/api/settings"))).toEqual({ ...before, topics: DEFAULT_SETTINGS.topics });
+    expect(await json(await send("/api/settings"))).toEqual({ ...before, topics: DEFAULT_SETTINGS.topics, level: "easy", unit: null });
   });
 });
