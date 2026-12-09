@@ -5,12 +5,22 @@ const AUD = "0123456789abcdef".repeat(4);
 
 describe("readConfig", () => {
   test("IANA のタイムゾーンを受け取る", () => {
-    expect(readConfig({ TIME_ZONE: "Asia/Tokyo" })).toEqual({ timeZone: "Asia/Tokyo" });
-    expect(readConfig({ TIME_ZONE: "UTC" })).toEqual({ timeZone: "UTC" });
+    expect(readConfig({ TIME_ZONE: "Asia/Tokyo" })).toEqual({ timeZone: "Asia/Tokyo", notebook: "me" });
+    expect(readConfig({ TIME_ZONE: "UTC" })).toEqual({ timeZone: "UTC", notebook: "me" });
   });
 
   test("ないか、知らない名前なら ConfigError", () => {
     for (const TIME_ZONE of [undefined, "", "Mars/Olympus", 9]) expect(() => readConfig({ TIME_ZONE })).toThrow(ConfigError);
+  });
+
+  test("NOTEBOOK_NAME で帳面の名前を変えられる", () => {
+    expect(readConfig({ TIME_ZONE: "UTC", NOTEBOOK_NAME: "me-2" })).toEqual({ timeZone: "UTC", notebook: "me-2" });
+  });
+
+  test("帳面の名前の形が違えば ConfigError", () => {
+    for (const NOTEBOOK_NAME of ["", "Me", "me 2", "-me", "a".repeat(41), 2]) {
+      expect(() => readConfig({ TIME_ZONE: "UTC", NOTEBOOK_NAME })).toThrow(ConfigError);
+    }
   });
 });
 

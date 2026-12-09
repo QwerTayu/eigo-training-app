@@ -15,6 +15,7 @@ import type { TranscriberEnv } from "./transcriber.ts";
 export interface Env extends LlmEnv, TranscriberEnv {
   /** wrangler.jsonc の vars。 */
   readonly TIME_ZONE?: unknown;
+  readonly NOTEBOOK_NAME?: unknown;
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
   /** 手元の入口（dev.ts）だけが読む。Claude への頼みを、手元の偽の LLM に送る。 */
@@ -177,8 +178,8 @@ export function createApp(admit: Admit): ExportedHandler<Env> {
     if (!handler) return new Response(null, { status: STATUS.methodNotAllowed, headers: { Allow: Object.keys(handlers).join(", ") } });
     // 書き換えるリクエストは、このアプリのページからだけ受ける。
     if (request.method !== "GET" && request.headers.get("Origin") !== url.origin) return refuse("foreignPage");
-    const { timeZone } = readConfig(env);
-    const notebook = env.NOTEBOOK.get(env.NOTEBOOK.idFromName("me"));
+    const { timeZone, notebook: name } = readConfig(env);
+    const notebook = env.NOTEBOOK.get(env.NOTEBOOK.idFromName(name));
     return handler({ request, notebook, today: dayAt(Date.now(), timeZone), params });
   };
 

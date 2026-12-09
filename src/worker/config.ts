@@ -1,6 +1,8 @@
 export interface AppConfig {
   /** 日の変わり目を決めるタイムゾーン。IANA の名前。 */
   readonly timeZone: string;
+  /** 帳面（Durable Object）の名前。変えると、空の帳面から始まる。前の帳面は消えずに残る。 */
+  readonly notebook: string;
 }
 
 /** Access の門番の設定。 */
@@ -38,6 +40,9 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 // Mesh は名前ではなく IP で届けるので、IPv4 だけを受ける。
 const QWEN_URL = /^http:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:\d{1,5})?$/;
 const AUDIENCE = /^[0-9a-f]{64}$/;
+const NOTEBOOK = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** NOTEBOOK_NAME を書かないときの帳面の名前。 */
+export const DEFAULT_NOTEBOOK = "me";
 
 // wrangler.example.jsonc の例の値。形は正しいので、書き換え忘れると門番が黙って働くように見える。
 // 確かめる前に ConfigError にして、500 の misconfigured を返す。
@@ -45,12 +50,15 @@ const EXAMPLE_TEAM_DOMAIN = "example.cloudflareaccess.com";
 const EXAMPLE_AUDIENCE = /^0{64}$/;
 const EXAMPLE_QWEN_HOST = "192.0.2.1";
 
-export function readConfig(vars: { readonly TIME_ZONE?: unknown }): AppConfig {
-  const { TIME_ZONE: timeZone } = vars;
+export function readConfig(vars: { readonly TIME_ZONE?: unknown; readonly NOTEBOOK_NAME?: unknown }): AppConfig {
+  const { TIME_ZONE: timeZone, NOTEBOOK_NAME: notebook = DEFAULT_NOTEBOOK } = vars;
   if (typeof timeZone !== "string" || !isTimeZone(timeZone)) {
     throw new ConfigError("Set TIME_ZONE to an IANA time zone name");
   }
-  return { timeZone };
+  if (typeof notebook !== "string" || !NOTEBOOK.test(notebook)) {
+    throw new ConfigError("Write NOTEBOOK_NAME with lowercase letters, digits and hyphens, up to 40 characters");
+  }
+  return { timeZone, notebook };
 }
 
 /** 門番の vars を確かめて型に直す。1 か所でも間違っていれば ConfigError にする。 */

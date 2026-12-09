@@ -21,6 +21,9 @@
   "vars": {
     // 日の変わり目を決めるタイムゾーン。週は月曜に始まる。
     "TIME_ZONE": "Asia/Tokyo",
+    // 帳面（Durable Object）の名前。書かなければ "me"。変えると空の帳面から始まり、前の帳面は消えずに残る。
+    // 試しに使った記録を捨てて、始め直したいときに変える。
+    // "NOTEBOOK_NAME": "me",
     // Access のアプリ。この team がこのアプリのために出した JWT だけを通す。
     // team のドメインは https:// を付けずに書く。AUD は、アプリの画面の「Application Audience (AUD) Tag」。
     // 例の値のままなら、/api は 500 の misconfigured を返す。
