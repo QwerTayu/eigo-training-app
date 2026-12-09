@@ -1,18 +1,11 @@
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import {
-  type Card,
-  type CardId,
-  CARDS_PER_BATCH,
-  type CardSession,
-  IDLE_LIMIT_MS,
-  type ReviewResult,
-  sessionMinutes,
-} from "../domain/cards.ts";
+import { type Card, type CardId, CARDS_PER_BATCH, type CardSession, type ReviewResult } from "../domain/cards.ts";
 import type { JobErrorReason } from "../domain/jobs.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchCards, fetchJob, generateCards, logMinutes, reviewCard } from "./api.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchCards, fetchJob, generateCards, reviewCard } from "./api.ts";
 import { afterAnswer, type CardScreen, screenOf } from "./card-screen.ts";
 import { CheckIcon } from "./icons.tsx";
+import { useMinutesLog, useVisible } from "./practice-time.ts";
 
 type Load =
   | { readonly kind: "loading" }
@@ -297,56 +290,4 @@ function Status({ title, children }: { title: string; children: ComponentChildre
       </section>
     </>
   );
-}
-
-/** 画面が見えているか。ホーム画面のアプリを閉じたり、ほかのアプリに移ったりすると false。 */
-function useVisible(): boolean {
-  const [visible, setVisible] = useState(() => document.visibilityState === "visible");
-  useEffect(() => {
-    const follow = () => setVisible(document.visibilityState === "visible");
-    document.addEventListener("visibilitychange", follow);
-    return () => document.removeEventListener("visibilitychange", follow);
-  }, []);
-  return visible;
-}
-
-/**
- * カードを出していて画面が見えている間を、練習した時間として数える。操作のない間は IDLE_LIMIT_MS までしか数えない。
- * 今日の分が終わったとき、画面を離れたとき、アプリを閉じたときに、結び付いた練習へ分を記録する。
- */
-function useMinutesLog(
-  itemId: string | null,
-  active: boolean,
-  onLogged: (minutes: number, failure: Failure | null) => void,
-): { touch(reviewed?: boolean): void } {
-  const segment = useRef<{ activeMs: number; last: number; reviewed: number } | null>(null);
-  const notify = useRef(onLogged);
-  notify.current = onLogged;
-
-  useEffect(() => {
-    if (!active || itemId === null) return;
-    segment.current = { activeMs: 0, last: performance.now(), reviewed: 0 };
-    return () => {
-      const current = segment.current;
-      segment.current = null;
-      if (!current) return;
-      const minutes = sessionMinutes(current.activeMs + Math.min(performance.now() - current.last, IDLE_LIMIT_MS), current.reviewed);
-      if (minutes === 0) return;
-      logMinutes(itemId, minutes).then(
-        () => notify.current(minutes, null),
-        (error: unknown) => notify.current(minutes, failureOf(error)),
-      );
-    };
-  }, [active, itemId]);
-
-  return {
-    touch(reviewed = false) {
-      const current = segment.current;
-      if (!current) return;
-      const now = performance.now();
-      current.activeMs += Math.min(now - current.last, IDLE_LIMIT_MS);
-      current.last = now;
-      if (reviewed) current.reviewed++;
-    },
-  };
 }
