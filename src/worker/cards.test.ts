@@ -26,7 +26,9 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
-  for (const table of ["card_reviews", "cards", "jobs", "settings", "logs", "menu"]) await storage.exec(`DELETE FROM ${table}`);
+  for (const table of ["card_answers", "card_reviews", "cards", "jobs", "settings", "logs", "menu"]) {
+    await storage.exec(`DELETE FROM ${table}`);
+  }
   await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
   fake.requests.length = 0;
 });
@@ -236,6 +238,42 @@ describe("文を作る仕事", () => {
   test("ない仕事は 404", async () => {
     expect((await send("/api/jobs/999999")).status).toBe(404);
     expect((await send("/api/jobs/first")).status).toBe(404);
+  });
+});
+
+describe("答えに合わせた難しさと文法", () => {
+  test("その日の最初の答えが 10 回そろい、8 割以上言えたら、次の 10 組を 1 段難しくし、次の文法へ進む", async () => {
+    const first = await generated();
+    for (const card of first.queue.slice(0, 9)) await answer(card.id, "said");
+    const tooFew = await enqueue();
+    expect(tooFew.input).toMatchObject({ level: "easy", levelChange: null, grammar: ["present"] });
+    await finished(tooFew.id);
+
+    await answer(first.queue[9]?.id ?? expect.unreachable(), "said");
+    const up = await enqueue();
+    expect(up.input).toMatchObject({ level: "normal", levelChange: "harder", grammar: ["past", "present"] });
+    expect(await json(await send("/api/settings"))).toMatchObject({ level: "normal" });
+  });
+
+  test("もう一度が 4 割以上なら 1 段やさしくする。自分で選び直した難しさは、その難しさのカードの答えから数え直す", async () => {
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, level: "normal" } }));
+    const first = await generated();
+    for (const [i, card] of first.queue.entries()) await answer(card.id, i < 4 ? "again" : "said");
+    const down = await enqueue();
+    expect(down.input).toMatchObject({ level: "easy", levelChange: "easier", grammar: ["present"] });
+    expect(await json(await send("/api/settings"))).toMatchObject({ level: "easy" });
+    await finished(down.id);
+
+    // ふつうに戻しても、前にふつうで作ったカードの答えでは、すぐにはやさしくしない。
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, level: "normal" } }));
+    expect((await enqueue()).input).toMatchObject({ level: "normal", levelChange: null });
+  });
+
+  test("単元を決めていれば、答えに関わらずその文法で作る", async () => {
+    const first = await generated();
+    for (const card of first.queue) await answer(card.id, "said");
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, unit: "passive" } }));
+    expect((await enqueue()).input).toMatchObject({ grammar: ["passive"] });
   });
 });
 

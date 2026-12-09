@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import {
   type Box,
   type Card,
+  type CardAnswer,
   type CardDraft,
   type CardId,
   type CardSession,
@@ -15,6 +16,7 @@ import {
   todayQueue,
 } from "../domain/cards.ts";
 import { addDays, type Day, weekStart } from "../domain/day.ts";
+import { chooseGrammar, type GrammarAnswer, isGrammarId } from "../domain/grammar.ts";
 import {
   advance,
   isKind,
@@ -27,7 +29,7 @@ import {
   type JobOf,
   nextWake,
 } from "../domain/jobs.ts";
-import { chooseGrammar, isGrammarId } from "../domain/grammar.ts";
+import { type Level, nextLevel } from "../domain/level.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
 import {
   type Feedback,
@@ -99,6 +101,8 @@ type RecordingRow = {
   job_id: number | null;
 };
 
+type AnswerRow = { card_id: number; day: string; result: string };
+
 type JobRow = {
   id: number;
   kind: string;
@@ -131,6 +135,9 @@ const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, dur
 const RECENT_RECORDINGS = 5;
 /** 音を帳面に置くときの 1 行の大きさ。SQLite の 1 行の上限（2 MB）より小さくする。 */
 const AUDIO_PIECE_BYTES = 1024 * 1024;
+
+/** 難しさを決めるのに読む、最近の答えの数。nextLevel が見る最初の答え 20 回より十分多くする。 */
+const LEVEL_ANSWERS = 200;
 
 /**
  * メニュー・記録・カード・仕事・設定を持つ、ただ 1 つの帳面。名前は `me` だけを使う。
@@ -179,6 +186,14 @@ export class Notebook extends DurableObject<Env> {
       reviewed_on TEXT NOT NULL,
       reviewed_at INTEGER NOT NULL,
       introduced_on TEXT NOT NULL
+    )`);
+    // カードへの答えを、1 回ずつ残す。難しさと文法を、答えに合わせて選ぶ。
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS card_answers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      card_id INTEGER NOT NULL REFERENCES cards (id),
+      day TEXT NOT NULL,
+      result TEXT NOT NULL CHECK (result IN ('said', 'again')),
+      answered_at INTEGER NOT NULL
     )`);
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -308,6 +323,7 @@ export class Notebook extends DurableObject<Env> {
         next.reviewedAt,
         next.introducedOn,
       );
+      this.#sql.exec("INSERT INTO card_answers (card_id, day, result, answered_at) VALUES (?, ?, ?, ?)", cardId, today, result, now);
     }
     return this.cardSession(today);
   }
@@ -315,24 +331,30 @@ export class Notebook extends DurableObject<Env> {
   /**
    * 文を作る仕事を並べて、すぐ返す。まだ終わっていない文を作る仕事があれば、新しく並べずにそれを返す。
    * 今の設定の LLM につなぐ設定が足りなければ、並べずに断る。
+   *
+   * 難しさは、設定の難しさから始め、その難しさで作ったカードへの答えを見て 1 段ずつ変え、変えたら設定にも書く。
+   * 文法は、設定の単元か、文法ごとの答えから選ぶ。
    */
   async generateCards(now: number): Promise<JobOutcome> {
     this.#reconcile(now);
     let [job] = this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' AND status IN ('queued', 'running') ORDER BY id LIMIT 1");
     if (!job) {
-      const { provider, scenes, level, unit } = this.settings();
+      const settings = this.settings();
+      const { provider, scenes, unit } = settings;
       try {
         this.llmFor(provider);
       } catch (error) {
         if (error instanceof ConfigError) return { refused: "misconfigured", problem: error.message };
         throw error;
       }
+      const { level, change } = nextLevel(settings.level, this.#levelAnswers(settings.level));
+      if (change !== null) this.replaceSettings({ ...settings, level });
       const input: GenerateCardsInput = {
         scenes,
         count: CARDS_PER_BATCH,
         level,
-        grammar: chooseGrammar(unit, []),
-        levelChange: null,
+        grammar: chooseGrammar(unit, this.#grammarAnswers()),
+        levelChange: change,
       };
       [job] = this.#jobs(
         "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES ('generateCards', 'queued', ?, ?, 0, ?) RETURNING *",
@@ -482,6 +504,35 @@ export class Notebook extends DurableObject<Env> {
   /** 録音を文字にするもの。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の whisper に送る。 */
   protected transcriber(): Transcriber {
     return connectTranscriber(this.env);
+  }
+
+  /**
+   * 今の難しさで作り続けているカードへの答え。古い順。
+   * ほかの難しさで作った最後のカードより後のカードだけを見るので、難しさを選び直したり変えたりすると、
+   * 新しい難しさで作ったカードの答えから数え直す。前に同じ難しさだったころの答えは数えない。
+   */
+  #levelAnswers(level: Level): CardAnswer[] {
+    return this.#sql
+      .exec<AnswerRow>(
+        `SELECT a.card_id, a.day, a.result FROM card_answers a
+         WHERE a.card_id > (SELECT COALESCE(MAX(id), 0) FROM cards WHERE level IS NOT ?)
+         ORDER BY a.id DESC LIMIT ?`,
+        level,
+        LEVEL_ANSWERS,
+      )
+      .toArray()
+      .reverse()
+      .map(toAnswer);
+  }
+
+  /** 文法の付いたカードへの、すべての答え。古い順。文法ごとに最近の答えを見るので、全部読む。 */
+  #grammarAnswers(): GrammarAnswer[] {
+    return this.#sql
+      .exec<AnswerRow & { grammar: string | null }>(
+        "SELECT a.card_id, a.day, a.result, c.grammar FROM card_answers a JOIN cards c ON c.id = a.card_id ORDER BY a.id",
+      )
+      .toArray()
+      .flatMap((row) => (isGrammarId(row.grammar) ? [{ ...toAnswer(row), grammar: row.grammar }] : []));
   }
 
   /** 動かしたまま時間が過ぎた仕事を、並べ直すか失敗にする。 */
@@ -701,6 +752,11 @@ function toRecording(row: RecordingRow): Recording {
     speech: row.transcript === null || row.numbers === null ? null : { transcript: row.transcript, numbers: JSON.parse(row.numbers) },
     feedback: row.feedback === null ? null : JSON.parse(row.feedback),
   };
+}
+
+/** reviewCard が確かめた答えから書いた行なので、そのまま型に直す。 */
+function toAnswer({ card_id, day, result }: AnswerRow): CardAnswer {
+  return { cardId: card_id as CardId, day: day as Day, result: result as ReviewResult };
 }
 
 /** #save が型の付いた Job から書いた行なので、そのまま型に直す。 */
