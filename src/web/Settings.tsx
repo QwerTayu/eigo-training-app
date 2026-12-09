@@ -1,13 +1,14 @@
 import { useEffect, useState } from "preact/hooks";
 import { grammarOf } from "../domain/grammar.ts";
 import { LEVEL_INFO } from "../domain/level.ts";
-import { type Activity, MAX_ITEMS, MAX_LABEL, type Menu } from "../domain/menu.ts";
+import { type Activity, MAX_ITEMS, MAX_LABEL, MAX_STEPS, type Menu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
 import { MAX_SCENE, MAX_SCENES, MAX_TOPIC, MAX_TOPICS, parseSettings, type Settings, type Topic } from "../domain/settings.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchSettings, saveMenu, saveSettings } from "./api.ts";
 import { ArrowIcon, ChevronIcon } from "./icons.tsx";
 import {
   type ItemDraft,
+  type ItemField,
   link,
   type MenuDraft,
   menuDraft,
@@ -254,7 +255,7 @@ function MenuSection({ menu, onSaved, notify }: { menu: Menu; onSaved: (menu: Me
   const form = useForm<MenuDraft>("menu", menuDraft(menu), notify);
   const draft = form.draft;
   const problems = menuProblems(draft);
-  const shown: RowProblems<"label" | "min" | "max"> = form.checked ? problems : new Map();
+  const shown: RowProblems<ItemField> = form.checked ? problems : new Map();
   const saved = new Set(menu.map(({ id }) => id));
   const full = draft.items.length >= MAX_ITEMS;
   const change = (id: string, patch: Partial<ItemDraft>) =>
@@ -335,6 +336,22 @@ function MenuSection({ menu, onSaved, notify }: { menu: Menu; onSaved: (menu: Me
                       <span>任意の練習にする（毎日の目標の分数に入れない）</span>
                     </label>
                   )}
+                  <TextField
+                    id={field("steps")}
+                    label={`すること（1 行に 1 つ、${MAX_STEPS} 行まで。なくてよい）`}
+                    value={item.steps}
+                    multiline
+                    problem={itemProblems?.steps}
+                    onInput={(steps) => change(item.id, { steps })}
+                  />
+                  <label class="toggle">
+                    <input
+                      type="checkbox"
+                      checked={item.takesSource}
+                      onChange={(event) => change(item.id, { takesSource: event.currentTarget.checked })}
+                    />
+                    <span>記録に教材の URL を付ける（今日の画面のシートに、URL とメモの欄を出す）</span>
+                  </label>
                   <RowTools
                     id={`item-${item.id}`}
                     name={item.label.trim() || "名前のない練習"}
@@ -388,7 +405,7 @@ function MenuSection({ menu, onSaved, notify }: { menu: Menu; onSaved: (menu: Me
   );
 }
 
-/** 練習の見出しの下の一言。`毎日 5〜30 分・任意・録音の画面` */
+/** 練習の見出しの下の一言。`毎日 5〜30 分・任意・URL・録音の画面` */
 function itemNote(item: ItemDraft, links: MenuDraft["links"]): string {
   const [min, max] = [item.min.trim(), item.max.trim()];
   const amount = max === "" || max === min ? min : `${min}〜${max}`;
@@ -396,6 +413,7 @@ function itemNote(item: ItemDraft, links: MenuDraft["links"]): string {
   return [
     daily ? `毎日 ${amount} 分` : `毎週 ${amount} 回`,
     ...(daily && item.optional ? ["任意"] : []),
+    ...(item.takesSource ? ["URL"] : []),
     ...ACTIVITIES.filter((activity) => links[activity] === item.id).map((activity) => ACTIVITY_NAME[activity]),
   ].join("・");
 }
@@ -523,6 +541,7 @@ function TextField({
   onInput,
   maxLength,
   numeric = false,
+  multiline = false,
   hideLabel = false,
 }: {
   id: string;
@@ -532,26 +551,35 @@ function TextField({
   onInput: (value: string) => void;
   maxLength?: number;
   numeric?: boolean;
+  /** 改行を書ける欄にする。 */
+  multiline?: boolean;
   hideLabel?: boolean;
 }) {
+  const shared = {
+    id,
+    value,
+    autocomplete: "off",
+    "aria-invalid": problem === undefined ? undefined : ("true" as const),
+    "aria-describedby": problem === undefined ? undefined : `${id}-problem`,
+    onInput: (event: { currentTarget: HTMLInputElement | HTMLTextAreaElement }) => onInput(event.currentTarget.value),
+  };
   return (
     <div class="field">
       <label class={hideLabel ? "visually-hidden" : "field-label"} for={id}>
         {label}
       </label>
-      <input
-        id={id}
-        class="text"
-        type="text"
-        value={value}
-        autocomplete="off"
-        enterKeyHint="done"
-        {...(maxLength === undefined ? {} : { maxLength })}
-        {...(numeric ? { inputMode: "numeric", pattern: "[0-9]*", maxLength: 3 } : {})}
-        aria-invalid={problem === undefined ? undefined : "true"}
-        aria-describedby={problem === undefined ? undefined : `${id}-problem`}
-        onInput={(event) => onInput(event.currentTarget.value)}
-      />
+      {multiline ? (
+        <textarea class="text area" rows={3} {...shared} />
+      ) : (
+        <input
+          class="text"
+          type="text"
+          enterKeyHint="done"
+          {...shared}
+          {...(maxLength === undefined ? {} : { maxLength })}
+          {...(numeric ? { inputMode: "numeric", pattern: "[0-9]*", maxLength: 3 } : {})}
+        />
+      )}
       {problem !== undefined && (
         <p class="problem" id={`${id}-problem`}>
           {problem}

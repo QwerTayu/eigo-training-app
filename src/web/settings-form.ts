@@ -1,5 +1,5 @@
 // 設定の画面で書きかけのものと、帳面に送る形をつなぐ。送る前に確かめるのは domain の parse で、ここは入力欄に出す一言を決める。
-import { type Activity, itemFor, MAX_AMOUNT, type Menu, parseMenu } from "../domain/menu.ts";
+import { type Activity, itemFor, MAX_AMOUNT, MAX_STEP, MAX_STEPS, type Menu, parseMenu } from "../domain/menu.ts";
 import type { Topic } from "../domain/settings.ts";
 
 /** 行ごとの、直すところ。行の名前（お題と練習は id）から、入力欄ごとの一言を引く。 */
@@ -49,7 +49,13 @@ export interface ItemDraft {
   /** 毎日の練習では、空なら上はない。 */
   readonly max: string;
   readonly optional: boolean;
+  /** すること。入力欄の文字のまま、1 行に 1 つ。 */
+  readonly steps: string;
+  readonly takesSource: boolean;
 }
+
+/** 書きかけのメニューの、直すところがありうる入力欄。 */
+export type ItemField = "label" | "min" | "max" | "steps";
 
 /** 書きかけのメニュー。画面との結び付けは練習の外に、画面ごとに 1 つ持つ。1 つの画面が 2 つの練習に結び付くことはない。 */
 export interface MenuDraft {
@@ -59,19 +65,30 @@ export interface MenuDraft {
 
 export function menuDraft(menu: Menu): MenuDraft {
   return {
-    items: menu.map(({ id, label, cadence, target, optional }) => ({
+    items: menu.map(({ id, label, cadence, target, optional, steps, takesSource }) => ({
       id,
       label,
       cadence,
       min: String(target.min),
       max: target.max === undefined ? "" : String(target.max),
       optional,
+      steps: steps.join("\n"),
+      takesSource,
     })),
     links: { cards: itemFor(menu, "cards")?.id ?? null, recording: itemFor(menu, "recording")?.id ?? null },
   };
 }
 
-export const newItem = (): ItemDraft => ({ id: newId("item"), label: "", cadence: "daily", min: "10", max: "", optional: false });
+export const newItem = (): ItemDraft => ({
+  id: newId("item"),
+  label: "",
+  cadence: "daily",
+  min: "10",
+  max: "",
+  optional: false,
+  steps: "",
+  takesSource: false,
+});
 
 /** 数え方を変える。毎週にするときは、空の上の回数を下と同じにし、画面との結び付けを外す。 */
 export function setCadence(draft: MenuDraft, id: string, cadence: ItemDraft["cadence"]): MenuDraft {
@@ -101,19 +118,20 @@ function unlink(links: MenuDraft["links"], id: string): MenuDraft["links"] {
 export function menuOf({ items, links }: MenuDraft): Menu {
   const linked = new Map(Object.entries(links).flatMap(([activity, id]) => (id === null ? [] : [[id, activity]])));
   return parseMenu(
-    items.map(({ id, label, cadence, min, max, optional }) => {
+    items.map(({ id, label, cadence, min, max, optional, steps, takesSource }) => {
       const daily = cadence === "daily";
       const most = daily && max.trim() === "" ? {} : { max: whole(max) };
       const activity = daily && linked.has(id) ? { activity: linked.get(id) } : {};
-      return { id, label, cadence, target: { kind: daily ? "minutes" : "times", min: whole(min), ...most }, optional, ...activity };
+      const target = { kind: daily ? "minutes" : "times", min: whole(min), ...most };
+      return { id, label, cadence, target, optional, steps: lines(steps), takesSource, ...activity };
     }),
   );
 }
 
-export function menuProblems({ items }: MenuDraft): RowProblems<"label" | "min" | "max"> {
-  const problems = new Map<string, Partial<Record<"label" | "min" | "max", string>>>();
-  for (const { id, label, cadence, min, max } of items) {
-    const found: Partial<Record<"label" | "min" | "max", string>> = {};
+export function menuProblems({ items }: MenuDraft): RowProblems<ItemField> {
+  const problems = new Map<string, Partial<Record<ItemField, string>>>();
+  for (const { id, label, cadence, min, max, steps } of items) {
+    const found: Partial<Record<ItemField, string>> = {};
     if (label.trim() === "") found.label = "名前を書く";
     const least = whole(min);
     const leastOk = least !== null && least >= 1 && least <= MAX_AMOUNT;
@@ -124,9 +142,20 @@ export function menuProblems({ items }: MenuDraft): RowProblems<"label" | "min" 
       const most = whole(max);
       if (most === null || most < floor || most > MAX_AMOUNT) found.max = `${floor} から ${MAX_AMOUNT} までの数を書く`;
     }
+    const written = lines(steps);
+    if (written.length > MAX_STEPS) found.steps = `${MAX_STEPS} 行までにする`;
+    else if (written.some((step) => step.length > MAX_STEP)) found.steps = `1 行を ${MAX_STEP} 文字までにする`;
     if (Object.keys(found).length > 0) problems.set(id, found);
   }
   return problems;
+}
+
+/** することの入力欄の文字を、行ごとに分ける。空の行は捨てる。 */
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "");
 }
 
 /** 入力欄の文字を整数にする。全角の数字も読む。数でなければ null。 */

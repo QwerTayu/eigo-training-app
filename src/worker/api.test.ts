@@ -155,7 +155,7 @@ describe("/api/menu", () => {
     await send("/api/log", { method: "POST", body: { itemId: "shadowing", amount: 10 } });
     const put = await send("/api/menu", { method: "PUT", body: menu });
     expect(put.status).toBe(200);
-    expect(await (await send("/api/menu")).json()).toEqual(menu.map((item) => ({ ...item, optional: false })));
+    expect(await (await send("/api/menu")).json()).toEqual(menu.map((item) => ({ ...item, optional: false, steps: [], takesSource: false })));
 
     const after = await view(await send("/api/today"));
     expect(after).toMatchObject({ goal: 15, minutes: 10, streak: 1 });

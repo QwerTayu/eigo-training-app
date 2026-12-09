@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { itemFor, parseMenu } from "./menu.ts";
+import { itemFor, MAX_STEP, MAX_STEPS, parseMenu } from "./menu.ts";
 import { InvalidInput } from "./parse.ts";
 import sample from "./sample-menu.json" with { type: "json" };
 
@@ -16,10 +16,35 @@ describe("parseMenu", () => {
     ]);
   });
 
-  test("optional を書かなければ任意でない。ラベルの前後の空白は落とす", () => {
+  test("optional・steps・takesSource を書かなければ、任意でなく、することがなく、URL を付けない。ラベルの前後の空白は落とす", () => {
     expect(parseMenu([{ ...daily, label: "  シャドーイング " }])).toEqual([
-      { id: "shadowing", label: "シャドーイング", cadence: "daily", target: { kind: "minutes", min: 10 }, optional: false },
+      {
+        id: "shadowing",
+        label: "シャドーイング",
+        cadence: "daily",
+        target: { kind: "minutes", min: 10 },
+        optional: false,
+        steps: [],
+        takesSource: false,
+      },
     ]);
+  });
+
+  test("することは 1 行ずつ前後の空白を落として読み、毎週の練習にも書ける。見本ではシャドーイングに URL を付ける", () => {
+    expect(parseMenu([{ ...weekly, steps: [" 記事を読む ", "1 分話す"], takesSource: true }])[0]).toMatchObject({
+      steps: ["記事を読む", "1 分話す"],
+      takesSource: true,
+    });
+    expect(parseMenu(sample).filter(({ takesSource }) => takesSource).map(({ id }) => id)).toEqual(["shadowing"]);
+    expect(parseMenu(sample).every(({ steps }) => steps.length > 0)).toBe(true);
+  });
+
+  test("することは、空の行、長すぎる行、多すぎる行、文字でない行を断る。URL を付けるかは true か false", () => {
+    for (const steps of [[""], ["  "], ["x".repeat(MAX_STEP + 1)], Array(MAX_STEPS + 1).fill("読む"), [1], "読む", null]) {
+      expect(() => parseMenu([{ ...daily, steps }]), JSON.stringify(steps).slice(0, 40)).toThrow(InvalidInput);
+    }
+    expect(parseMenu([{ ...daily, steps: ["x".repeat(MAX_STEP)] }])[0]?.steps).toHaveLength(1);
+    expect(() => parseMenu([{ ...daily, takesSource: "yes" }])).toThrow(InvalidInput);
   });
 
   test("毎日の練習は分、毎週の練習は回でしか数えられない", () => {

@@ -79,7 +79,21 @@ describe("メニュー", () => {
     const draft = menuDraft(menu);
     const item = newItem();
     const added = menuOf({ ...draft, items: [...draft.items, { ...item, label: " 音読 " }] });
-    expect(added.at(-1)).toEqual({ id: item.id, label: "音読", cadence: "daily", target: { kind: "minutes", min: 10 }, optional: false });
+    expect(added.at(-1)).toEqual({
+      id: item.id,
+      label: "音読",
+      cadence: "daily",
+      target: { kind: "minutes", min: 10 },
+      optional: false,
+      steps: [],
+      takesSource: false,
+    });
+  });
+
+  test("することは 1 行に 1 つで、空の行は捨てる。URL を付けるかも送る", () => {
+    const draft = withItem(menuDraft(menu), "talk", { steps: " 記事を読む \n\n1 分話す\n", takesSource: true });
+    expect(menuOf(draft).find(({ id }) => id === "talk")).toMatchObject({ steps: ["記事を読む", "1 分話す"], takesSource: true });
+    expect(menuOf(withItem(draft, "talk", { steps: "" })).find(({ id }) => id === "talk")?.steps).toEqual([]);
   });
 
   test("全角の数字も読む。毎日の練習の上は書かなくてよい", () => {
@@ -97,6 +111,8 @@ describe("メニュー", () => {
       [withItem(draft, "shadowing", { min: "601" }), "shadowing", { min: "1 から 600 までの数を書く" }],
       [withItem(draft, "record-review", { min: "10", max: "5" }), "record-review", { max: "10 から 600 までの数を書く" }],
       [withItem(draft, "talk", { max: "" }), "talk", { max: "毎週の練習は、上の回数も書く" }],
+      [withItem(draft, "talk", { steps: Array(9).fill("話す").join("\n") }), "talk", { steps: "8 行までにする" }],
+      [withItem(draft, "talk", { steps: `話す\n${"x".repeat(81)}` }), "talk", { steps: "1 行を 80 文字までにする" }],
     ];
     for (const [wrong, id, problems] of cases) {
       expect(Object.fromEntries(menuProblems(wrong)), JSON.stringify(problems)).toEqual({ [id]: problems });

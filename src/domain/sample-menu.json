@@ -1,10 +1,18 @@
 [
-  { "id": "shadowing", "label": "シャドーイング", "cadence": "daily", "target": { "kind": "minutes", "min": 10 } },
+  {
+    "id": "shadowing",
+    "label": "シャドーイング",
+    "cadence": "daily",
+    "target": { "kind": "minutes", "min": 10 },
+    "steps": ["音声を 1 回、聞くだけで流す", "文字を見ながら、少し遅れて声を重ねる", "文字を見ずに、音声のすぐあとを追って言う"],
+    "takesSource": true
+  },
   {
     "id": "ja-to-en",
     "label": "日本語を見て英語で言う",
     "cadence": "daily",
     "target": { "kind": "minutes", "min": 10 },
+    "steps": ["日本語を見て、英語を声に出して言う", "めくって英語を確かめる", "言えたか、もう一度かを選ぶ"],
     "activity": "cards"
   },
   {
@@ -13,7 +21,14 @@
     "cadence": "daily",
     "target": { "kind": "minutes", "min": 5, "max": 30 },
     "optional": true,
+    "steps": ["お題を選んで、1 分ほど話す", "数と添削を読む", "次に使える表現を 1 つ、声に出して言う"],
     "activity": "recording"
   },
-  { "id": "talk", "label": "英語で人と話す", "cadence": "weekly", "target": { "kind": "times", "min": 1, "max": 2 } }
+  {
+    "id": "talk",
+    "label": "英語で人と話す",
+    "cadence": "weekly",
+    "target": { "kind": "times", "min": 1, "max": 2 },
+    "steps": ["話す相手と時間を決める", "話したあと、言えなかった言い方を 1 つ調べる"]
+  }
 ]

@@ -9,6 +9,8 @@ const shadowing: DailyItem = {
   cadence: "daily",
   target: { kind: "minutes", min: 10 },
   optional: false,
+  steps: [],
+  takesSource: false,
 };
 
 describe("formatDay", () => {

@@ -20,6 +20,10 @@ interface ItemBase {
   readonly label: string;
   /** 任意の練習。毎日の目標の分数に入らない。 */
   readonly optional: boolean;
+  /** すること。今日の画面のシートに、この順で番号を付けて出す。空なら出さない。 */
+  readonly steps: readonly string[];
+  /** 記録に教材の URL とメモを付ける練習。シートに URL の欄を出す。 */
+  readonly takesSource: boolean;
 }
 
 /** アプリの中の練習の画面。その画面で練習した分を、結び付けた毎日の練習に記録する。 */
@@ -48,6 +52,8 @@ export type Menu = readonly PracticeItem[];
 export const MAX_AMOUNT = 600;
 export const MAX_ITEMS = 30;
 export const MAX_LABEL = 40;
+export const MAX_STEPS = 8;
+export const MAX_STEP = 80;
 export const ITEM_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 /** 届いたメニューを確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。 */
@@ -69,11 +75,13 @@ export function itemFor(menu: Menu, activity: Activity): DailyItem | undefined {
 }
 
 function readItem(value: unknown, path: string): PracticeItem {
-  const { id, label, cadence, target, optional = false, activity } = readRecord(value, path);
+  const { id, label, cadence, target, optional = false, steps = [], takesSource = false, activity } = readRecord(value, path);
   const base = {
     id: readMatching(id, `${path}.id`, ITEM_ID, "lower-case letters, digits and -"),
     label: readText(label, `${path}.label`, MAX_LABEL),
     optional: readBoolean(optional, `${path}.optional`),
+    steps: readSteps(steps, `${path}.steps`),
+    takesSource: readBoolean(takesSource, `${path}.takesSource`),
   };
   const targetPath = `${path}.target`;
   const { kind, min, max } = readRecord(target, targetPath);
@@ -90,6 +98,11 @@ function readItem(value: unknown, path: string): PracticeItem {
     return { ...base, cadence, target: { kind, min: least, max: readInteger(max, `${targetPath}.max`, least, MAX_AMOUNT) } };
   }
   throw new InvalidInput(`Give ${path} cadence "daily" with target kind "minutes", or "weekly" with "times"`);
+}
+
+function readSteps(value: unknown, path: string): string[] {
+  if (!Array.isArray(value) || value.length > MAX_STEPS) throw new InvalidInput(`Write ${path} as a list of up to ${MAX_STEPS} lines`);
+  return value.map((step: unknown, i) => readText(step, `${path}[${i}]`, MAX_STEP));
 }
 
 function readActivity(value: unknown, path: string): Activity {

@@ -1557,6 +1557,14 @@ h1 {
   font-weight: 500;
 }
 
+/* 改行を書ける欄。することを 1 行に 1 つ書く。 */
+.text.area {
+  min-height: 104px;
+  padding: 10px 14px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
 .text:focus-visible {
   outline: 3px solid var(--blue);
   outline-offset: 2px;
