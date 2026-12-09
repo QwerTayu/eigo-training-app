@@ -2,14 +2,14 @@
 
 [日本語版 README](README.ja.md)
 
-A personal PWA for English speaking practice. You open it from the iPhone home screen. The 今日 (today) screen shows today's practice menu, lets you log minutes and counts, and shows today's minutes, your streak and this week's counts. The カード (cards) screen shows a Japanese sentence for a scene from daily life or work; you say it in English, flip the card to check, and mark it 言えた (said it) or もう一度 (again). An LLM writes the cards in batches, and spaced repetition decides when each card comes back. One Cloudflare Worker serves the app and its API, and Cloudflare Access decides who may open it.
+A personal PWA for English speaking practice. You open it from the iPhone home screen. The 今日 (today) screen shows today's practice menu, lets you log minutes and counts, and shows today's minutes, your streak and this week's counts. The カード (cards) screen shows a Japanese sentence for a scene from daily life or work; you say it in English, flip the card to check, and mark it 言えた (said it) or もう一度 (again). An LLM writes the cards in batches, and spaced repetition decides when each card comes back. The 録音 (recording) screen records you talking about a topic. Workers AI turns the recording into text, the app counts words per minute and pauses, and an LLM corrects what you said. The 記録 (history) screen charts those numbers over your measured recordings, and your daily minutes over the last four weeks. One Cloudflare Worker serves the app and its API, and Cloudflare Access decides who may open it.
 
 The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.md](DESIGN.md).
 
 ## Requirements
 
-- A Cloudflare account with a domain in it. The Worker runs on a custom domain under a zone you have on Cloudflare. It uses Workers, a Durable Object with SQLite storage, and Cloudflare Access.
-- An Anthropic API key, for writing the cards with Claude. To write them with Qwen instead, an Ollama server that the Worker reaches through Cloudflare Mesh (a Workers VPC network binding).
+- A Cloudflare account with a domain in it. The Worker runs on a custom domain under a zone you have on Cloudflare. It uses Workers, a Durable Object with SQLite storage, Workers AI, and Cloudflare Access.
+- An Anthropic API key, for writing the cards and correcting recordings with Claude. To use Qwen instead, an Ollama server that the Worker reaches through Cloudflare Mesh (a Workers VPC network binding).
 - Node.js 24, 26 or later, or 22.18 or later in the 22 line. The same range is in `engines` in `package.json`.
 - Google Chrome, for `npm run icons`, `npm run screenshot` and the icon test. The test skips itself when Chrome is missing. Set `CHROME` to use another path.
 
@@ -33,16 +33,16 @@ The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.m
 	npm run dev
 	```
 
-	The local entry runs with `--local`, because the Workers VPC binding that reaches Qwen has no local version. Wrangler warns that the `ANTHROPIC_API_KEY` secret is missing. You do not need it to try the cards: run the fake LLM below.
+	The local entry runs with `--local`, because the Workers VPC binding that reaches Qwen and the Workers AI binding have no local version. Wrangler warns that the `ANTHROPIC_API_KEY` secret is missing. You do not need it to try the cards or the recordings: run the fakes below.
 
-4. To write cards without a real LLM, start the fake LLM in another terminal, then start the app with `ANTHROPIC_BASE_URL` pointing at it. The fake answers with fixed sample cards. Only the local entry reads `ANTHROPIC_BASE_URL`, accepts only a `http://127.0.0.1` or `http://localhost` URL, and sends no key to it.
+4. To try the cards and the recordings without a real LLM or Workers AI, start the fakes in another terminal. Then start the app with `ANTHROPIC_BASE_URL` and `WHISPER_URL` pointing at them. The fake LLM answers with fixed sample cards and a fixed sample correction. The fake whisper finds the loud parts of the recording and places the words of a fixed sample talk there, so the pauses you leave still count. Only the local entry reads `ANTHROPIC_BASE_URL` and `WHISPER_URL`. It accepts only a `http://127.0.0.1` or `http://localhost` URL and sends no key to it.
 
 	```sh
 	npm run fake-llm
-	npm run dev -- --var ANTHROPIC_BASE_URL:http://127.0.0.1:8788
+	npm run dev -- --var ANTHROPIC_BASE_URL:http://127.0.0.1:8788 --var WHISPER_URL:http://127.0.0.1:8788
 	```
 
-	`npm run fake-llm -- --delay 5000` waits 5 seconds before each answer, so you can see the screen while the cards are being written. To try the Qwen path against the fake, also pass `--var QWEN_URL:http://127.0.0.1:8788` and switch the provider with `PUT /api/settings`.
+	`npm run fake-llm -- --delay 5000` waits 5 seconds before each answer, so you can see the screens while the work runs. To try the Qwen path against the fake, also pass `--var QWEN_URL:http://127.0.0.1:8788` and switch the provider with `PUT /api/settings`.
 
 The local entry skips Access. It still accepts only requests that come from its own page. A `GET` from `curl` needs `Sec-Fetch-Site: same-origin`, and a `POST` or `PUT` needs `Origin: http://127.0.0.1:8787`:
 
@@ -51,7 +51,7 @@ curl -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:8787/api/today
 curl -H 'Origin: http://127.0.0.1:8787' -d '{"itemId":"shadowing","amount":10}' http://127.0.0.1:8787/api/log
 ```
 
-To check everything before you commit, run `npm run check`. It runs the type check, the tests and a dry-run build with `wrangler.example.jsonc`. The tests never call a real LLM. They answer with the same fake.
+To check everything before you commit, run `npm run check`. It runs the type check, the tests and a dry-run build with `wrangler.example.jsonc`. The tests never call a real LLM or Workers AI. They answer with the same fakes.
 
 ## Set it up on Cloudflare
 
@@ -66,16 +66,17 @@ Create the Access application before the first deploy. The custom domain is publ
 	npx wrangler secret put ANTHROPIC_API_KEY
 	```
 
-5. To write cards with Qwen, run Ollama on a machine in your Cloudflare Mesh network and set its Mesh IPv4 address and port in `QWEN_URL` and the model in `QWEN_MODEL`. The Worker reaches it through the `MESH` VPC network binding. Mesh routes by IP only, so `QWEN_URL` takes an address, not a host name. While `QWEN_URL` is still the example value, choosing Qwen makes `POST /api/cards/generate` answer `500` with `misconfigured`.
-6. Deploy with `npx wrangler deploy`.
-7. Check the gate. Open the hostname in a private window, and Access should ask you to sign in. `curl https://<hostname>/api/today` without a sign-in should not reach the app.
-8. Load your own menu. Sign in on a computer, open the app, and run `PUT /api/menu` from the browser console:
+5. Keep the `AI` binding from `wrangler.example.jsonc` in `wrangler.jsonc`. The Worker transcribes recordings with Workers AI (`@cf/openai/whisper-large-v3-turbo`), which bills by the minute of audio. Without the binding, a recording's transcription fails with `misconfigured`.
+6. To use Qwen, run Ollama on a machine in your Cloudflare Mesh network and set its Mesh IPv4 address and port in `QWEN_URL` and the model in `QWEN_MODEL`. The Worker reaches it through the `MESH` VPC network binding. Mesh routes by IP only, so `QWEN_URL` takes an address, not a host name. While `QWEN_URL` is still the example value, choosing Qwen makes `POST /api/cards/generate` answer `500` with `misconfigured`.
+7. Deploy with `npx wrangler deploy`.
+8. Check the gate. Open the hostname in a private window, and Access should ask you to sign in. `curl https://<hostname>/api/today` without a sign-in should not reach the app.
+9. Load your own menu. Sign in on a computer, open the app, and run `PUT /api/menu` from the browser console:
 
 	```js
 	await fetch("/api/menu", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(menu) });
 	```
 
-9. On the iPhone, open the app in Safari and choose **Add to Home Screen** from the share menu.
+10. On the iPhone, open the app in Safari and choose **Add to Home Screen** from the share menu. Allow the microphone when the 録音 screen first asks for it.
 
 The only secret is `ANTHROPIC_API_KEY`. `workers_dev` and `preview_urls` stay `false` because those URLs do not pass Access.
 
@@ -92,7 +93,7 @@ The menu is an ordered JSON list. A daily item counts minutes. A weekly item cou
 
 An `id` uses lower-case letters, digits and `-`. Keep the same `id` for the same practice when you replace the menu, so that the old logs still count.
 
-A daily item can carry `"activity": "cards"`. The cards screen then logs the minutes you spend on it to that item, and when that item is the next one to do, the button at the bottom of the 今日 screen opens the cards screen. At most one item links to the cards screen.
+A daily item can carry `"activity": "cards"` or `"activity": "recording"`. That screen then logs the minutes you spend on it to that item. The cards screen counts while it shows a card. The recording screen counts from your first recording until you leave the screen. When the item linked to the cards screen is the next one to do, the button at the bottom of the 今日 screen opens the cards screen. Each screen links to one item at most.
 
 ## Cards
 
@@ -100,11 +101,46 @@ Each card is a short Japanese sentence and the English you would say in that mom
 
 Answering 言えた sends a card to the next box. The boxes wait 1, 2, 4, 8 and 16 days, and a card in the last box comes back every 16 days. もう一度 puts the card back in box 1 and shows it again later the same day. Each day shows the cards that are due, then up to 10 new cards.
 
-The settings choose the LLM (`claude` or `qwen`) and the scenes the cards are written for. The repository ships a generic list of scenes. Replace it with your own from the browser console:
+The settings choose the LLM (`claude` or `qwen`), the scenes the cards are written for, and the topics you record. The repository ships generic scenes and topics. Replace them with your own from the browser console. `PUT /api/settings` replaces the whole settings, so send all three fields:
 
 ```js
-await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "claude", scenes: ["店で頼む", "上司に相談する"] }) });
+await fetch("/api/settings", {
+	method: "PUT",
+	headers: { "Content-Type": "application/json" },
+	body: JSON.stringify({
+		provider: "claude",
+		scenes: ["店で頼む", "上司に相談する"],
+		topics: [
+			{ id: "town", title: "住んでいる町を紹介する", measured: true },
+			{ id: "weekend", title: "週末にしたことを話す", measured: false },
+		],
+	}),
+});
 ```
+
+Keep the same `id` for the same topic when you replace the settings, so that its old recordings still line up.
+
+## Recordings
+
+You pick a topic on the 録音 screen and record yourself talking about it. A topic is either measured or practice.
+
+- A measured topic (`"measured": true`) keeps the conditions the same every time. You get 30 seconds to prepare in your head, then the recording starts. You cannot retake it. Stopping sends it at once. The 記録 screen compares your measured recordings for each topic.
+- A practice topic lets you retake the recording before you send it.
+
+Every recording stops at 3 minutes. The page turns the recording into 16 kHz mono 16-bit WAV before it sends it, because iPhone Safari records `audio/mp4` and Chrome records `audio/webm`.
+
+`POST /api/recordings` stores the WAV in the Durable Object and answers at once. Two jobs then run from the alarm, one after the other:
+
+1. The transcription job sends the audio to Workers AI whisper in pieces of at most 30 seconds. Workers AI documents no limit on audio length or size, so the Worker keeps each piece under 1 MB. It cuts each piece at the quietest point in the last 5 seconds before the limit, so a word is not cut in two. When the text is back, the Worker counts the numbers below and deletes the audio. The app keeps only the text, the word timings, and the numbers. It needs no R2 bucket.
+2. The correction job asks the LLM for a natural rewrite of the whole talk, the grammar and word-usage mistakes with a reason in Japanese, and two or three useful phrases.
+
+The numbers come from the word timings:
+
+- **Words per minute** counts the words from the start of the first word to the end of the last word. A late stop does not lower it.
+- **Silences** counts gaps of 2 seconds or more between two words. Silence before the first word and after the last word does not count.
+- **Mistakes** is the number of grammar and word-usage mistakes in the correction.
+
+If a job fails, `POST /api/recordings/:id/retry` queues the failed job again. A failed transcription keeps its audio, so the retry sends the same audio.
 
 ## API
 
@@ -121,10 +157,15 @@ Every route sits behind Access in production. Every answer is JSON.
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` or `{"result": "again"}` | Today's cards |
 | `POST` | `/api/cards/generate` | `{}` | The job, with `202` |
 | `GET` | `/api/jobs/:id` | | The job |
+| `GET` | `/api/recordings` | | The topics, the 5 newest recordings, and the menu item the screen logs to |
+| `POST` | `/api/recordings?topic=town` | The recording as `audio/wav`, 16 kHz mono 16-bit, 1 second to 3 minutes | The recording and its job, with `202` |
+| `GET` | `/api/recordings/:id` | | The recording, its latest job, its count among measured recordings, and the previous recording's numbers |
+| `POST` | `/api/recordings/:id/retry` | `{}` | The recording and its job, with `202` |
+| `GET` | `/api/history` | | Minutes for each of the last 28 days, the daily goal, and the measured recordings for each topic |
 | `GET` | `/api/settings` | | The settings |
-| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."]}` | The settings |
+| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...]}` | The settings |
 
-`amount` is minutes for a daily item and times for a weekly item. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/cards/generate` returns the unfinished job instead when there is one. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
+`amount` is minutes for a daily item and times for a weekly item. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/cards/generate` returns the unfinished job instead when there is one. `POST /api/recordings/:id/retry` does nothing when the latest job of that recording has not failed. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
 
 ## Licence
 

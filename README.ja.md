@@ -2,14 +2,14 @@
 
 [English README](README.md)
 
-英語を話す練習のための、自分用の PWA。iPhone のホーム画面から開く。「今日」の画面に今日の練習のメニューが並び、分と回を記録でき、今日の分数・続いた日数・今週の回数が出る。「カード」の画面には、暮らしや仕事の場面の日本語の文が出る。英語で口に出してからめくって確かめ、「言えた」か「もう一度」を押す。カードの文は LLM がまとめて作り、いつまた出すかは間隔反復で決める。Cloudflare の Worker 1 つが画面と API を出し、誰が開けるかは Cloudflare Access が決める。
+英語を話す練習のための、自分用の PWA。iPhone のホーム画面から開く。「今日」の画面に今日の練習のメニューが並び、分と回を記録でき、今日の分数・続いた日数・今週の回数が出る。「カード」の画面には、暮らしや仕事の場面の日本語の文が出る。英語で口に出してからめくって確かめ、「言えた」か「もう一度」を押す。カードの文は LLM がまとめて作り、いつまた出すかは間隔反復で決める。「録音」の画面では、お題について話すのを録る。Workers AI が録音を文字にし、アプリが 1 分あたりの語数と沈黙を数え、LLM が話した英語を添削する。「記録」の画面には、測る録音の数の移り変わりと、直近 4 週の毎日の分数が出る。Cloudflare の Worker 1 つが画面と API を出し、誰が開けるかは Cloudflare Access が決める。
 
 作るときの決まりは `AGENTS.md`、見た目の決まりは [DESIGN.md](DESIGN.md)。
 
 ## 必要なもの
 
-- **Cloudflare のアカウントと、そこに置いたドメイン。** Worker は、Cloudflare に置いたゾーンの下の独自ドメインで出す。使うのは Workers・SQLite の Durable Object・Cloudflare Access。
-- **Anthropic の API キー。** カードの文を Claude に作らせるのに使う。Qwen に作らせるなら、Worker が Cloudflare Mesh（Workers VPC のネットワークのバインディング）越しに届く Ollama も要る。
+- **Cloudflare のアカウントと、そこに置いたドメイン。** Worker は、Cloudflare に置いたゾーンの下の独自ドメインで出す。使うのは Workers・SQLite の Durable Object・Workers AI・Cloudflare Access。
+- **Anthropic の API キー。** カードの文と録音の添削を Claude に頼むのに使う。Qwen に頼むなら、Worker が Cloudflare Mesh（Workers VPC のネットワークのバインディング）越しに届く Ollama も要る。
 - **Node.js 24、26 以降、または 22.18 以降の 22。** 同じ範囲が `package.json` の `engines` にある。
 - **Google Chrome。** `npm run icons`・`npm run screenshot`・アイコンのテストが使う。Chrome がなければ、そのテストは飛ばす。別の場所の Chrome は `CHROME` で渡す。
 
@@ -33,16 +33,16 @@
 	npm run dev
 	```
 
-	Qwen に届く Workers VPC のバインディングは手元では動かないので、手元の入口は `--local` で動く。wrangler は secret の `ANTHROPIC_API_KEY` がないと注意を出すが、カードを試すだけなら要らない。下の偽の LLM を使う。
+	Qwen に届く Workers VPC のバインディングと、Workers AI のバインディングは手元では動かないので、手元の入口は `--local` で動く。wrangler は secret の `ANTHROPIC_API_KEY` がないと注意を出すが、カードと録音を試すだけなら要らない。下の偽物を使う。
 
-4. 本物の LLM を使わずにカードを作るときは、別のターミナルで偽の LLM を動かし、`ANTHROPIC_BASE_URL` をそこに向けてアプリを動かす。偽の LLM は、決まった見本のカードで答える。`ANTHROPIC_BASE_URL` を読むのは手元の入口だけで、`http://127.0.0.1` か `http://localhost` の URL だけを受け、鍵は送らない。
+4. 本物の LLM と Workers AI を使わずにカードと録音を試すときは、別のターミナルで偽物を動かし、`ANTHROPIC_BASE_URL` と `WHISPER_URL` をそこに向けてアプリを動かす。偽の LLM は、決まった見本のカードと、決まった見本の添削で答える。偽の whisper は、録音の音の大きいところを探し、決まった見本の話の語をそこに並べる。黙ったところには語を置かないので、沈黙は数えられる。`ANTHROPIC_BASE_URL` と `WHISPER_URL` を読むのは手元の入口だけで、`http://127.0.0.1` か `http://localhost` の URL だけを受け、鍵は送らない。
 
 	```sh
 	npm run fake-llm
-	npm run dev -- --var ANTHROPIC_BASE_URL:http://127.0.0.1:8788
+	npm run dev -- --var ANTHROPIC_BASE_URL:http://127.0.0.1:8788 --var WHISPER_URL:http://127.0.0.1:8788
 	```
 
-	`npm run fake-llm -- --delay 5000` と動かすと、答えるまでに 5 秒待つので、文を作っている間の画面を見られる。Qwen の道を偽の LLM で試すときは、`--var QWEN_URL:http://127.0.0.1:8788` も渡し、`PUT /api/settings` で LLM を切り替える。
+	`npm run fake-llm -- --delay 5000` と動かすと、答えるまでに 5 秒待つので、仕事が動いている間の画面を見られる。Qwen の道を偽の LLM で試すときは、`--var QWEN_URL:http://127.0.0.1:8788` も渡し、`PUT /api/settings` で LLM を切り替える。
 
 手元の入口は Access を通らない。代わりに、自分のページから来たリクエストだけを通す。`curl` で送るときは、`GET` に `Sec-Fetch-Site: same-origin` を、`POST` と `PUT` に `Origin: http://127.0.0.1:8787` を付ける。
 
@@ -51,7 +51,7 @@ curl -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:8787/api/today
 curl -H 'Origin: http://127.0.0.1:8787' -d '{"itemId":"shadowing","amount":10}' http://127.0.0.1:8787/api/log
 ```
 
-コミットの前には `npm run check` を打つ。型の確かめ、テスト、`wrangler.example.jsonc` での組み立て（デプロイはしない）を順に動かす。テストも本物の LLM には送らず、同じ偽の LLM に答えさせる。
+コミットの前には `npm run check` を打つ。型の確かめ、テスト、`wrangler.example.jsonc` での組み立て（デプロイはしない）を順に動かす。テストも本物の LLM と Workers AI には送らず、同じ偽物に答えさせる。
 
 ## Cloudflare に入れる
 
@@ -66,16 +66,17 @@ Access のアプリケーションは、最初のデプロイの前に作る。W
 	npx wrangler secret put ANTHROPIC_API_KEY
 	```
 
-5. Qwen に作らせるなら、Cloudflare Mesh の網にあるマシンで Ollama を動かし、`QWEN_URL` にその Mesh の IPv4 とポートを、`QWEN_MODEL` にモデルを書く。Worker は VPC のバインディング `MESH` を通って届く。Mesh は IP でしか届けないので、`QWEN_URL` には名前でなくアドレスを書く。`QWEN_URL` が例の値のままで Qwen を選ぶと、`POST /api/cards/generate` は `500` の `misconfigured` を返す。
-6. `npx wrangler deploy` でデプロイする。
-7. 門番が効いているかを確かめる。プライベートウィンドウで開くと、Access のログインの画面が出る。ログインせずに `curl https://<名前>/api/today` を送っても、アプリには届かない。
-8. 自分のメニューを入れる。PC でログインしてアプリを開き、ブラウザのコンソールから `PUT /api/menu` を送る。
+5. `wrangler.example.jsonc` の `AI` のバインディングを、`wrangler.jsonc` にも残す。録音は Workers AI（`@cf/openai/whisper-large-v3-turbo`）で文字にし、録音の長さの分だけ使った量に数えられる。バインディングがなければ、録音を文字にする仕事は `misconfigured` で失敗する。
+6. Qwen に頼むなら、Cloudflare Mesh の網にあるマシンで Ollama を動かし、`QWEN_URL` にその Mesh の IPv4 とポートを、`QWEN_MODEL` にモデルを書く。Worker は VPC のバインディング `MESH` を通って届く。Mesh は IP でしか届けないので、`QWEN_URL` には名前でなくアドレスを書く。`QWEN_URL` が例の値のままで Qwen を選ぶと、`POST /api/cards/generate` は `500` の `misconfigured` を返す。
+7. `npx wrangler deploy` でデプロイする。
+8. 門番が効いているかを確かめる。プライベートウィンドウで開くと、Access のログインの画面が出る。ログインせずに `curl https://<名前>/api/today` を送っても、アプリには届かない。
+9. 自分のメニューを入れる。PC でログインしてアプリを開き、ブラウザのコンソールから `PUT /api/menu` を送る。
 
 	```js
 	await fetch("/api/menu", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(menu) });
 	```
 
-9. iPhone の Safari でアプリを開き、共有のメニューから「ホーム画面に追加」を選ぶ。
+10. iPhone の Safari でアプリを開き、共有のメニューから「ホーム画面に追加」を選ぶ。「録音」の画面が初めてマイクを使ってよいか聞いたら、許す。
 
 secret は `ANTHROPIC_API_KEY` だけを使う。workers.dev とプレビューの URL は Access を通らないので、`workers_dev` と `preview_urls` は `false` のままにする。
 
@@ -92,7 +93,7 @@ secret は `ANTHROPIC_API_KEY` だけを使う。workers.dev とプレビュー�
 
 `id` には英小文字・数字・`-` を使う。メニューを入れ替えても、同じ練習には同じ `id` を使う。前の記録がそのまま数えられる。
 
-毎日の練習には `"activity": "cards"` を書ける。カードの画面で練習した分は、その練習に記録される。その練習が次にすることなら、「今日」の画面の下のボタンがカードの画面を開く。カードの画面と結び付けられる練習は 1 つまで。
+毎日の練習には `"activity": "cards"` か `"activity": "recording"` を書ける。その画面で練習した分は、その練習に記録される。カードの画面はカードを出している間を、録音の画面は 1 回目を録り始めてから画面を離れるまでを数える。カードの画面と結び付いた練習が次にすることなら、「今日」の画面の下のボタンがカードの画面を開く。1 つの画面と結び付けられる練習は 1 つまで。
 
 ## カード
 
@@ -100,11 +101,46 @@ secret は `ANTHROPIC_API_KEY` だけを使う。workers.dev とプレビュー�
 
 「言えた」を押すと、カードは次の箱に進む。箱ごとに 1・2・4・8・16 日空け、最後の箱のカードは 16 日ごとに出る。「もう一度」を押すと 1 の箱に戻り、その日のうちにもう一度出る。毎日、出す日の来たカードのあとに、新しいカードを 10 枚まで出す。
 
-設定では、文を作る LLM（`claude` か `qwen`）と、文を作る場面を決める。リポジトリには、誰のものでもない場面の一覧だけを置いている。自分の場面は、ブラウザのコンソールから入れる。
+設定では、LLM（`claude` か `qwen`）と、カードの文を作る場面と、録音のお題を決める。リポジトリには、誰のものでもない場面とお題だけを置いている。自分の場面とお題は、ブラウザのコンソールから入れる。`PUT /api/settings` は設定を丸ごと入れ替えるので、3 つとも送る。
 
 ```js
-await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ provider: "claude", scenes: ["店で頼む", "上司に相談する"] }) });
+await fetch("/api/settings", {
+	method: "PUT",
+	headers: { "Content-Type": "application/json" },
+	body: JSON.stringify({
+		provider: "claude",
+		scenes: ["店で頼む", "上司に相談する"],
+		topics: [
+			{ id: "town", title: "住んでいる町を紹介する", measured: true },
+			{ id: "weekend", title: "週末にしたことを話す", measured: false },
+		],
+	}),
+});
 ```
+
+設定を入れ替えても、同じお題には同じ `id` を使う。前の録音がそのまま並ぶ。
+
+## 録音
+
+「録音」の画面でお題を選び、そのお題について話すのを録る。お題は、測るお題か練習のお題のどちらか。
+
+- 測るお題（`"measured": true`）は、毎回同じ条件で録る。頭の中で 30 秒準備してから録り始め、録り直せない。止めたら、そのまま送る。「記録」の画面で、お題ごとに測る録音を比べる。
+- 練習のお題は、送る前に録り直せる。
+
+どの録音も 3 分で止まる。iPhone の Safari は `audio/mp4`、Chrome は `audio/webm` で録るので、画面が 16 kHz・モノラル・16 ビットの WAV に直してから送る。
+
+`POST /api/recordings` は WAV を Durable Object に置き、すぐに答える。そのあと、alarm で 2 つの仕事を順に動かす。
+
+1. 文字にする仕事は、音を 30 秒までに切って Workers AI の whisper に送る。Workers AI は受ける音の長さも大きさも書いていないので、1 回に送る大きさを 1 MB 未満にしている。切るのは、上限の手前 5 秒のうち、いちばん静かなところ。語の途中では切らない。文字が返ったら、下の数を数え、音を消す。残すのは、文字・語ごとの時刻・数だけで、R2 は使わない。
+2. 添削する仕事は、話全体の自然な言い直し、文法と語の使い方の間違いとその理由（日本語）、次に使える表現 2〜3 個を LLM に頼む。
+
+数は、語ごとの時刻から出す。
+
+- **1 分あたりの語数**は、最初の語の始まりから最後の語の終わりまでで数える。止めるのが遅れても下がらない。
+- **沈黙**は、語と語の間が 2 秒以上空いた回数。話し始める前と、話し終えたあとは数えない。
+- **間違い**は、添削の中の、文法と語の使い方の間違いの数。
+
+仕事が失敗したら、`POST /api/recordings/:id/retry` で失敗した仕事をもう一度並べる。文字にできなかった録音は音を残しているので、同じ音を送り直す。
 
 ## API
 
@@ -121,10 +157,15 @@ await fetch("/api/settings", { method: "PUT", headers: { "Content-Type": "applic
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` か `{"result": "again"}` | 今日のカード |
 | `POST` | `/api/cards/generate` | `{}` | 仕事（`202`） |
 | `GET` | `/api/jobs/:id` | | 仕事 |
+| `GET` | `/api/recordings` | | お題、新しい録音 5 つ、録音の画面が記録する練習 |
+| `POST` | `/api/recordings?topic=town` | 録音（`audio/wav`、16 kHz・モノラル・16 ビット、1 秒から 3 分） | 録音とその仕事（`202`） |
+| `GET` | `/api/recordings/:id` | | 録音、いちばん新しい仕事、測る録音の何回目か、前の録音の数 |
+| `POST` | `/api/recordings/:id/retry` | `{}` | 録音とその仕事（`202`） |
+| `GET` | `/api/history` | | 直近 28 日の分数、毎日の目標、お題ごとの測る録音 |
 | `GET` | `/api/settings` | | 設定 |
-| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."]}` | 設定 |
+| `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...]}` | 設定 |
 
-`amount` は、毎日の練習なら分、毎週の練習なら回。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
+`amount` は、毎日の練習なら分、毎週の練習なら回。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`POST /api/recordings/:id/retry` は、その録音のいちばん新しい仕事が失敗していなければ、何もしない。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
 
 ## ライセンス
 
