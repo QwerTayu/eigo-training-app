@@ -19,7 +19,7 @@ const queued: CardJob = {
   id: 1 as JobId,
   kind: "generateCards",
   provider: "claude",
-  input: { scenes: ["店で頼む"], count: 10 },
+  input: { scenes: ["店で頼む"], count: 10, level: "easy", grammar: ["present"], levelChange: null },
   attempts: 0,
   createdAt: T0,
   status: "queued",

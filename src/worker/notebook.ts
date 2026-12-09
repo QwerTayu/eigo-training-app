@@ -1,11 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import {
   type Box,
+  type Card,
   type CardDraft,
   type CardId,
   type CardSession,
   type CardWithState,
   CARDS_PER_BATCH,
+  type GenerateCardsInput,
   type GenerateCardsResult,
   englishKey,
   type ReviewResult,
@@ -25,6 +27,7 @@ import {
   type JobOf,
   nextWake,
 } from "../domain/jobs.ts";
+import { chooseGrammar, isGrammarId } from "../domain/grammar.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
 import {
   type Feedback,
@@ -70,6 +73,11 @@ type CardRow = {
   ja: string;
   en: string;
   created_at: number;
+  alt: string | null;
+  grammar: string | null;
+  rule: string | null;
+  phrase_en: string | null;
+  phrase_ja: string | null;
   box: number | null;
   due: string | null;
   reviewed_on: string | null;
@@ -105,8 +113,15 @@ type JobRow = {
   finished_at: number | null;
 };
 
-const CARD_COLUMNS = `c.id, c.scene, c.ja, c.en, c.created_at, r.box, r.due, r.reviewed_on, r.reviewed_at, r.introduced_on
+const CARD_COLUMNS = `c.id, c.scene, c.ja, c.en, c.created_at, c.alt, c.grammar, c.rule, c.phrase_en, c.phrase_ja,
+  r.box, r.due, r.reviewed_on, r.reviewed_at, r.introduced_on
   FROM cards c LEFT JOIN card_reviews r ON r.card_id = c.id`;
+
+/**
+ * カードの裏の欄と、作ったときの難しさ。あとから足した列なので、前からある帳面にも足す。
+ * 裏の欄を足す前に作ったカードでは、どれも NULL。
+ */
+const CARD_EXTRA_COLUMNS = ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"] as const;
 
 /** LLM に見せる、もう帳面にある英文の数。同じ文を作らないように頼む。 */
 const AVOID_RECENT = 60;
@@ -152,6 +167,10 @@ export class Notebook extends DurableObject<Env> {
       job_id INTEGER,
       created_at INTEGER NOT NULL
     )`);
+    const cardColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(cards)").toArray().map(({ name }) => name));
+    for (const column of CARD_EXTRA_COLUMNS) {
+      if (!cardColumns.has(column)) this.#sql.exec(`ALTER TABLE cards ADD COLUMN ${column} TEXT`);
+    }
     // 一度でも答えたカードの、復習の状態。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS card_reviews (
       card_id INTEGER PRIMARY KEY REFERENCES cards (id),
@@ -301,17 +320,24 @@ export class Notebook extends DurableObject<Env> {
     this.#reconcile(now);
     let [job] = this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' AND status IN ('queued', 'running') ORDER BY id LIMIT 1");
     if (!job) {
-      const { provider, scenes } = this.settings();
+      const { provider, scenes, level, unit } = this.settings();
       try {
         this.llmFor(provider);
       } catch (error) {
         if (error instanceof ConfigError) return { refused: "misconfigured", problem: error.message };
         throw error;
       }
+      const input: GenerateCardsInput = {
+        scenes,
+        count: CARDS_PER_BATCH,
+        level,
+        grammar: chooseGrammar(unit, []),
+        levelChange: null,
+      };
       [job] = this.#jobs(
         "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES ('generateCards', 'queued', ?, ?, 0, ?) RETURNING *",
         provider,
-        JSON.stringify({ scenes, count: CARDS_PER_BATCH }),
+        JSON.stringify(input),
         now,
       );
     }
@@ -492,7 +518,7 @@ export class Notebook extends DurableObject<Env> {
       const text = await this.llmFor(job.provider).complete(cardRequest(job.input, avoid));
       const drafts = parseCardDrafts(text, job.input);
       this.#settle(job, () => {
-        const result = this.#addCards(drafts, job.id, Date.now());
+        const result = this.#addCards(drafts, job, Date.now());
         if (result.added > 0) return { type: "succeed", at: Date.now(), result };
         const detail = `All ${result.skipped} sentences were already in the notebook`;
         return { type: "fail", at: Date.now(), error: { reason: "duplicates", detail } };
@@ -576,12 +602,27 @@ export class Notebook extends DurableObject<Env> {
     this.#sql.exec("UPDATE recordings SET job_id = ? WHERE id = ?", (job ?? expectRow()).id, recordingId);
   }
 
-  #addCards(drafts: readonly CardDraft[], jobId: JobId, now: number): GenerateCardsResult {
+  #addCards(drafts: readonly CardDraft[], job: JobOf<"generateCards">, now: number): GenerateCardsResult {
     let added = 0;
-    for (const { scene, ja, en } of drafts) {
+    for (const { scene, ja, en, alt, grammar, phrase } of drafts) {
       const key = englishKey(en);
       if (this.#sql.exec("SELECT 1 FROM cards WHERE en_key = ?", key).toArray().length > 0) continue;
-      this.#sql.exec("INSERT INTO cards (scene, ja, en, en_key, job_id, created_at) VALUES (?, ?, ?, ?, ?, ?)", scene, ja, en, key, jobId, now);
+      this.#sql.exec(
+        `INSERT INTO cards (scene, ja, en, en_key, job_id, created_at, level, grammar, rule, alt, phrase_en, phrase_ja)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        scene,
+        ja,
+        en,
+        key,
+        job.id,
+        now,
+        job.input.level,
+        grammar?.id ?? null,
+        grammar?.rule ?? null,
+        alt,
+        phrase?.en ?? null,
+        phrase?.ja ?? null,
+      );
       added++;
     }
     return { added, skipped: drafts.length - added };
@@ -623,7 +664,17 @@ function toEntry({ id, day, item_id, unit, amount }: LogRow): LogEntry {
 
 /** 書くときに review() の結果から作った行なので、そのまま型に直す。 */
 function toCardWithState(row: CardRow): CardWithState {
-  const card = { id: row.id as CardId, scene: row.scene, ja: row.ja, en: row.en, createdAt: row.created_at };
+  const card: Card = {
+    id: row.id as CardId,
+    scene: row.scene,
+    ja: row.ja,
+    en: row.en,
+    createdAt: row.created_at,
+    alt: row.alt,
+    // GRAMMAR から外した型の id が残っていれば、文法の欄を出さない。
+    grammar: isGrammarId(row.grammar) ? { id: row.grammar, rule: row.rule } : null,
+    phrase: row.phrase_en !== null && row.phrase_ja !== null ? { en: row.phrase_en, ja: row.phrase_ja } : null,
+  };
   if (row.box === null) return { card, state: null };
   return {
     card,

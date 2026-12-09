@@ -4,7 +4,8 @@
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CARDS_PER_BATCH, type CardDraft } from "../../domain/cards.ts";
+import { CARDS_PER_BATCH } from "../../domain/cards.ts";
+import type { GrammarId } from "../../domain/grammar.ts";
 import type { Feedback } from "../../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../../domain/settings.ts";
 import { parseWav } from "../../domain/wav.ts";
@@ -40,49 +41,66 @@ export interface FakeLlm {
   close(): Promise<void>;
 }
 
-/** 見本の場面ごとに 4 組。どれも誰のものでもない文。 */
-const BANK: Readonly<Record<string, readonly (readonly [ja: string, en: string])[]>> = {
+/** LLM の答えの形のカード 1 枚。 */
+interface FakeCard {
+  readonly scene: string;
+  readonly grammar: GrammarId;
+  readonly ja: string;
+  readonly en: string;
+  readonly alt: string;
+  readonly rule: string;
+  readonly phrase: string;
+  readonly phraseJa: string;
+}
+
+type Entry = readonly [ja: string, en: string, alt: string, grammar: GrammarId, rule: string, phrase?: readonly [en: string, ja: string]];
+
+/**
+ * 見本の場面ごとに 4 組。どれも誰のものでもない文。どれも 10 語までで、やさしいの長さに収まる。
+ * 場面ごとの最初の 1 組は現在形なので、はじめの 10 組（現在形）の多くが文法に合う。
+ */
+const BANK: Readonly<Record<string, readonly Entry[]>> = {
   職場で進み具合を報告する: [
-    ["資料の下書きは、今日中に送ります。", "I'll send you the first draft by the end of today."],
-    ["テストはほぼ終わって、残りは 2 件です。", "Testing is almost done. There are just two cases left."],
-    ["思ったより時間がかかっていて、少し手伝ってほしいです。", "It's taking longer than I expected. Could I get some help?"],
-    ["昨日の問題は直りました。", "The problem from yesterday is fixed now."],
+    ["資料はもうできています。", "The document is ready now.", "I've finished the document.", "present", "今の様子なので be 動詞の is を使う"],
+    ["資料の下書きは、今日中に送ります。", "I'll send you the draft today.", "I'm going to send the draft today.", "future", "これからすることなので I'll（I will）にする"],
+    ["思ったより時間がかかっています。", "It's taking longer than I expected.", "It's taking more time than I thought.", "progressive", "今続いていることなので is taking にする"],
+    ["昨日の問題は直りました。", "The problem from yesterday is fixed now.", "We fixed yesterday's problem.", "passive", "直された側が主語なので is fixed にする"],
   ],
   上司に相談する: [
-    ["少しだけお時間いいですか。", "Do you have a minute? I'd like to ask you something."],
-    ["どちらを先にやるべきか、迷っています。", "I'm not sure which one I should do first."],
-    ["締め切りを少し延ばしてもらうことはできますか。", "Would it be possible to push the deadline back a little?"],
-    ["進め方について、意見をもらえますか。", "Could I get your thoughts on how to approach this?"],
+    ["少しだけお時間いいですか。", "Do you have a minute?", "Are you free for a minute?", "present", "相手の今の都合なので Do you have で聞く"],
+    ["どちらを先にやるべきか、迷っています。", "I'm not sure which one to do first.", "Which one should I do first?", "infinitive", "「どれを〜するか」は which one to do で言える"],
+    ["締め切りを少し延ばしてもらえますか。", "Could we push the deadline back a little?", "Could I have a little more time?", "modal", "丁寧に頼むので Could で始める", ["push back", "後ろにずらす"]],
+    ["進め方について、意見をもらえますか。", "Can I get your advice on this?", "What do you think I should do?", "modal", "頼むときは Can I get 〜? が使いやすい"],
   ],
   会議で意見を言う: [
-    ["その案には賛成ですが、費用が気になります。", "I agree with the idea, but I'm a bit worried about the cost."],
-    ["少し違う見方をしてもいいですか。", "Can I offer a slightly different view?"],
-    ["まず小さく試してみるのはどうでしょう。", "How about we try it on a small scale first?"],
-    ["つまり、来週までに決める必要があるということですね。", "So basically, we need to decide by next week, right?"],
+    ["その案に賛成です。", "I agree with that idea.", "I think that's a good idea.", "present", "今の考えなので現在形の agree を使う", ["agree with", "〜に賛成する"]],
+    ["まず小さく試してみるのはどうでしょう。", "How about trying it on a small scale first?", "Why don't we try a small test first?", "gerund", "How about のあとは動詞を -ing にする"],
+    ["費用のほうが心配です。", "I'm more worried about the cost.", "The cost worries me more.", "comparison", "「より〜」は more を付けて比べる"],
+    ["来週までに決める必要がありますね。", "We need to decide by next week, right?", "We have to decide by next week.", "infinitive", "need のあとは to と動詞の元の形を続ける"],
   ],
   店で頼む: [
-    ["これの小さいサイズはありますか。", "Do you have this in a smaller size?"],
-    ["持ち帰りでお願いします。", "Can I get this to go, please?"],
-    ["カードで払えますか。", "Can I pay by card?"],
-    ["おすすめはどれですか。", "Which one would you recommend?"],
+    ["これの小さいサイズはありますか。", "Do you have this in a smaller size?", "Is there a smaller size of this?", "present", "店にあるかを聞くので Do you have を使う"],
+    ["持ち帰りでお願いします。", "Can I get this to go?", "I'd like this to go, please.", "modal", "頼むときは Can I get 〜? が使いやすい", ["to go", "持ち帰りで"]],
+    ["カードで払えますか。", "Can I pay by card?", "Do you take cards?", "modal", "できるかを聞くので Can I 〜? にする"],
+    ["どれがいちばん人気ですか。", "Which one is the most popular?", "What's your most popular one?", "comparison", "「いちばん」は the most を付ける"],
   ],
   道や交通で困る: [
-    ["この電車は空港に行きますか。", "Does this train go to the airport?"],
-    ["ここでの乗り換えの仕方がわかりません。", "I'm not sure how to make the transfer here."],
-    ["バスがまだ来ないんですが、遅れているんでしょうか。", "The bus hasn't come yet. Do you know if it's running late?"],
-    ["駅までの道を教えてもらえますか。", "Could you tell me how to get to the station?"],
+    ["この電車は空港に行きますか。", "Does this train go to the airport?", "Is this the train for the airport?", "present", "主語が this train なので Does で聞く"],
+    ["バスがまだ来ません。", "The bus hasn't come yet.", "The bus isn't here yet.", "present-perfect", "「まだ〜していない」は hasn't と yet で言う"],
+    ["駅までの道を教えてもらえますか。", "Could you tell me the way to the station?", "How do I get to the station?", "modal", "丁寧に頼むので Could you で始める"],
+    ["どこで乗り換えるのかわかりません。", "I don't know where to change trains.", "Where should I change trains?", "infinitive", "「どこで〜するか」は where to で言える", ["change trains", "電車を乗り換える"]],
   ],
   住まいのトラブルを伝える: [
-    ["お湯が出なくなってしまいました。", "The hot water stopped working."],
-    ["上の階の音が、夜遅くまでうるさいです。", "The noise from upstairs goes on late into the night."],
-    ["鍵が回らなくて、部屋に入れません。", "The key won't turn, so I can't get into my room."],
-    ["修理の人は、いつ来られますか。", "When can someone come to fix it?"],
+    ["お湯が出ません。", "The hot water doesn't work.", "There's no hot water.", "present", "今の様子なので doesn't で打ち消す"],
+    ["鍵が回らなくて、部屋に入れません。", "The key won't turn, so I can't get in.", "I can't open the door with my key.", "modal", "「できない」は can't を動詞の前に置く", ["get in", "中に入る"]],
+    ["上の階の音がうるさいです。", "It's noisy upstairs.", "The people upstairs are loud.", "present", "今の様子なので It's（It is）を使う"],
+    ["修理の人は、いつ来られますか。", "When can someone come to fix it?", "When will the repair person come?", "question", "時を聞くので When で始める"],
   ],
   雑談で自分のことを話す: [
-    ["週末は、たいてい近所を走っています。", "On weekends I usually go for a run around my neighborhood."],
-    ["ここに来て、まだ 3 か月くらいです。", "I've only been here for about three months."],
-    ["最近、自分で料理を始めました。", "I've recently started cooking for myself."],
-    ["前は、もっと寒いところに住んでいました。", "I used to live somewhere much colder."],
+    ["週末は、たいてい走りに行きます。", "I usually go running on weekends.", "On weekends I often go for a run.", "present", "いつもすることは現在形で言う", ["go running", "走りに行く"]],
+    ["ここに来て、まだ 3 か月くらいです。", "I've been here for about three months.", "I came here about three months ago.", "present-perfect", "今まで続いていることは have been と for で言う"],
+    ["最近、料理を始めました。", "I started cooking recently.", "I've recently started cooking.", "past", "始めたのは前のことなので started にする"],
+    ["前は、もっと寒いところに住んでいました。", "I used to live somewhere colder.", "I lived in a colder place before.", "past", "前のことなので used to で言う", ["used to", "前は〜していた"]],
   ],
 };
 
@@ -107,10 +125,12 @@ export const FAKE_FEEDBACK: Feedback = {
 };
 
 /** 場面を順に回して並べる。1 回分の CARDS_PER_BATCH 枚で、どの場面も出る。 */
-const ROUND_ROBIN: readonly CardDraft[] = [0, 1, 2, 3].flatMap((i) =>
+const ROUND_ROBIN: readonly FakeCard[] = [0, 1, 2, 3].flatMap((i) =>
   DEFAULT_SETTINGS.scenes.flatMap((scene) => {
-    const pair = BANK[scene]?.[i];
-    return pair ? [{ scene, ja: pair[0], en: pair[1] }] : [];
+    const entry = BANK[scene]?.[i];
+    if (!entry) return [];
+    const [ja, en, alt, grammar, rule, phrase] = entry;
+    return [{ scene, grammar, ja, en, alt, rule, phrase: phrase?.[0] ?? "", phraseJa: phrase?.[1] ?? "" }];
   }),
 );
 
@@ -120,12 +140,17 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
   const forWhisper: FakeAnswer[] = [];
   let cursor = 0;
 
-  /** 決まったカードを、前の続きから頼まれた数だけ。一回りすると、同じ英文がまた出る。 */
-  const nextCards = (scenes: readonly string[]): CardDraft[] =>
+  /**
+   * 決まったカードを、前の続きから頼まれた数だけ。一回りすると、同じ英文がまた出る。
+   * 頼まれていない場面・文法のカードは、頼まれたものに付け替える。文法を付け替えたカードには、決まりの 1 行を付けない。
+   */
+  const nextCards = (scenes: readonly string[], grammar: readonly string[]): FakeCard[] =>
     Array.from({ length: CARDS_PER_BATCH }, (_, i) => {
       const card = ROUND_ROBIN[cursor++ % ROUND_ROBIN.length] ?? ROUND_ROBIN[0];
       if (!card) throw new Error("The fake has no cards");
-      return scenes.includes(card.scene) ? card : { ...card, scene: scenes[i % scenes.length] ?? card.scene };
+      const scene = scenes.includes(card.scene) ? card.scene : (scenes[i % scenes.length] ?? card.scene);
+      const asked = grammar.length === 0 || grammar.includes(card.grammar);
+      return asked ? { ...card, scene } : { ...card, scene, grammar: grammar[0] as GrammarId, rule: "" };
     });
 
   const server = createServer(async (incoming, outgoing) => {
@@ -151,7 +176,8 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
     }
     const text = () => {
       if (answer?.kind === "text") return answer.text;
-      return isCorrection(body) ? JSON.stringify(FAKE_FEEDBACK) : JSON.stringify({ cards: nextCards(scenesOf(body)) });
+      if (isCorrection(body)) return JSON.stringify(FAKE_FEEDBACK);
+      return JSON.stringify({ cards: nextCards(enumOf(body, "scene"), enumOf(body, "grammar")) });
     };
     const model = typeof body.model === "string" ? body.model : "fake";
     if (incoming.method === "POST" && path === "/v1/messages") {
@@ -194,11 +220,14 @@ function isCorrection(body: Readonly<Record<string, unknown>>): boolean {
   return (schemaOf(body) as { properties?: { rewrite?: unknown } } | undefined)?.properties?.rewrite !== undefined;
 }
 
-/** 頼みの JSON Schema にある、場面の一覧。 */
-function scenesOf(body: Readonly<Record<string, unknown>>): string[] {
-  const schema = schemaOf(body) as { properties?: { cards?: { items?: { properties?: { scene?: { enum?: unknown } } } } } } | undefined;
-  const scenes = schema?.properties?.cards?.items?.properties?.scene?.enum;
-  return Array.isArray(scenes) && scenes.length > 0 ? scenes.map(String) : [...DEFAULT_SETTINGS.scenes];
+/** 頼みの JSON Schema にある、カードの欄の選び方の一覧。場面がなければ見本の場面、文法がなければ空。 */
+function enumOf(body: Readonly<Record<string, unknown>>, field: "scene" | "grammar"): string[] {
+  const schema = schemaOf(body) as
+    | { properties?: { cards?: { items?: { properties?: Record<string, { enum?: unknown } | undefined> } } } }
+    | undefined;
+  const values = schema?.properties?.cards?.items?.properties?.[field]?.enum;
+  if (Array.isArray(values) && values.length > 0) return values.map(String);
+  return field === "scene" ? [...DEFAULT_SETTINGS.scenes] : [];
 }
 
 const FRAME_SECONDS = 0.02;

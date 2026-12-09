@@ -4,7 +4,16 @@ import { parseDay } from "../domain/day.ts";
 import type { JobId, JobOf } from "../domain/jobs.ts";
 import { afterAnswer, screenOf } from "./card-screen.ts";
 
-const card = (id: number): Card => ({ id: id as CardId, scene: "店で頼む", ja: `文 ${id}`, en: `Sentence ${id}.`, createdAt: id });
+const card = (id: number): Card => ({
+  id: id as CardId,
+  scene: "店で頼む",
+  ja: `文 ${id}`,
+  en: `Sentence ${id}.`,
+  createdAt: id,
+  alt: null,
+  grammar: null,
+  phrase: null,
+});
 
 const empty: CardSession = {
   today: parseDay("2026-12-09") ?? expect.unreachable(),

@@ -1,5 +1,7 @@
 import { addDays, type Day } from "./day.ts";
+import type { GrammarId } from "./grammar.ts";
 import type { JobOf } from "./jobs.ts";
+import type { Level, LevelChange } from "./level.ts";
 import { MAX_AMOUNT } from "./menu.ts";
 
 /** 帳面が付ける、カードの番号。 */
@@ -14,10 +16,27 @@ export interface Card {
   readonly en: string;
   /** 作った時刻（ミリ秒）。 */
   readonly createdAt: number;
+  /** 同じことの、もう 1 つの自然な言い方。裏の欄を足す前に作ったカードと、LLM が書かなかったカードにはない。 */
+  readonly alt: string | null;
+  /** このカードで練習する文法。 */
+  readonly grammar: CardGrammar | null;
+  /** 英文の中の決まった言い回しと、その意味。決まった言い回しがなければ null。 */
+  readonly phrase: Phrase | null;
+}
+
+export interface CardGrammar {
+  readonly id: GrammarId;
+  /** この文での使い方を、日本語で 1 行。 */
+  readonly rule: string | null;
+}
+
+export interface Phrase {
+  readonly en: string;
+  readonly ja: string;
 }
 
 /** 番号が付く前のカード。LLM の答えから作る。 */
-export type CardDraft = Pick<Card, "scene" | "ja" | "en">;
+export type CardDraft = Omit<Card, "id" | "createdAt">;
 
 /** 言えたか、もう一度か。 */
 export type ReviewResult = "said" | "again";
@@ -54,6 +73,11 @@ export const CARDS_PER_BATCH = 10;
 export interface GenerateCardsInput {
   readonly scenes: readonly string[];
   readonly count: number;
+  readonly level: Level;
+  /** 練習する文法。1 つか 2 つで、最初のものを主に練習する。 */
+  readonly grammar: readonly GrammarId[];
+  /** 答えに合わせて、設定の難しさから変えた向き。 */
+  readonly levelChange: LevelChange;
 }
 
 /** 文を作る仕事の結果。`skipped` は、前からある英文と同じだったので入れなかった数。 */

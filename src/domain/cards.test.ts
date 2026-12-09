@@ -15,7 +15,16 @@ const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
 const TODAY = day("2026-12-09");
 const NOW = Date.parse("2026-12-09T10:00:00Z");
 
-const card = (id: number): Card => ({ id: id as CardId, scene: "店で頼む", ja: `文 ${id}`, en: `Sentence ${id}.`, createdAt: id });
+const card = (id: number): Card => ({
+  id: id as CardId,
+  scene: "店で頼む",
+  ja: `文 ${id}`,
+  en: `Sentence ${id}.`,
+  createdAt: id,
+  alt: null,
+  grammar: null,
+  phrase: null,
+});
 const state = (fields: Partial<ReviewState> & Pick<ReviewState, "box" | "due">): ReviewState => ({
   reviewedOn: day("2026-12-01"),
   reviewedAt: 0,

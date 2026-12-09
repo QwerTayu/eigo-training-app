@@ -2,7 +2,7 @@
 // 帳面は本物の SQLite の Durable Object で、仕事は本物の alarm で動く。LLM だけが testing/fake-llm.ts の偽物。
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
-import type { CardDraft, CardSession } from "../domain/cards.ts";
+import type { CardSession } from "../domain/cards.ts";
 import { type JobOf, RUNNING_TIMEOUT_MS } from "../domain/jobs.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import type { TodayView } from "../domain/today.ts";
@@ -70,7 +70,8 @@ async function generated(): Promise<CardSession> {
   return session();
 }
 
-const drafts = ({ queue }: CardSession): CardDraft[] => queue.map(({ scene, ja, en }) => ({ scene, ja, en }));
+/** 今日の分のカードを、LLM の答えの形に戻す。裏の欄は省く。 */
+const asAnswer = ({ queue }: CardSession) => queue.map(({ scene, ja, en }) => ({ scene, ja, en }));
 
 describe("文を作る仕事", () => {
   test("並べるとすぐ queued で返り、alarm で動いて done になる。作ったカードが今日の分に出る", async () => {
@@ -79,7 +80,7 @@ describe("文を作る仕事", () => {
       kind: "generateCards",
       status: "queued",
       provider: "claude",
-      input: { scenes: DEFAULT_SETTINGS.scenes, count: 10 },
+      input: { scenes: DEFAULT_SETTINGS.scenes, count: 10, level: "easy", grammar: ["present"], levelChange: null },
       attempts: 0,
       startedAt: null,
       result: null,
@@ -94,6 +95,49 @@ describe("文を作る仕事", () => {
     expect(today).toMatchObject({ cardCount: 10, unseen: 10, cleared: 0, logTo: "ja-to-en", job: { id: queued.id, status: "done" } });
     expect(today.queue).toHaveLength(10);
     expect(new Set(today.queue.map(({ scene }) => scene))).toEqual(new Set(DEFAULT_SETTINGS.scenes));
+  });
+
+  test("作ったカードは、ほかの言い方・文法と決まり・言い回しを裏に持つ", async () => {
+    const plain = { scene: "店で頼む", grammar: "present", ja: "袋は要りません。", en: "I don't need a bag.", alt: "No bag, thanks." };
+    const cards = [
+      { ...plain, rule: "打ち消すので don't を動詞の前に置く", phrase: "", phraseJa: "" },
+      { ...plain, ja: "その案に賛成です。", en: "I agree with that idea.", alt: "", rule: "", phrase: "agree with", phraseJa: "〜に賛成する" },
+    ];
+    fake.queue({ kind: "text", text: JSON.stringify({ cards }) });
+    expect((await generated()).queue.map(({ alt, grammar, phrase }) => ({ alt, grammar, phrase }))).toEqual([
+      { alt: "No bag, thanks.", grammar: { id: "present", rule: "打ち消すので don't を動詞の前に置く" }, phrase: null },
+      { alt: null, grammar: { id: "present", rule: null }, phrase: { en: "agree with", ja: "〜に賛成する" } },
+    ]);
+  });
+
+  test("設定の難しさと単元で頼む", async () => {
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, level: "normal", unit: "past" } }));
+    const job = await enqueue();
+    expect(job.input).toMatchObject({ level: "normal", grammar: ["past"], levelChange: null });
+    await finished(job.id);
+    const body = fake.requests[0]?.body as { messages: { content: string }[]; output_config: { format: { schema: unknown } } };
+    expect(body.messages[0]?.content).toContain("CEFR B1");
+    expect(body.output_config.format.schema).toMatchObject({
+      properties: { cards: { items: { properties: { grammar: { enum: ["past"] } } } } },
+    });
+    expect(new Set((await session()).queue.map(({ grammar }) => grammar?.id))).toEqual(new Set(["past"]));
+  });
+
+  test("裏の欄を足す前の帳面のカードは、裏の欄なしで出る", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await session();
+    for (const column of ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"]) {
+      await storage.exec(`ALTER TABLE cards DROP COLUMN ${column}`);
+    }
+    await storage.exec(
+      "INSERT INTO cards (scene, ja, en, en_key, created_at) VALUES ('店で頼む', '袋は要りません。', 'No bag, thanks.', 'no bag, thanks', 0)",
+    );
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+    expect((await session()).queue).toEqual([
+      { id: expect.any(Number), scene: "店で頼む", ja: "袋は要りません。", en: "No bag, thanks.", createdAt: 0, alt: null, grammar: null, phrase: null },
+    ]);
+    // 足した列に、新しいカードも書ける。
+    expect((await generated()).queue.at(-1)?.grammar).not.toBeNull();
   });
 
   test("Claude には、vars のモデルと structured outputs で頼み、本物の鍵は送らない", async () => {
@@ -146,7 +190,7 @@ describe("文を作る仕事", () => {
 
   test("前からある英文は入れない。全部が前と同じなら duplicates で失敗にする", async () => {
     const first = await generated();
-    const old = drafts(first);
+    const old = asAnswer(first);
     fake.queue({ kind: "text", text: JSON.stringify({ cards: old }) });
     expect(await finished((await enqueue()).id)).toMatchObject({ status: "failed", error: { reason: "duplicates" } });
 
@@ -164,7 +208,7 @@ describe("文を作る仕事", () => {
         `INSERT INTO jobs (id, kind, status, provider, input, attempts, created_at, started_at)
          VALUES (?, 'generateCards', 'running', 'claude', ?, ?, 0, ?)`,
         id,
-        JSON.stringify({ scenes: ["店で頼む"], count: 10 }),
+        JSON.stringify({ scenes: ["店で頼む"], count: 10, level: "easy", grammar: ["present"], levelChange: null }),
         attempts,
         Date.now() - RUNNING_TIMEOUT_MS - 1000,
       );
