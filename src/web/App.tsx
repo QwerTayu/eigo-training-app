@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
+import { Cards } from "./Cards.tsx";
 import { Today } from "./Today.tsx";
 
-/** 下のタブ。今日のほかは、まだ中身がない。 */
+/** 下のタブ。録音と記録は、まだ中身がない。 */
 const TABS = [
   { hash: "#today", label: "今日" },
   { hash: "#cards", label: "カード" },
@@ -26,6 +27,8 @@ export function App() {
     <div class="app">
       {tab.hash === "#today" ? (
         <Today />
+      ) : tab.hash === "#cards" ? (
+        <Cards />
       ) : (
         <main class="screen">
           <h1>{tab.label}</h1>

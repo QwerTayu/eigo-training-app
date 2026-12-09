@@ -1,0 +1,76 @@
+import { describe, expect, test } from "vitest";
+import type { Card, CardId, CardSession } from "../domain/cards.ts";
+import { parseDay } from "../domain/day.ts";
+import type { Job, JobId } from "../domain/jobs.ts";
+import { afterAnswer, screenOf } from "./card-screen.ts";
+
+const card = (id: number): Card => ({ id: id as CardId, scene: "店で頼む", ja: `文 ${id}`, en: `Sentence ${id}.`, createdAt: id });
+
+const empty: CardSession = {
+  today: parseDay("2026-12-09") ?? expect.unreachable(),
+  queue: [],
+  cleared: 0,
+  unseen: 0,
+  cardCount: 0,
+  job: null,
+  logTo: "ja-to-en",
+};
+
+const job = (fields: Partial<Job>): Job =>
+  ({
+    id: 7 as JobId,
+    kind: "generateCards",
+    provider: "claude",
+    input: { scenes: ["店で頼む"], count: 10 },
+    attempts: 1,
+    createdAt: 0,
+    status: "running",
+    startedAt: 1,
+    finishedAt: null,
+    result: null,
+    error: null,
+    ...fields,
+  }) as Job;
+
+describe("screenOf", () => {
+  test("残りがあれば先頭のカードと、言えた数と全部の数を出す。文を作っている間も同じ", () => {
+    const session = { ...empty, queue: [card(3), card(4)], cleared: 5, cardCount: 7, job: job({ status: "running" }) };
+    expect(screenOf(session)).toEqual({ kind: "card", card: card(3), cleared: 5, total: 7 });
+  });
+
+  test("残りがなく、仕事が並んでいるか動いていれば、文を作っている", () => {
+    for (const status of ["queued", "running"] as const) {
+      expect(screenOf({ ...empty, job: job({ status }) }).kind).toBe("generating");
+    }
+  });
+
+  test("残りがなく、いちばん新しい仕事が失敗していれば、そのわけを出す", () => {
+    const error = { reason: "badOutput", detail: "The answer was not JSON" } as const;
+    expect(screenOf({ ...empty, cardCount: 4, job: job({ status: "failed", finishedAt: 2, error }) })).toEqual({ kind: "failed", error });
+  });
+
+  test("カードが 1 枚もなければ空。あって残りがなければ今日は終わりで、新しいカードが少なければ文を足せる", () => {
+    const done = job({ status: "done", finishedAt: 2, result: { added: 10, skipped: 0 } });
+    expect(screenOf({ ...empty, job: done }).kind).toBe("empty");
+    expect(screenOf({ ...empty, cardCount: 30, cleared: 10, unseen: 12, job: done })).toEqual({
+      kind: "done",
+      cleared: 10,
+      unseen: 12,
+      canAdd: false,
+    });
+    expect(screenOf({ ...empty, cardCount: 30, cleared: 10, unseen: 3 })).toMatchObject({ kind: "done", canAdd: true });
+  });
+});
+
+describe("afterAnswer", () => {
+  const session = { ...empty, queue: [card(1), card(2), card(3)], cleared: 2, cardCount: 5 };
+
+  test("言えたカードは外して言えた数を増やし、もう一度のカードは後ろに回す", () => {
+    expect(afterAnswer(session, card(1).id, "said")).toMatchObject({ queue: [card(2), card(3)], cleared: 3 });
+    expect(afterAnswer(session, card(1).id, "again")).toMatchObject({ queue: [card(2), card(3), card(1)], cleared: 2 });
+  });
+
+  test("残りにないカードへの答えは、何も変えない", () => {
+    expect(afterAnswer(session, 99 as CardId, "said")).toBe(session);
+  });
+});

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { PracticeItem } from "../domain/menu.ts";
 import type { TodayView } from "../domain/today.ts";
-import { type Failure, failureOf, fetchToday, logPractice, undoEntry } from "./api.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchToday, logPractice, undoEntry } from "./api.ts";
 import { dailyNote, formatDay, range } from "./format.ts";
 import { CheckIcon, PlusIcon } from "./icons.tsx";
 
@@ -17,13 +17,6 @@ interface Notice {
 }
 
 const NOTICE_MS = 6000;
-
-const FAILURE_TEXT: Readonly<Record<Failure, string>> = {
-  signIn: "ログインが切れた。読み込み直すと、ログインの画面に進む",
-  notUndoable: "あとの記録があるので、取り消せなかった",
-  offline: "つながらなかった。電波のあるところで、もう一度",
-  failed: "うまくいかなかった。もう一度",
-};
 
 /** 1 回押したときに足す量。毎日の練習は下の分数、毎週の練習は 1 回。 */
 const stepOf = (item: PracticeItem) => (item.cadence === "daily" ? item.target.min : 1);
@@ -191,7 +184,11 @@ function Sheet({ view, busy, onLog }: { view: TodayView; busy: boolean; onLog: (
         </section>
       )}
 
-      {next ? (
+      {next?.activity === "cards" ? (
+        <a class="next stock" href="#cards">
+          カードの続きから
+        </a>
+      ) : next ? (
         <button type="button" class="next stock" aria-disabled={busy} onClick={() => onLog(next)}>
           {next.label} {next.target.min} 分を記録
         </button>

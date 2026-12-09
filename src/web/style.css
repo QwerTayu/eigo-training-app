@@ -356,16 +356,21 @@ h1 {
   transform: translateY(2px);
 }
 
-/* 次にすること。ペアの黄は、ここだけに使う。 */
+/* 次にすること。ペアの黄は、ここだけに使う。ほかの画面へ進むときは、リンクにする。 */
 .next {
   margin-top: auto;
   min-height: 56px;
   width: 100%;
   padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 16px;
   background: var(--pear);
+  color: var(--ink);
   font-size: 18px;
   font-weight: 700;
+  text-decoration: none;
   box-shadow: 0 var(--lift) 0 0 var(--pear-deep);
 }
 
@@ -399,6 +404,182 @@ h1 {
   background: var(--card);
   font-size: 16px;
   font-weight: 700;
+}
+
+/* カードの画面。上に進みの帯、真ん中に英文カード、下に答えのボタン。 */
+.card-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.card-bar .meter {
+  flex-grow: 1;
+}
+
+.back {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.count {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 英文カード。厚紙の厚みは付けるが、押すものではないので沈まない。 */
+.flash {
+  margin-top: 6px;
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule), 0 6px 0 0 var(--edge);
+  overflow: hidden;
+}
+
+.flash-front {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 22px;
+}
+
+.scene {
+  align-self: flex-start;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--paper2);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.flash-ja {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+/* めくると、点線の下に英語が出る。 */
+.flash-back {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 20px 22px;
+  border-top: 1px dashed var(--edge);
+  background: var(--paper2);
+  animation: rise 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.flash-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.flash-en {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.flash-en:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.answers {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.answers .next,
+.answer {
+  font-size: 17px;
+}
+
+.answer {
+  min-height: 56px;
+  border-radius: 16px;
+  background: var(--card);
+  font-weight: 700;
+}
+
+/* カードを出していないときの様子 */
+.status {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.status h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.status p {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.status .detail {
+  font-size: 13px;
+}
+
+.status .done-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--mint-deep);
+}
+
+.add {
+  margin-top: auto;
+  align-self: flex-start;
+}
+
+/* 文を作っている間の、3 つの点 */
+.writing {
+  display: flex;
+  gap: 8px;
+  padding: 6px 0;
+}
+
+.writing span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--muted);
+  opacity: 0.25;
+  animation: writing 1.2s ease-in-out infinite;
+}
+
+.writing span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.writing span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes writing {
+  40% {
+    opacity: 1;
+  }
 }
 
 /* 記録したことと、取り消し */
@@ -456,5 +637,10 @@ h1 {
   .stock:active:not([aria-disabled="true"]),
   .week-cell:active:not([aria-disabled="true"]) .plus {
     transform: none;
+  }
+
+  .writing span {
+    animation: none;
+    opacity: 0.6;
   }
 }
