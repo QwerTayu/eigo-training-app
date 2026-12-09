@@ -2,6 +2,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
 import { addDays, dayAt } from "../domain/day.ts";
+import type { HistoryView } from "../domain/recordings.ts";
 import type { TodayView } from "../domain/today.ts";
 import { example, startApp } from "./testing/local.ts";
 
@@ -159,6 +160,8 @@ describe("/api/menu", () => {
     const after = await view(await send("/api/today"));
     expect(after).toMatchObject({ goal: 15, minutes: 10, streak: 1 });
     expect(after.daily.map(({ item }) => item.id)).toEqual(["reading"]);
+    const history = (await (await send("/api/history")).json()) as HistoryView;
+    expect(history.days.at(-1)).toEqual({ day: today(), minutes: 10 });
   });
 
   test("毎日の練習を回で数えるメニューは 400 で断り、前のメニューのまま", async () => {

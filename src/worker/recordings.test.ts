@@ -219,6 +219,28 @@ describe("/api/history", () => {
     expect(view.topics[1]?.points).toEqual([]);
   });
 
+  test("設定から消したお題の測る録音は、録ったときの名前で後ろに残り、開ける。名前を変えたお題は、前の録音と並ぶ", async () => {
+    const [kept, dropped] = DEFAULT_SETTINGS.topics.filter(({ measured }) => measured);
+    if (!kept || !dropped) throw new Error("The sample settings need two measured topics");
+    const before = await record(kept.id);
+    const gone = await record(dropped.id);
+    const topics = [
+      { ...kept, title: "名前を変えたお題" },
+      { id: "added", title: "足したお題", measured: true },
+    ];
+    const body = JSON.stringify({ ...DEFAULT_SETTINGS, topics });
+    await json(await send("/api/settings", { method: "PUT", body, type: "application/json" }));
+
+    const view = await json<HistoryView>(await send("/api/history"));
+    expect(view.topics.map(({ topicId, title, points }) => [topicId, title, points.map(({ recordingId }) => recordingId)])).toEqual([
+      [kept.id, "名前を変えたお題", [before.recording.id]],
+      ["added", "足したお題", []],
+      [dropped.id, dropped.title, [gone.recording.id]],
+    ]);
+    expect((await recording(gone.recording.id)).recording).toMatchObject({ topicId: dropped.id, topicTitle: dropped.title });
+    expect((await json<RecordingsView>(await send("/api/recordings"))).topics).toEqual(topics);
+  });
+
   test("仕事の一覧からも、録音の仕事を読める", async () => {
     const done = await record(PRACTICE);
     const job = await json<Job>(await send(`/api/jobs/${done.job?.id}`));
