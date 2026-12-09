@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseMenu } from "./menu.ts";
+import { itemFor, parseMenu } from "./menu.ts";
 import { InvalidInput } from "./parse.ts";
 import sample from "./sample-menu.json" with { type: "json" };
 
@@ -38,6 +38,18 @@ describe("parseMenu", () => {
     for (const min of [0, -1, 1.5, "10", null]) {
       expect(() => parseMenu([{ ...daily, target: { kind: "minutes", min } }])).toThrow(InvalidInput);
     }
+  });
+
+  test("毎日の練習は、カードの画面と結び付けられる。見本では「日本語を見て英語で言う」", () => {
+    expect(itemFor(parseMenu(sample), "cards")?.id).toBe("ja-to-en");
+    expect(parseMenu([{ ...daily, activity: "cards" }])[0]).toMatchObject({ activity: "cards" });
+    expect(itemFor(parseMenu([daily]), "cards")).toBeUndefined();
+  });
+
+  test("知らない画面、毎週の練習との結び付け、2 つの練習を同じ画面に結ぶことは断る", () => {
+    expect(() => parseMenu([{ ...daily, activity: "flashcards" }])).toThrow(InvalidInput);
+    expect(() => parseMenu([{ ...weekly, activity: "cards" }])).toThrow(InvalidInput);
+    expect(() => parseMenu([{ ...daily, activity: "cards" }, { ...daily, id: "drill", activity: "cards" }])).toThrow(InvalidInput);
   });
 
   test("空のメニュー、同じ id の練習、使えない id、空のラベルは断る", () => {

@@ -22,10 +22,16 @@ interface ItemBase {
   readonly optional: boolean;
 }
 
+/** アプリの中の練習の画面。その画面で練習した分を、結び付けた毎日の練習に記録する。 */
+export type Activity = "cards";
+const ACTIVITIES: ReadonlySet<unknown> = new Set<Activity>(["cards"]);
+
 /** 毎日の練習は分で、毎週の練習は回で数える。 */
 export interface DailyItem extends ItemBase {
   readonly cadence: "daily";
   readonly target: MinutesTarget;
+  /** この練習をする画面。書かなければ、どの画面とも結び付かない。 */
+  readonly activity?: Activity;
 }
 
 export interface WeeklyItem extends ItemBase {
@@ -52,11 +58,18 @@ export function parseMenu(value: unknown): Menu {
   const menu = value.map((item: unknown, i) => readItem(item, `menu[${i}]`));
   const ids = new Set(menu.map(({ id }) => id));
   if (ids.size !== menu.length) throw new InvalidInput("Give each menu item its own id");
+  const linked = menu.flatMap((item) => (item.cadence === "daily" && item.activity !== undefined ? [item.activity] : []));
+  if (new Set(linked).size !== linked.length) throw new InvalidInput("Link each activity to one menu item at most");
   return menu;
 }
 
+/** その画面で練習した分を記録する、毎日の練習。 */
+export function itemFor(menu: Menu, activity: Activity): DailyItem | undefined {
+  return menu.find((item): item is DailyItem => item.cadence === "daily" && item.activity === activity);
+}
+
 function readItem(value: unknown, path: string): PracticeItem {
-  const { id, label, cadence, target, optional = false } = readRecord(value, path);
+  const { id, label, cadence, target, optional = false, activity } = readRecord(value, path);
   const base = {
     id: readMatching(id, `${path}.id`, ITEM_ID, "lower-case letters, digits and -"),
     label: readText(label, `${path}.label`, MAX_LABEL),
@@ -66,14 +79,22 @@ function readItem(value: unknown, path: string): PracticeItem {
   const { kind, min, max } = readRecord(target, targetPath);
   if (cadence === "daily" && kind === "minutes") {
     const least = readInteger(min, `${targetPath}.min`, 1, MAX_AMOUNT);
-    if (max === undefined) return { ...base, cadence, target: { kind, min: least } };
-    return { ...base, cadence, target: { kind, min: least, max: readInteger(max, `${targetPath}.max`, least, MAX_AMOUNT) } };
+    const minutes: MinutesTarget =
+      max === undefined ? { kind, min: least } : { kind, min: least, max: readInteger(max, `${targetPath}.max`, least, MAX_AMOUNT) };
+    const linked = activity === undefined ? {} : { activity: readActivity(activity, `${path}.activity`) };
+    return { ...base, cadence, target: minutes, ...linked };
   }
+  if (activity !== undefined) throw new InvalidInput(`Link ${path} to an activity only when it is a daily item`);
   if (cadence === "weekly" && kind === "times") {
     const least = readInteger(min, `${targetPath}.min`, 1, MAX_AMOUNT);
     return { ...base, cadence, target: { kind, min: least, max: readInteger(max, `${targetPath}.max`, least, MAX_AMOUNT) } };
   }
   throw new InvalidInput(`Give ${path} cadence "daily" with target kind "minutes", or "weekly" with "times"`);
+}
+
+function readActivity(value: unknown, path: string): Activity {
+  if (!ACTIVITIES.has(value)) throw new InvalidInput(`Set ${path} to "cards"`);
+  return value as Activity;
 }
 
 function readBoolean(value: unknown, path: string): boolean {
