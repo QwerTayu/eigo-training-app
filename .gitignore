@@ -6,3 +6,6 @@ dist/
 wrangler.jsonc
 .dev.vars*
 .env*
+
+# 学ぶ人のメモ（自分のこと。手元だけに置く）
+english-study-profile.md
