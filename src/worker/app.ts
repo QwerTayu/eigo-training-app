@@ -5,6 +5,7 @@ import { ITEM_ID, MAX_AMOUNT, parseMenu } from "../domain/menu.ts";
 import { InvalidInput, readInteger, readMatching, readRecord } from "../domain/parse.ts";
 import { MAX_RECORDING_MS, MIN_RECORDING_MS, type RecordingId } from "../domain/recordings.ts";
 import { parseSettings } from "../domain/settings.ts";
+import { parseSource, parseSourceUrl } from "../domain/sources.ts";
 import { durationMs, parseWav, SAMPLE_RATE } from "../domain/wav.ts";
 import { ConfigError, readConfig } from "./config.ts";
 import type { LlmEnv } from "./llm.ts";
@@ -78,15 +79,22 @@ const ROUTES: readonly Route[] = [
   route("/api/today", { GET: async ({ notebook, today }) => Response.json(await notebook.today(today)) }),
   route("/api/log", {
     POST: async ({ request, notebook, today }) => {
-      const { itemId, amount } = readRecord(await readBody(request), "the body");
+      const { itemId, amount, source } = readRecord(await readBody(request), "the body");
       const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
-      return answer(await notebook.log(today, id, readInteger(amount, "amount", 1, MAX_AMOUNT), Date.now()));
+      const minutes = readInteger(amount, "amount", 1, MAX_AMOUNT);
+      return answer(await notebook.log(today, id, minutes, Date.now(), source === undefined ? null : parseSource(source, "source")));
     },
   }),
   route("/api/log/undo", {
     POST: async ({ request, notebook, today }) => {
       const { entryId } = readRecord(await readBody(request), "the body");
       return answer(await notebook.undo(today, readInteger(entryId, "entryId", 1, Number.MAX_SAFE_INTEGER)));
+    },
+  }),
+  route("/api/sources", {
+    GET: async ({ request, notebook }) => {
+      const url = new URL(request.url).searchParams.get("url");
+      return Response.json(await notebook.sources(url === null ? null : parseSourceUrl(url, "url")));
     },
   }),
   route("/api/menu", {

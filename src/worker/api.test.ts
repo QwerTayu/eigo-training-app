@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import type { TestHarness } from "wrangler";
 import { addDays, dayAt } from "../domain/day.ts";
 import type { HistoryView } from "../domain/recordings.ts";
+import type { SourcesView } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { example, startApp } from "./testing/local.ts";
 
@@ -142,6 +143,82 @@ describe("POST /api/log/undo", () => {
   test("番号のない本文は 400", async () => {
     expect((await undo(null)).status).toBe(400);
     expect((await send("/api/log/undo", { method: "POST", body: { itemId: "shadowing" } })).status).toBe(400);
+  });
+});
+
+describe("教材", () => {
+  const log = (body: unknown) => send("/api/log", { method: "POST", body });
+  const sources = async (query = "") => {
+    const response = await send(`/api/sources${query}`);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as SourcesView).entries;
+  };
+
+  test("記録に付けた教材を、新しい順に、練習の名前と一緒に返す。教材のない記録は入らない", async () => {
+    await view(await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/audio/1", memo: " 1 本目 " } }));
+    await view(await log({ itemId: "shadowing", amount: 5 }));
+    const talked = await view(await log({ itemId: "talk", amount: 1, source: { url: "https://example.com/article" } }));
+    expect(talked.weekly[0]?.count).toBe(1);
+
+    const entries = await sources();
+    expect(entries.map(({ url, memo, itemId, itemLabel, day }) => [url, memo, itemId, itemLabel, day])).toEqual([
+      ["https://example.com/article", null, "talk", "英語で人と話す", today()],
+      ["https://example.com/audio/1", "1 本目", "shadowing", "シャドーイング", today()],
+    ]);
+  });
+
+  test("url を付けると、URL の形に直してから、その教材の記録だけを返す", async () => {
+    await log({ itemId: "shadowing", amount: 10, source: { url: "https://Example.com/audio/1" } });
+    await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/audio/2" } });
+    await log({ itemId: "talk", amount: 1, source: { url: "https://example.com/audio/1", memo: "また" } });
+
+    const same = await sources(`?url=${encodeURIComponent("https://EXAMPLE.com/audio/1")}`);
+    expect(same.map(({ itemId, memo }) => [itemId, memo])).toEqual([
+      ["talk", "また"],
+      ["shadowing", null],
+    ]);
+    expect(await sources(`?url=${encodeURIComponent("https://example.com/never")}`)).toEqual([]);
+    const wrong = await send(`/api/sources?url=${encodeURIComponent("javascript:alert(1)")}`);
+    expect([wrong.status, await wrong.json()]).toMatchObject([400, { reason: "badRequest" }]);
+  });
+
+  test("形の違う教材は 400 で断り、記録しない", async () => {
+    for (const source of [
+      null,
+      "https://example.com/a",
+      { memo: "題だけ" },
+      { url: "javascript:alert(1)" },
+      { url: "ftp://example.com/a" },
+      { url: "https://example.com/a", memo: "x".repeat(201) },
+    ]) {
+      const response = await log({ itemId: "shadowing", amount: 10, source });
+      expect(response.status, JSON.stringify(source).slice(0, 40)).toBe(400);
+    }
+    expect((await view(await send("/api/today"))).minutes).toBe(0);
+    expect(await sources()).toEqual([]);
+  });
+
+  test("取り消した記録の教材は消える。メニューから消した練習の名前は null", async () => {
+    const logged = await view(await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/a" } }));
+    const entryId = logged.daily[0]?.lastEntryId ?? null;
+    await log({ itemId: "talk", amount: 1, source: { url: "https://example.com/b" } });
+    await view(await send("/api/log/undo", { method: "POST", body: { entryId } }));
+    await send("/api/menu", { method: "PUT", body: [{ id: "reading", label: "音読", cadence: "daily", target: { kind: "minutes", min: 15 } }] });
+
+    expect((await sources()).map(({ url, itemLabel }) => [url, itemLabel])).toEqual([["https://example.com/b", null]]);
+  });
+
+  test("教材の列を足す前の帳面も、前の記録のまま読め、教材を付けて記録できる", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec("DROP INDEX logs_by_source");
+    await storage.exec("ALTER TABLE logs DROP COLUMN source_memo");
+    await storage.exec("ALTER TABLE logs DROP COLUMN source_url");
+    await storage.exec("INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, 'shadowing', 'minutes', 10, 0)", today());
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+
+    expect((await view(await send("/api/today"))).minutes).toBe(10);
+    await view(await log({ itemId: "shadowing", amount: 5, source: { url: "https://example.com/a" } }));
+    expect((await sources()).map(({ url }) => url)).toEqual(["https://example.com/a"]);
   });
 });
 

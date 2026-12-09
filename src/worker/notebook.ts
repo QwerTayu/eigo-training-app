@@ -48,6 +48,7 @@ import {
 } from "../domain/recordings.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
+import type { Source, SourceUrl, SourcesView } from "../domain/sources.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
@@ -68,6 +69,8 @@ export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigu
 export type RecordingOutcome = { readonly view: RecordingView } | { readonly refused: "unknownTopic" };
 
 type LogRow = { id: number; day: string; item_id: string; unit: string; amount: number };
+
+type SourceRow = { id: number; day: string; item_id: string; source_url: string; source_memo: string | null };
 
 type CardRow = {
   id: number;
@@ -127,6 +130,11 @@ const CARD_COLUMNS = `c.id, c.scene, c.ja, c.en, c.created_at, c.alt, c.grammar,
  */
 const CARD_EXTRA_COLUMNS = ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"] as const;
 
+/** 記録に付けた教材。あとから足した列なので、前からある帳面にも足す。教材を付けない記録と、足す前の記録では NULL。 */
+const LOG_SOURCE_COLUMNS = ["source_url", "source_memo"] as const;
+/** 記録の画面に並べる、教材を付けた記録の数。 */
+const RECENT_SOURCES = 100;
+
 /** LLM に見せる、もう帳面にある英文の数。同じ文を作らないように頼む。 */
 const AVOID_RECENT = 60;
 
@@ -163,6 +171,11 @@ export class Notebook extends DurableObject<Env> {
       created_at INTEGER NOT NULL
     )`);
     this.#sql.exec("CREATE INDEX IF NOT EXISTS logs_by_day ON logs (day)");
+    const logColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(logs)").toArray().map(({ name }) => name));
+    for (const column of LOG_SOURCE_COLUMNS) {
+      if (!logColumns.has(column)) this.#sql.exec(`ALTER TABLE logs ADD COLUMN ${column} TEXT`);
+    }
+    this.#sql.exec("CREATE INDEX IF NOT EXISTS logs_by_source ON logs (source_url) WHERE source_url IS NOT NULL");
     this.#sql.exec("INSERT OR IGNORE INTO menu (id, items) VALUES (1, ?)", JSON.stringify(parseMenu(sample)));
     // en_key は englishKey(en)。同じ英文の 2 枚目は入れない。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS cards (
@@ -253,19 +266,41 @@ export class Notebook extends DurableObject<Env> {
     return todayView({ menu: this.menu(), today, entries, practiced });
   }
 
-  /** 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。 */
-  log(today: Day, itemId: string, amount: number, now: number): Outcome {
+  /** 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。教材は、どの練習の記録にも付けられる。 */
+  log(today: Day, itemId: string, amount: number, now: number, source: Source | null = null): Outcome {
     const item = this.menu().find(({ id }) => id === itemId);
     if (!item) return { refused: "unknownItem" };
     this.#sql.exec(
-      "INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO logs (day, item_id, unit, amount, created_at, source_url, source_memo) VALUES (?, ?, ?, ?, ?, ?, ?)",
       today,
       itemId,
       item.target.kind,
       amount,
       now,
+      source?.url ?? null,
+      source?.memo ?? null,
     );
     return { view: this.today(today) };
+  }
+
+  /** 教材を付けた記録。新しい順に RECENT_SOURCES まで。`url` があれば、その教材の記録だけ。 */
+  sources(url: SourceUrl | null): SourcesView {
+    const columns = "SELECT id, day, item_id, source_url, source_memo FROM logs";
+    const rows =
+      url === null
+        ? this.#sql.exec<SourceRow>(`${columns} WHERE source_url IS NOT NULL ORDER BY id DESC LIMIT ?`, RECENT_SOURCES)
+        : this.#sql.exec<SourceRow>(`${columns} WHERE source_url = ? ORDER BY id DESC LIMIT ?`, url, RECENT_SOURCES);
+    const labels = new Map(this.menu().map(({ id, label }) => [id, label]));
+    return {
+      entries: rows.toArray().map(({ id, day, item_id, source_url, source_memo }) => ({
+        entryId: id,
+        day: day as Day,
+        itemId: item_id,
+        itemLabel: labels.get(item_id) ?? null,
+        url: source_url as SourceUrl,
+        memo: source_memo,
+      })),
+    };
   }
 
   /**
