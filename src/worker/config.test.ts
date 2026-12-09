@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { ConfigError, readAccessConfig, readConfig } from "./config.ts";
+import { ANTHROPIC_API_URL, ConfigError, readAccessConfig, readClaudeConfig, readConfig, readQwenConfig } from "./config.ts";
 
 const AUD = "0123456789abcdef".repeat(4);
 
@@ -37,6 +37,54 @@ describe("readAccessConfig", () => {
     }
     for (const ACCESS_AUD of [AUD.toUpperCase(), AUD.slice(1), undefined]) {
       expect(() => readAccessConfig({ ACCESS_TEAM_DOMAIN: "test-team.cloudflareaccess.com", ACCESS_AUD })).toThrow(ConfigError);
+    }
+  });
+});
+
+describe("readClaudeConfig", () => {
+  test("鍵とモデルを読み、送り先はいつも Anthropic の API", () => {
+    expect(readClaudeConfig({ ANTHROPIC_API_KEY: " test-key ", CLAUDE_MODEL: "claude-test-model" })).toEqual({
+      apiKey: "test-key",
+      baseUrl: ANTHROPIC_API_URL,
+      model: "claude-test-model",
+    });
+  });
+
+  test("鍵がないか空なら、secret を入れるよう ConfigError で知らせる", () => {
+    for (const ANTHROPIC_API_KEY of [undefined, "", "  ", 3]) {
+      expect(() => readClaudeConfig({ ANTHROPIC_API_KEY, CLAUDE_MODEL: "claude-test-model" })).toThrow(/ANTHROPIC_API_KEY/);
+    }
+  });
+
+  test("モデルの名前がなければ ConfigError", () => {
+    for (const CLAUDE_MODEL of [undefined, "", "has space", 5]) {
+      expect(() => readClaudeConfig({ ANTHROPIC_API_KEY: "test-key", CLAUDE_MODEL })).toThrow(ConfigError);
+    }
+  });
+});
+
+describe("readQwenConfig", () => {
+  test("Mesh の IPv4 とポートの URL と、モデルを読む", () => {
+    expect(readQwenConfig({ QWEN_URL: "http://198.51.100.7:11434", QWEN_MODEL: "qwen-test:8b" })).toEqual({
+      url: "http://198.51.100.7:11434",
+      model: "qwen-test:8b",
+    });
+  });
+
+  test("wrangler.example.jsonc の例の値のままなら ConfigError", () => {
+    expect(() => readQwenConfig({ QWEN_URL: "http://192.0.2.1:11434", QWEN_MODEL: "qwen-test:8b" })).toThrow(/example value/);
+  });
+
+  test("名前の URL、https、パス付き、範囲の外の数は ConfigError。Mesh は IP でしか届かない", () => {
+    for (const QWEN_URL of [
+      "http://ollama.example.com:11434",
+      "https://198.51.100.7:11434",
+      "http://198.51.100.7:11434/api",
+      "http://198.51.100.300:11434",
+      "198.51.100.7:11434",
+      undefined,
+    ]) {
+      expect(() => readQwenConfig({ QWEN_URL, QWEN_MODEL: "qwen-test:8b" }), String(QWEN_URL)).toThrow(ConfigError);
     }
   });
 });

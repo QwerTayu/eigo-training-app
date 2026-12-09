@@ -11,18 +11,39 @@ export interface AccessConfig {
   readonly audience: string;
 }
 
+/** Claude に頼むための設定。 */
+export interface ClaudeConfig {
+  readonly apiKey: string;
+  /** `/v1/messages` の前まで。本番の入口は、いつも ANTHROPIC_API_URL。 */
+  readonly baseUrl: string;
+  readonly model: string;
+}
+
+/** Cloudflare Mesh の先の Ollama に頼むための設定。 */
+export interface QwenConfig {
+  /** `http://<Mesh の IPv4>:<ポート>`。`/api/chat` の前まで。 */
+  readonly url: string;
+  readonly model: string;
+}
+
+export const ANTHROPIC_API_URL = "https://api.anthropic.com";
+
 /** 設定の間違い。文には項目の名前と直し方だけを書き、値は入れない。 */
 export class ConfigError extends Error {
   override readonly name = "ConfigError";
 }
 
 const TEAM_DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?\.cloudflareaccess\.com$/;
+const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
+// Mesh は名前ではなく IP で届けるので、IPv4 だけを受ける。
+const QWEN_URL = /^http:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:\d{1,5})?$/;
 const AUDIENCE = /^[0-9a-f]{64}$/;
 
 // wrangler.example.jsonc の例の値。形は正しいので、書き換え忘れると門番が黙って働くように見える。
 // 確かめる前に ConfigError にして、500 の misconfigured を返す。
 const EXAMPLE_TEAM_DOMAIN = "example.cloudflareaccess.com";
 const EXAMPLE_AUDIENCE = /^0{64}$/;
+const EXAMPLE_QWEN_HOST = "192.0.2.1";
 
 export function readConfig(vars: { readonly TIME_ZONE?: unknown }): AppConfig {
   const { TIME_ZONE: timeZone } = vars;
@@ -48,6 +69,39 @@ export function readAccessConfig(vars: { readonly ACCESS_TEAM_DOMAIN?: unknown; 
     throw new ConfigError("ACCESS_AUD is still the example value. Set the AUD of your own Access app");
   }
   return { issuer: `https://${teamDomain}`, audience };
+}
+
+/** Anthropic の API に送る設定。鍵は secret の ANTHROPIC_API_KEY にしか置かない。 */
+export function readClaudeConfig(
+  vars: { readonly ANTHROPIC_API_KEY?: unknown; readonly CLAUDE_MODEL?: unknown },
+  baseUrl = ANTHROPIC_API_URL,
+): ClaudeConfig {
+  const { ANTHROPIC_API_KEY: apiKey } = vars;
+  if (typeof apiKey !== "string" || apiKey.trim() === "") {
+    throw new ConfigError("Set the ANTHROPIC_API_KEY secret with wrangler secret put");
+  }
+  return { apiKey: apiKey.trim(), baseUrl, model: readClaudeModel(vars) };
+}
+
+export function readClaudeModel(vars: { readonly CLAUDE_MODEL?: unknown }): string {
+  return readModel(vars.CLAUDE_MODEL, "CLAUDE_MODEL");
+}
+
+export function readQwenConfig(vars: { readonly QWEN_URL?: unknown; readonly QWEN_MODEL?: unknown }): QwenConfig {
+  const { QWEN_URL: url, QWEN_MODEL: model } = vars;
+  const parts = typeof url === "string" ? QWEN_URL.exec(url) : null;
+  if (!parts || parts.slice(1, 5).some((octet) => Number(octet) > 255)) {
+    throw new ConfigError("Write QWEN_URL as http://<IPv4 address on Cloudflare Mesh>:<port>");
+  }
+  if (parts.slice(1, 5).join(".") === EXAMPLE_QWEN_HOST) {
+    throw new ConfigError("QWEN_URL is still the example value. Set the Mesh address of your Ollama");
+  }
+  return { url: parts[0], model: readModel(model, "QWEN_MODEL") };
+}
+
+function readModel(value: unknown, name: string): string {
+  if (typeof value !== "string" || !MODEL.test(value)) throw new ConfigError(`Set ${name} to a model name`);
+  return value;
 }
 
 function isTimeZone(name: string): boolean {
