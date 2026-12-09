@@ -10,8 +10,8 @@
 
 - **リポジトリは公開している。自分の環境の値と、自分のことを書かない。** ドメイン、IP、Cloudflare の team 名・アカウント ID・AUD、マシンの名前、人の名前とメールアドレス、自分のメニュー・記録・点数・予定が当たる。コード・テスト・文書・コミットメッセージのどれにも書かない。
   - 環境の値は、git に入れない `wrangler.jsonc` に置く。`wrangler.example.jsonc` とテストには、`example.com`、`192.0.2.1`、`example.cloudflareaccess.com`、0 が 64 個の AUD のような例の値を書く。
-  - 自分のメニューは、`PUT /api/menu` で帳面に入れる。`src/domain/sample-menu.json` は、誰のものでもない見本のままにする。
-  - 自分のカードの場面と録音のお題は、`PUT /api/settings` で帳面に入れる。`src/domain/settings.ts` の `DEFAULT_SETTINGS` は、誰のものでもない見本のままにする。
+  - 自分のメニューは、設定の画面（か `PUT /api/menu`）で帳面に入れる。`src/domain/sample-menu.json` は、誰のものでもない見本のままにする。
+  - 自分のカードの場面と録音のお題は、設定の画面（か `PUT /api/settings`）で帳面に入れる。`src/domain/settings.ts` の `DEFAULT_SETTINGS` は、誰のものでもない見本のままにする。
 - **秘密の値は Worker の secret だけに置く。** `wrangler secret put` に標準入力で渡し、コマンドの引数・ファイル・ログに出さない。今使う secret は、カードの文と添削を Claude に頼む `ANTHROPIC_API_KEY` だけ。使わない secret は宣言しない。
 - **本物の LLM と Workers AI には、手元からもテストからも送らない。** 手元では `npm run fake-llm` の偽の LLM と偽の whisper に、テストでは `src/worker/testing/fake-llm.ts` に答えさせる。
 - **`/api` は、Access の JWT を確かめてから通す。** workers.dev とプレビューの URL は Access を通らないので出さない。データを変えるリクエストは、同じ origin のページからだけ受ける。
@@ -44,6 +44,7 @@
 - 文字起こしは `src/worker/transcriber.ts` の `Transcriber` の形で頼む。今は Workers AI の whisper（`AI` バインディング）で、30 秒以下に切って送り、語の時刻を録音の始まりからに直してつなぐ。手元の whisper.cpp などに替えるときは、`Transcriber` をもう 1 つ作り、`Notebook.transcriber()` で選ぶ。`AI` バインディングも手元では動かないので、手元の入口は `WHISPER_URL` の偽の whisper に送る。
 - 入口は 2 つある。`src/worker/index.ts` は本番の入口で、Access の JWT を確かめる。`src/worker/dev.ts` は `npm run dev` だけが使い、Access を通らない代わりに、127.0.0.1 のこのページからのリクエストだけを通す。
 - 画面は Preact・TypeScript・Vite。Service Worker（`src/sw`）は画面の外枠だけを取っておき、`/api` と `/cdn-cgi/` には手を出さない。
+- 設定の画面（`src/web/Settings.tsx`）は欄ごとに保存する。設定は、送る直前に帳面の設定を読み、その欄だけを入れ替えて `PUT /api/settings` に送る。書きかけと送る形の行き来は `src/web/settings-form.ts`。お題と練習の id は画面が乱数で作り、変えさせない。消したお題や練習の id を使い回すと、前の録音や記録が新しいものに付くため。
 - テストは Vitest。`src/worker/*.test.ts` は、wrangler の test harness で Worker を workerd の上で動かす。Access の鍵は、テストの中で作る。
 
 ## フォルダ

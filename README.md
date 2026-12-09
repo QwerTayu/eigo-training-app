@@ -42,7 +42,7 @@ The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.m
 	npm run dev -- --var ANTHROPIC_BASE_URL:http://127.0.0.1:8788 --var WHISPER_URL:http://127.0.0.1:8788
 	```
 
-	`npm run fake-llm -- --delay 5000` waits 5 seconds before each answer, so you can see the screens while the work runs. To try the Qwen path against the fake, also pass `--var QWEN_URL:http://127.0.0.1:8788` and switch the provider with `PUT /api/settings`.
+	`npm run fake-llm -- --delay 5000` waits 5 seconds before each answer, so you can see the screens while the work runs. To try the Qwen path against the fake, also pass `--var QWEN_URL:http://127.0.0.1:8788` and switch the LLM on the settings screen.
 
 The local entry skips Access. It still accepts only requests that come from its own page. A `GET` from `curl` needs `Sec-Fetch-Site: same-origin`, and a `POST` or `PUT` needs `Origin: http://127.0.0.1:8787`:
 
@@ -70,11 +70,7 @@ Create the Access application before the first deploy. The custom domain is publ
 6. To use Qwen, run Ollama on a machine in your Cloudflare Mesh network and set its Mesh IPv4 address and port in `QWEN_URL` and the model in `QWEN_MODEL`. The Worker reaches it through the `MESH` VPC network binding. Mesh routes by IP only, so `QWEN_URL` takes an address, not a host name. While `QWEN_URL` is still the example value, choosing Qwen makes `POST /api/cards/generate` answer `500` with `misconfigured`.
 7. Deploy with `npx wrangler deploy`.
 8. Check the gate. Open the hostname in a private window, and Access should ask you to sign in. `curl https://<hostname>/api/today` without a sign-in should not reach the app.
-9. Load your own menu. Sign in on a computer, open the app, and run `PUT /api/menu` from the browser console:
-
-	```js
-	await fetch("/api/menu", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(menu) });
-	```
+9. Enter your own menu, recording topics and card scenes. Open the app, tap 設定 at the top right of the 今日 screen, edit each section and press 保存する in that section. Delete the sample topics and items, then add your own.
 
 10. On the iPhone, open the app in Safari and choose **Add to Home Screen** from the share menu. Allow the microphone when the 録音 screen first asks for it.
 
@@ -82,7 +78,7 @@ The only secret is `ANTHROPIC_API_KEY`. `workers_dev` and `preview_urls` stay `f
 
 ## Menu format
 
-The menu is an ordered JSON list. A daily item counts minutes. A weekly item counts times and needs a `max`. `optional` items are left out of the daily goal. The sample is in [src/domain/sample-menu.json](src/domain/sample-menu.json).
+The 練習のメニュー section of the settings screen edits the menu. Through the API, the menu is an ordered JSON list. A daily item counts minutes. A weekly item counts times and needs a `max`. `optional` items are left out of the daily goal. The sample is in [src/domain/sample-menu.json](src/domain/sample-menu.json).
 
 ```json
 [
@@ -91,9 +87,9 @@ The menu is an ordered JSON list. A daily item counts minutes. A weekly item cou
 ]
 ```
 
-An `id` uses lower-case letters, digits and `-`. Keep the same `id` for the same practice when you replace the menu, so that the old logs still count.
+An `id` uses lower-case letters, digits and `-`. Keep the same `id` for the same practice when you replace the menu, so that the old logs still count. The settings screen gives an item it adds a random `id` and never lets you change it, so renaming an item or changing its target keeps it the same practice. Deleting an item keeps its old logs, and they still count toward that day's minutes and the 記録 screen.
 
-A daily item can carry `"activity": "cards"` or `"activity": "recording"`. That screen then logs the minutes you spend on it to that item. The cards screen counts while it shows a card. The recording screen counts from your first recording until you leave the screen. When the item linked to the cards screen is the next one to do, the button at the bottom of the 今日 screen opens the cards screen. Each screen links to one item at most.
+A daily item can carry `"activity": "cards"` or `"activity": "recording"`. That screen then logs the minutes you spend on it to that item. The cards screen counts while it shows a card. The recording screen counts from your first recording until you leave the screen. When the item linked to the cards screen is the next one to do, the button at the bottom of the 今日 screen opens the cards screen. Each screen links to one item at most. On the settings screen, choose the link under 画面と結び付ける練習.
 
 ## Cards
 
@@ -119,7 +115,9 @@ The grammar patterns follow the order taught at school, from the present tense t
 
 The 設定 button on the cards screen changes the level and the unit. When cards you have not seen yet are left and no batch is being written, 作り直す discards those cards and writes a new batch with the current settings. Cards you have answered stay.
 
-The settings choose the LLM (`claude` or `qwen`), the scenes the cards are written for, and the topics you record. The repository ships generic scenes and topics. Replace them with your own from the browser console. `PUT /api/settings` replaces the whole settings, so read them first and send every field back, the level and the unit included:
+The settings choose the LLM (`claude` or `qwen`), the scenes the cards are written for, and the topics you record. The repository ships generic scenes and topics. Replace them with your own on the settings screen. Each section of that screen reads the current settings right before it saves and replaces only its own fields, so the level and the unit you set on the cards screen stay as they are. To change the level and the unit, open the cards screen's settings from the カード section.
+
+Through the API, `PUT /api/settings` replaces the whole settings, so read them first and send every field back, the level and the unit included:
 
 ```js
 const settings = await (await fetch("/api/settings")).json();
@@ -137,7 +135,7 @@ await fetch("/api/settings", {
 });
 ```
 
-Keep the same `id` for the same topic when you replace the settings, so that its old recordings still line up.
+Keep the same `id` for the same topic when you replace the settings, so that its old recordings still line up. Renaming a topic on the settings screen keeps its `id`, so its new recordings are compared with the old ones. For a different topic, delete it and add a new one. The screen gives an added topic a random `id`. Deleting a topic keeps its recordings, and its measured recordings stay on the 記録 screen under the title they were recorded with.
 
 ## Recordings
 
