@@ -79,6 +79,32 @@ export function review(
   return { box: Math.min(box + 1, 5) as Box, due: addDays(today, INTERVAL_DAYS[box]), ...answered };
 }
 
+/** 帳面に残る、カードへの答え 1 回。 */
+export interface CardAnswer {
+  readonly cardId: CardId;
+  readonly day: Day;
+  readonly result: ReviewResult;
+}
+
+/**
+ * カードごと・日ごとの最初の答えだけを、元の順に残す。
+ * その日の 2 回目からは、さっき見た英語を覚えていて言えることがあるので、言えるかどうかの手がかりにしない。
+ */
+export function firstTries<T extends CardAnswer>(answers: readonly T[]): T[] {
+  const seen = new Set<string>();
+  return answers.filter(({ cardId, day }) => {
+    const key = `${cardId} ${day}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** 言えたの割合。空なら 0。 */
+export function saidShare(answers: readonly CardAnswer[]): number {
+  return answers.length === 0 ? 0 : answers.filter(({ result }) => result === "said").length / answers.length;
+}
+
 /** 今日のカードの残りと、進み。 */
 export interface CardQueue {
   /** 出す順。今日出す番のカード、新しいカード（1 日の上限まで）、今日「もう一度」にしたカード。 */
