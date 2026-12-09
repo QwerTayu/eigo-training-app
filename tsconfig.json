@@ -3,6 +3,8 @@
   "references": [
     { "path": "./src/domain" },
     { "path": "./src/worker" },
+    { "path": "./src/web" },
+    { "path": "./src/sw" },
     { "path": "./tsconfig.node.json" }
   ]
 }

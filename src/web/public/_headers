@@ -1,0 +1,7 @@
+# 画面のファイルに Cloudflare が付けるヘッダー。Worker の答えには付かない。
+# style-src と font-src の Google Fonts は、書体を自分で配るまでの間だけ（DESIGN.md の「あとで決めること」）。
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000

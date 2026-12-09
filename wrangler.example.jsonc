@@ -4,12 +4,16 @@
   "name": "eigo-training-app",
   "main": "src/worker/index.ts",
   "compatibility_date": "2026-12-01",
+  // wrangler dev と deploy の前に、画面を作り直す。
+  "build": { "command": "vite build --logLevel warn", "watch_dir": ["src/web", "src/domain", "src/sw"] },
   // このアプリを出す独自ドメイン。Cloudflare に置いたドメインの下の、ほかで使っていない名前にする。
   // 上げるとすぐに外から見えるので、先に同じ名前の Access のアプリを作る。
   "routes": [{ "pattern": "eigo.example.com", "custom_domain": true }],
   // workers.dev とプレビューの URL は Access を通らないので、出さない。
   "workers_dev": false,
   "preview_urls": false,
+  // /api は、同じ名前の画面のファイルがあっても、必ず Worker が受ける。
+  "assets": { "directory": "./dist/web", "run_worker_first": ["/api/*"] },
 
   // Worker が console に書いたもの（断った JWT のわけなど）を、ダッシュボードの Observability で読む。
   "observability": { "enabled": true },
