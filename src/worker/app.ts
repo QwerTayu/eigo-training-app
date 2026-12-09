@@ -126,13 +126,16 @@ const ROUTES: readonly Route[] = [
   route("/api/recordings", {
     GET: async ({ notebook }) => Response.json(await notebook.recordings()),
     POST: async ({ request, notebook, today }) => {
-      const topic = readMatching(new URL(request.url).searchParams.get("topic"), "topic", ITEM_ID, "a topic id");
+      const query = new URL(request.url).searchParams;
+      const topic = readMatching(query.get("topic"), "topic", ITEM_ID, "a topic id");
+      const source = query.get("source");
       const audio = await readAudio(request);
       const length = durationMs(parseWav(audio));
       if (length < MIN_RECORDING_MS || length > MAX_RECORDING_MS + RECORDING_SLACK_MS) {
         throw new InvalidInput(`Keep the recording between ${MIN_RECORDING_MS / 1000} and ${MAX_RECORDING_MS / 1000} seconds`);
       }
-      return answerRecording(await notebook.addRecording(today, topic, audio, length, Date.now()));
+      const sourceUrl = source === null ? null : parseSourceUrl(source, "source");
+      return answerRecording(await notebook.addRecording(today, topic, audio, length, Date.now(), sourceUrl));
     },
   }),
   route("/api/recordings/:id(\\d{1,15})", {

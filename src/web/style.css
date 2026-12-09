@@ -996,6 +996,38 @@ h1 {
   }
 }
 
+/* 録音に付ける教材。録音の画面のお題の下と、録音の結果の下に置く。押すと、教材を新しいタブで開く。 */
+.attached {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.attached-link {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 52px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 12px;
+  text-decoration: none;
+}
+
+.attached-url {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--blue);
+}
+
 /* 録音 1 回の結果。墨の見出しに、お題と長さを置き、方眼の欄に数を並べる。 */
 .take {
   border-radius: 24px;

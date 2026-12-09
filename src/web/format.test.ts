@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { parseDay } from "../domain/day.ts";
 import type { DailyItem } from "../domain/menu.ts";
-import { dailyNote, formatDay, range } from "./format.ts";
+import { dailyNote, formatDay, range, shortUrl } from "./format.ts";
 
 const shadowing: DailyItem = {
   id: "shadowing",
@@ -38,5 +38,13 @@ describe("dailyNote", () => {
   test("任意の練習は、まだのときにそう書く", () => {
     const optional: DailyItem = { ...shadowing, optional: true, target: { kind: "minutes", min: 5, max: 30 } };
     expect(dailyNote({ item: optional, minutes: 0, met: false, lastEntry: null })).toBe("任意、5〜30 分");
+  });
+});
+
+describe("shortUrl", () => {
+  test("http(s):// と www. を落とし、場所と問いを残す。場所が / だけなら書かない", () => {
+    expect(shortUrl("https://www.example.com/articles/one")).toBe("example.com/articles/one");
+    expect(shortUrl("https://video.example.com/watch?v=abc#t=10")).toBe("video.example.com/watch?v=abc");
+    expect(shortUrl("http://example.com/")).toBe("example.com");
   });
 });

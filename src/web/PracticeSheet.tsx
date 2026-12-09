@@ -3,6 +3,7 @@ import type { Day } from "../domain/day.ts";
 import { MAX_MEMO, type SourceUrl } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { FAILURE_TEXT, type Failure, fetchSources, logPractice, undoEntry } from "./api.ts";
+import { handOffSource } from "./handoff.ts";
 import { ACTIVITY, minuteChoices, type Progress, readSourceInput, seenNote, sheetNote, unitOf } from "./practice-sheet.ts";
 
 /** 同じ教材を前に記録したかを、書き終えてから見に行くまでの間。 */
@@ -85,6 +86,14 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
     const failure = await apply(() => logPractice(item.id, amount, source));
     if (failure) setStatus(FAILURE_TEXT[failure]);
     else onLogged(`${item.label} ${amount} ${unit}を記録した`);
+  };
+
+  /** 録音の画面へ、書いた教材を渡す。URL の形が違えば進まない。 */
+  const start = (event: MouseEvent) => {
+    if (activity !== "recording") return;
+    const source = sourceOrStop();
+    if (source === undefined) event.preventDefault();
+    else handOffSource(source);
   };
 
   const undo = async () => {
@@ -205,7 +214,7 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
         )}
 
         {activity && (
-          <a class="next stock" href={ACTIVITY[activity].hash}>
+          <a class="next stock" href={ACTIVITY[activity].hash} onClick={start}>
             {ACTIVITY[activity].start}
           </a>
         )}

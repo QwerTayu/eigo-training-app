@@ -90,14 +90,17 @@ export const generateCards = (replaceUnseen = false) => write<JobOf<"generateCar
 export const fetchJob = (jobId: JobId) => read<Job>(`/api/jobs/${jobId}`);
 export const fetchSettings = () => read<Settings>("/api/settings");
 export const saveSettings = (settings: Settings) => write<Settings>("/api/settings", settings, { method: "PUT" });
-/** カードの画面で練習した分を記録する。画面を閉じる間際でも届くように keepalive で送る。 */
-export const logMinutes = (itemId: string, minutes: number) => write<TodayView>("/api/log", { itemId, amount: minutes }, { keepalive: true });
+/** カードと録音の画面で練習した分を記録する。画面を閉じる間際でも届くように keepalive で送る。 */
+export const logMinutes = (itemId: string, minutes: number, source: Source | null) =>
+  write<TodayView>("/api/log", source === null ? { itemId, amount: minutes } : { itemId, amount: minutes, source }, { keepalive: true });
 
 export const fetchRecordings = () => read<RecordingsView>("/api/recordings");
 export const fetchRecording = (id: RecordingId) => read<RecordingView>(`/api/recordings/${id}`);
-/** 録音（16 kHz・モノラルの WAV）を送る。文字にするのは、帳面が後で行う。 */
-export const sendRecording = (topicId: string, wav: Uint8Array<ArrayBuffer>) =>
-  send<RecordingView>(`/api/recordings?topic=${encodeURIComponent(topicId)}`, { bytes: wav, type: "audio/wav" }, false);
+/** 録音（16 kHz・モノラルの WAV）を送る。文字にするのは、帳面が後で行う。`sourceUrl` があれば、録音に付ける。 */
+export function sendRecording(topicId: string, wav: Uint8Array<ArrayBuffer>, sourceUrl: SourceUrl | null) {
+  const query = new URLSearchParams(sourceUrl === null ? { topic: topicId } : { topic: topicId, source: sourceUrl });
+  return send<RecordingView>(`/api/recordings?${query}`, { bytes: wav, type: "audio/wav" }, false);
+}
 export const retryRecording = (id: RecordingId) => write<RecordingView>(`/api/recordings/${id}/retry`, {});
 export const fetchHistory = () => read<HistoryView>("/api/history");
 export const fetchMenu = () => read<Menu>("/api/menu");

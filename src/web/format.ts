@@ -15,6 +15,12 @@ export function range({ min, max }: MinutesTarget | TimesTarget): string {
   return max === undefined || max === min ? `${min}` : `${min}〜${max}`;
 }
 
+/** 教材の URL を、画面に並べる短い形にする。`example.com/articles/one?id=2` */
+export function shortUrl(url: string): string {
+  const { host, pathname, search } = new URL(url);
+  return `${host.replace(/^www\./, "")}${pathname === "/" ? "" : pathname}${search}`;
+}
+
 /** 毎日の練習の下に出す一言。 */
 export function dailyNote({ item, minutes, met }: DailyProgress): string {
   if (met) return `${minutes} 分 済み`;

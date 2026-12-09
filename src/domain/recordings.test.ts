@@ -70,6 +70,7 @@ function recording(fields: Omit<Partial<Recording>, "id"> & { id: number }): Rec
     topicTitle: "町を紹介する",
     mode: "measured",
     durationMs: 60_000,
+    sourceUrl: null,
     speech: { transcript: "I go to the park.", numbers: NUMBERS },
     feedback: FEEDBACK,
     ...fields,

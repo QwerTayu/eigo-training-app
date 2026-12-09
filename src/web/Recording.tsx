@@ -12,8 +12,11 @@ import {
   stageOf,
 } from "../domain/recordings.ts";
 import type { Topic } from "../domain/settings.ts";
+import type { Source } from "../domain/sources.ts";
 import { SAMPLE_RATE } from "../domain/wav.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchRecording, fetchRecordings, retryRecording, sendRecording } from "./api.ts";
+import { shortUrl } from "./format.ts";
+import { takeSource } from "./handoff.ts";
 import { CheckIcon } from "./icons.tsx";
 import { useMinutesLog, useVisible } from "./practice-time.ts";
 import { closeMic, MicError, type MicProblem, openMic, startTake, type Take, toWav } from "./recorder.ts";
@@ -34,15 +37,20 @@ function recordingInHash(): RecordingId | null {
 /**
  * 録音の画面。`#recording` はお題を選んで録るところ、`#recording/<id>` はその録音の数と添削。
  * 録り始めてから画面を離れるまでを、結び付いた練習（見本では「録音して添削」）の分として記録する。
+ * 今日の画面のシートで教材の URL を書いてから開いたときは、この画面を離れるまで、録音と記録にその教材を付ける。
  */
 export function Recording() {
   const [id, setId] = useState(recordingInHash);
   const [logTo, setLogTo] = useState<string | null>(null);
   const [engaged, setEngaged] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [source, setSource] = useState(takeSource);
   const visible = useVisible();
-  const practice = useMinutesLog(logTo, visible && engaged, (minutes, failure) =>
-    setNotice(failure ? FAILURE_TEXT[failure] : `${minutes} 分を記録した`),
+  const practice = useMinutesLog(
+    logTo,
+    visible && engaged,
+    (minutes, failure) => setNotice(failure ? FAILURE_TEXT[failure] : `${minutes} 分を記録した`),
+    source,
   );
 
   useEffect(() => {
@@ -65,7 +73,11 @@ export function Recording() {
 
   return (
     <>
-      {id === null ? <Studio onView={(view) => setLogTo(view.logTo)} onActivity={onActivity} /> : <TakeView id={id} key={id} />}
+      {id === null ? (
+        <Studio source={source} onClearSource={() => setSource(null)} onView={(view) => setLogTo(view.logTo)} onActivity={onActivity} />
+      ) : (
+        <TakeView id={id} key={id} />
+      )}
       <Notice text={notice} />
     </>
   );
@@ -92,7 +104,17 @@ const MIC_TEXT: Readonly<Record<MicProblem | "unreadable", string>> = {
 
 const wavMs = (wav: Uint8Array) => Math.round(((wav.length - 44) / 2 / SAMPLE_RATE) * 1000);
 
-function Studio({ onView, onActivity }: { onView: (view: RecordingsView) => void; onActivity: (sent?: boolean) => void }) {
+function Studio({
+  source,
+  onClearSource,
+  onView,
+  onActivity,
+}: {
+  source: Source | null;
+  onClearSource: () => void;
+  onView: (view: RecordingsView) => void;
+  onActivity: (sent?: boolean) => void;
+}) {
   const [load, setLoad] = useState<Load<RecordingsView>>({ kind: "loading" });
   const [chosen, setChosen] = useState<string | null>(null);
   const [flow, setFlow] = useState<Flow>({ step: "choose" });
@@ -181,7 +203,7 @@ function Studio({ onView, onActivity }: { onView: (view: RecordingsView) => void
   async function send(topic: Topic, wav: Uint8Array<ArrayBuffer>) {
     setFlow({ step: "sending", topic, wav });
     try {
-      const view = await sendRecording(topic.id, wav);
+      const view = await sendRecording(topic.id, wav, source?.url ?? null);
       onActivity(true);
       setFlow({ step: "choose" });
       location.hash = `#recording/${view.recording.id}`;
@@ -202,7 +224,14 @@ function Studio({ onView, onActivity }: { onView: (view: RecordingsView) => void
     <>
       <main class="screen" aria-busy={load.kind === "loading"}>
         {flow.step === "choose" && view && topic && (
-          <Chooser view={view} topic={topic} onChoose={setChosen} onStart={() => void start(topic)} />
+          <Chooser
+            view={view}
+            topic={topic}
+            source={source}
+            onClearSource={onClearSource}
+            onChoose={setChosen}
+            onStart={() => void start(topic)}
+          />
         )}
         {flow.step === "choose" && load.kind === "failed" && (
           <div class="message">
@@ -300,11 +329,15 @@ function Studio({ onView, onActivity }: { onView: (view: RecordingsView) => void
 function Chooser({
   view,
   topic,
+  source,
+  onClearSource,
   onChoose,
   onStart,
 }: {
   view: RecordingsView;
   topic: Topic;
+  source: Source | null;
+  onClearSource: () => void;
   onChoose: (id: string) => void;
   onStart: () => void;
 }) {
@@ -339,6 +372,17 @@ function Chooser({
             : "練習の録音は、止めたあと録り直せる。"}
         </p>
       </section>
+      {source && (
+        <div class="attached">
+          <a class="attached-link" href={source.url} target="_blank" rel="noopener noreferrer">
+            <span class="field-label">録音に付ける教材</span>
+            <span class="attached-url">{source.memo ?? shortUrl(source.url)}</span>
+          </a>
+          <button type="button" class="text-button" onClick={onClearSource}>
+            外す
+          </button>
+        </div>
+      )}
       <button type="button" class="next stock start" onClick={onStart}>
         {topic.measured ? "準備を始める" : "録音を始める"}
       </button>
@@ -503,6 +547,14 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
         )}
         {recording.mode === "measured" && <p class="take-note">準備は頭の中で {PREP_SECONDS} 秒、録り直しなし</p>}
       </article>
+      {recording.sourceUrl && (
+        <div class="attached">
+          <a class="attached-link" href={recording.sourceUrl} target="_blank" rel="noopener noreferrer">
+            <span class="field-label">教材</span>
+            <span class="attached-url">{shortUrl(recording.sourceUrl)}</span>
+          </a>
+        </div>
+      )}
 
       {speech && (
         <section class="review">

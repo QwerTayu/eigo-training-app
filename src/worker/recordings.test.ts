@@ -73,6 +73,35 @@ async function settled(id: number): Promise<RecordingView> {
 
 const record = async (topic: string, audio?: Uint8Array) => settled((await json<RecordingView>(await upload(topic, audio), 202)).recording.id);
 
+describe("録音に付ける教材", () => {
+  const withSource = (source: string) =>
+    send(`/api/recordings?topic=${PRACTICE}&source=${encodeURIComponent(source)}`, { method: "POST", body: TALK, type: "audio/wav" });
+
+  test("source を付けて置いた録音は、URL の形に直した教材の URL を持つ。付けなければ null", async () => {
+    const attached = await json<RecordingView>(await withSource("https://Example.com/articles/one"), 202);
+    expect(attached.recording.sourceUrl).toBe("https://example.com/articles/one");
+    expect((await recording(attached.recording.id)).recording.sourceUrl).toBe("https://example.com/articles/one");
+    expect((await json<RecordingView>(await upload(PRACTICE), 202)).recording.sourceUrl).toBeNull();
+  });
+
+  test("http と https でない教材の URL は 400 で断り、録音を置かない", async () => {
+    for (const source of ["javascript:alert(1)", "example.com/a", ""]) {
+      expect(await json(await withSource(source), 400), source).toMatchObject({ reason: "badRequest" });
+    }
+    expect((await json<RecordingsView>(await send("/api/recordings"))).recent).toEqual([]);
+  });
+
+  test("教材の列を足す前の帳面の録音も読め、教材を付けて置ける", async () => {
+    const before = await record(PRACTICE);
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec("ALTER TABLE recordings DROP COLUMN source_url");
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+
+    expect((await recording(before.recording.id)).recording).toMatchObject({ sourceUrl: null, feedback: FAKE_FEEDBACK });
+    expect((await json<RecordingView>(await withSource("https://example.com/a"), 202)).recording.sourceUrl).toBe("https://example.com/a");
+  });
+});
+
 describe("録音して添削する", () => {
   test("置くとすぐ 202 で返り、文字にして数え、添削まで進む", async () => {
     const queued = await json<RecordingView>(await upload(MEASURED), 202);

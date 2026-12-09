@@ -2,6 +2,7 @@ import { addDays, type Day } from "./day.ts";
 import type { Job } from "./jobs.ts";
 import type { Menu } from "./menu.ts";
 import type { Topic } from "./settings.ts";
+import type { SourceUrl } from "./sources.ts";
 import { dailyGoal } from "./today.ts";
 
 /** 帳面が付ける、録音の番号。 */
@@ -89,6 +90,8 @@ export interface Recording {
   readonly topicTitle: string;
   readonly mode: RecordingMode;
   readonly durationMs: number;
+  /** 今日の画面のシートで教材の URL を書いてから録った録音なら、その URL。 */
+  readonly sourceUrl: SourceUrl | null;
   readonly speech: Speech | null;
   readonly feedback: Feedback | null;
 }

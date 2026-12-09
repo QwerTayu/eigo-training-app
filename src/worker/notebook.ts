@@ -98,6 +98,7 @@ type RecordingRow = {
   topic_title: string;
   mode: string;
   duration_ms: number;
+  source_url: string | null;
   transcript: string | null;
   numbers: string | null;
   feedback: string | null;
@@ -138,7 +139,7 @@ const RECENT_SOURCES = 100;
 /** LLM に見せる、もう帳面にある英文の数。同じ文を作らないように頼む。 */
 const AVOID_RECENT = 60;
 
-const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, duration_ms, transcript, numbers, feedback, job_id";
+const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, duration_ms, source_url, transcript, numbers, feedback, job_id";
 /** 録音の画面に並べる、新しい録音の数。 */
 const RECENT_RECORDINGS = 5;
 /** 音を帳面に置くときの 1 行の大きさ。SQLite の 1 行の上限（2 MB）より小さくする。 */
@@ -236,6 +237,9 @@ export class Notebook extends DurableObject<Env> {
       feedback TEXT,
       job_id INTEGER
     )`);
+    // 録音に付けた教材の URL は、あとから足した列。足す前の録音では NULL。
+    const recordingColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(recordings)").toArray().map(({ name }) => name));
+    if (!recordingColumns.has("source_url")) this.#sql.exec("ALTER TABLE recordings ADD COLUMN source_url TEXT");
     // 文字にするまでの音（WAV）。AUDIO_PIECE_BYTES ごとに切って置き、文字にできたら消す。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS recording_audio (
       recording_id INTEGER NOT NULL REFERENCES recordings (id),
@@ -434,9 +438,16 @@ export class Notebook extends DurableObject<Env> {
 
   /**
    * 録音（WAV）を帳面に置き、文字にする仕事を並べて、すぐ返す。測る録音か練習かは、今の設定のお題で決まる。
-   * `audio` は入口で確かめた WAV で、`durationMs` はその長さ。
+   * `audio` は入口で確かめた WAV で、`durationMs` はその長さ。`sourceUrl` は、録音に付ける教材。
    */
-  async addRecording(today: Day, topicId: string, audio: Uint8Array, durationMs: number, now: number): Promise<RecordingOutcome> {
+  async addRecording(
+    today: Day,
+    topicId: string,
+    audio: Uint8Array,
+    durationMs: number,
+    now: number,
+    sourceUrl: SourceUrl | null = null,
+  ): Promise<RecordingOutcome> {
     this.#reconcile(now);
     const topic = this.settings().topics.find(({ id }) => id === topicId);
     if (!topic) return { refused: "unknownTopic" };
@@ -444,13 +455,14 @@ export class Notebook extends DurableObject<Env> {
     const id = this.ctx.storage.transactionSync(() => {
       const [row] = this.#sql
         .exec<{ id: number }>(
-          "INSERT INTO recordings (day, created_at, topic_id, topic_title, mode, duration_ms) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+          "INSERT INTO recordings (day, created_at, topic_id, topic_title, mode, duration_ms, source_url) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
           today,
           now,
           topic.id,
           topic.title,
           mode,
           durationMs,
+          sourceUrl,
         )
         .toArray();
       const recordingId = (row ?? expectRow()).id as RecordingId;
@@ -788,6 +800,7 @@ function toRecording(row: RecordingRow): Recording {
     topicTitle: row.topic_title,
     mode: row.mode as RecordingMode,
     durationMs: row.duration_ms,
+    sourceUrl: row.source_url as SourceUrl | null,
     speech: row.transcript === null || row.numbers === null ? null : { transcript: row.transcript, numbers: JSON.parse(row.numbers) },
     feedback: row.feedback === null ? null : JSON.parse(row.feedback),
   };
