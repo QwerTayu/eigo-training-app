@@ -1,13 +1,18 @@
 import { useEffect, useState } from "preact/hooks";
 import type { HistoryView, TopicHistory } from "../domain/recordings.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchHistory } from "./api.ts";
+import type { SourceEntry, SourcesView } from "../domain/sources.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchHistory, fetchSources } from "./api.ts";
 import { lineDots, minuteBars } from "./charts.ts";
+import { shortUrl } from "./format.ts";
 import { useVisible } from "./practice-time.ts";
 import { shortDate } from "./recording-screen.ts";
 
-type Load = { readonly kind: "loading" } | { readonly kind: "ready"; readonly view: HistoryView } | { readonly kind: "failed"; readonly failure: Failure };
+type Load =
+  | { readonly kind: "loading" }
+  | { readonly kind: "ready"; readonly view: HistoryView; readonly sources: SourcesView }
+  | { readonly kind: "failed"; readonly failure: Failure };
 
-/** 記録の画面。測るお題ごとの回ごとの数と、直近 28 日の分数。 */
+/** 記録の画面。測るお題ごとの回ごとの数と、直近 28 日の分数と、記録に付けた教材。 */
 export function History() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [chosen, setChosen] = useState<string | null>(null);
@@ -15,8 +20,8 @@ export function History() {
 
   useEffect(() => {
     if (!visible) return;
-    fetchHistory().then(
-      (view) => setLoad({ kind: "ready", view }),
+    Promise.all([fetchHistory(), fetchSources()]).then(
+      ([view, sources]) => setLoad({ kind: "ready", view, sources }),
       (error: unknown) => setLoad({ kind: "failed", failure: failureOf(error) }),
     );
   }, [visible]);
@@ -55,6 +60,7 @@ export function History() {
             </div>
           )}
           <Minutes view={view} />
+          {load.kind === "ready" && load.sources.entries.length > 0 && <Sources entries={load.sources.entries} />}
         </>
       )}
       {load.kind === "failed" && (
@@ -188,6 +194,31 @@ function Minutes({ view }: { view: HistoryView }) {
         <span>{days[0] && shortDate(days[0].day)}</span>
         <span>今日（途中）</span>
       </p>
+    </section>
+  );
+}
+
+/** 記録に付けた教材。新しい順に、メモ（なければ URL）・日付・練習の名前を並べ、押すと新しいタブで開く。 */
+function Sources({ entries }: { entries: readonly SourceEntry[] }) {
+  return (
+    <section class="recent sources">
+      <header>
+        <h2>教材</h2>
+        <span>記録に付けた URL、新しい順</span>
+      </header>
+      <ul>
+        {entries.map(({ entryId, url, memo, day, itemLabel }) => (
+          <li key={entryId}>
+            <a href={url} target="_blank" rel="noopener noreferrer">
+              <span class="recent-title source-title">{memo ?? shortUrl(url)}</span>
+              {memo !== null && <span class="source-url">{shortUrl(url)}</span>}
+              <span class="recent-note">
+                {shortDate(day)}・{itemLabel ?? "メニューから消した練習"}
+              </span>
+            </a>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

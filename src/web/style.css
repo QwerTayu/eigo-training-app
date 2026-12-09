@@ -935,6 +935,33 @@ h1 {
   color: var(--muted);
 }
 
+/* 記録の画面の、記録に付けた教材。録音の画面の最近の録音と同じ並びに、URL を足す。 */
+.sources > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.sources > header span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.source-title,
+.source-url {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.source-url {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue);
+}
+
 /* 準備と録音の間は、お題と大きな時計だけを出す。 */
 .stage {
   margin: auto 0;
