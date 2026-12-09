@@ -115,10 +115,10 @@ const ROUTES: readonly Route[] = [
     },
   }),
   route("/api/cards/generate", {
-    POST: async ({ request, notebook }) => {
+    POST: async ({ request, notebook, today }) => {
       const { replaceUnseen = false } = readRecord(await readBody(request), "the body");
       if (typeof replaceUnseen !== "boolean") throw new InvalidInput("Set replaceUnseen to true or false");
-      return answerJob(await notebook.generateCards(Date.now(), replaceUnseen));
+      return answerJob(await notebook.generateCards(today, Date.now(), replaceUnseen));
     },
   }),
   route("/api/jobs/:id(\\d{1,15})", {

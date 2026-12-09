@@ -283,6 +283,25 @@ describe("録音の間違いから作るカード", () => {
     expect(after.queue.slice(0, 3).map(({ en }) => en)).toEqual(fromMistakes.slice(0, 3).map(({ en }) => en));
   });
 
+  test("文法がおまかせなら、直近の録音で間違いの多い文法を主にして文を作る", async () => {
+    expect((await generate()).input).toMatchObject({ grammar: ["present"], fromMistakes: false });
+    // 偽の添削には、過去形の間違いが 2 つある。
+    await record(PRACTICE);
+    const next = await generate();
+    expect(next.input).toMatchObject({ grammar: ["past", "present"], fromMistakes: true });
+    const asked = fake.requests.at(-1)?.body as { output_config: { format: { schema: unknown } } };
+    expect(asked.output_config.format.schema).toMatchObject({
+      properties: { cards: { items: { properties: { grammar: { enum: ["past", "present"] } } } } },
+    });
+  });
+
+  test("文法の単元を決めていれば、録音の間違いに関わらず単元で作る", async () => {
+    await record(PRACTICE);
+    const body = JSON.stringify({ ...DEFAULT_SETTINGS, unit: "passive" });
+    await json(await send("/api/settings", { method: "PUT", body, type: "application/json" }));
+    expect((await generate()).input).toMatchObject({ grammar: ["passive"], fromMistakes: false });
+  });
+
   test("録音から作ったカードは、今の難しさで作ったカードの答えの数えを区切らない", async () => {
     await generate();
     for (const { id } of (await session()).queue) await json(await post(`/api/cards/${id}/review`, { result: "said" }));

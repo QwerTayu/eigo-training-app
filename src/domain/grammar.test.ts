@@ -51,3 +51,25 @@ describe("chooseGrammar", () => {
     expect(chooseGrammar(null, answers)).toEqual(["present", "past"]);
   });
 });
+
+describe("chooseGrammar で、録音の間違いが多い文法を先にする", () => {
+  test("間違いの多い文法を主にし、答えから選んだ文法を混ぜる", () => {
+    expect(chooseGrammar(null, [], "past")).toEqual(["past", "present"]);
+    expect(chooseGrammar(null, tries("present", 8, 2), "subjunctive")).toEqual(["subjunctive", "past"]);
+  });
+
+  test("答えから選んだ文法と同じなら、答えから選んだとおり", () => {
+    expect(chooseGrammar(null, tries("present", 8, 2), "past")).toEqual(["past", "present"]);
+    expect(chooseGrammar(null, tries("present", 8, 2), "present")).toEqual(["present", "past"]);
+  });
+
+  test("全部身に付いていれば、間違いの多い文法と、いちばん長く練習していない文法", () => {
+    const answers = GRAMMAR.flatMap(({ id }) => tries(id, 10));
+    expect(chooseGrammar(null, answers, "passive")).toEqual(["passive", "present"]);
+    expect(chooseGrammar(null, answers, "present")).toEqual(["present", "past"]);
+  });
+
+  test("単元を決めていれば、間違いに関わらずその文法だけ", () => {
+    expect(chooseGrammar("passive", [], "past")).toEqual(["passive"]);
+  });
+});

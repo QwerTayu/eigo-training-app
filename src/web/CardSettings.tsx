@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { GRAMMAR, grammarOf, isGrammarId } from "../domain/grammar.ts";
 import { EASIER_AT, HARDER_AT, LEVEL_INFO, LEVELS } from "../domain/level.ts";
+import { MISTAKE_WINDOW_DAYS, WEAK_MIN_MISTAKES } from "../domain/mistakes.ts";
 import type { Settings } from "../domain/settings.ts";
 import { FAILURE_TEXT, failureOf, fetchSettings, saveSettings } from "./api.ts";
 import { CheckIcon } from "./icons.tsx";
@@ -27,7 +28,9 @@ const LEVEL_HINT =
 
 const UNIT_HINT =
   "本で学んでいる文法を選ぶと、その文法だけで文を作る。" +
-  `おまかせなら上から順に進み、最初の答えの ${tenths(HARDER_AT)} 割以上を言えた文法から次へ進む。`;
+  `おまかせなら上から順に進み、最初の答えの ${tenths(HARDER_AT)} 割以上を言えた文法から次へ進む。` +
+  `ただし、直近 ${MISTAKE_WINDOW_DAYS / 7} 週の録音の添削で、同じ文法の間違いが ${WEAK_MIN_MISTAKES} つ以上あれば、` +
+  "いちばん多い文法を先に練習する。";
 
 /** カードの画面の中に開く、難しさ・文法の単元・答えのめやすの設定。変えたらすぐ帳面に書く。 */
 export function CardSettings({ replaceable, generating, busy, judgeShown, onJudgeShown, onReplace, onClose, onNotice }: Props) {

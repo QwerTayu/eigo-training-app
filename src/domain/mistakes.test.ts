@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Day } from "./day.ts";
-import { type MistakeCategory, mistakeDrafts, mistakeTable } from "./mistakes.ts";
+import type { GrammarId } from "./grammar.ts";
+import { type MistakeCategory, mistakeDrafts, mistakeTable, weakGrammar } from "./mistakes.ts";
 import type { Feedback, Mistake, RecordingId } from "./recordings.ts";
 
 const RECORDING = { id: 12 as RecordingId, topicTitle: "週末にしたことを話す" };
@@ -93,5 +94,33 @@ describe("mistakeTable", () => {
       recordings: { recent: 1, before: 0 },
       rows: [],
     });
+  });
+});
+
+describe("weakGrammar", () => {
+  const today = "2026-12-10" as Day;
+  /** その日に添削した録音。間違いの文法を並べる。 */
+  const corrected = (day: string, ...grammar: (GrammarId | null)[]) => ({
+    day: day as Day,
+    feedback: { rewrite: "Fine.", mistakes: grammar.map((id) => mistake({ grammar: id })), phrases: [] } satisfies Feedback,
+  });
+
+  test("直近 28 日で、間違いがいちばん多い文法", () => {
+    expect(weakGrammar([corrected("2026-11-20", "past", "modal"), corrected("2026-12-09", "past", null, null, null)], today)).toBe("past");
+  });
+
+  test("同じ数なら、新しい間違いのある方", () => {
+    expect(weakGrammar([corrected("2026-11-20", "past", "modal", "modal", "past")], today)).toBe("past");
+    expect(weakGrammar([corrected("2026-11-20", "past", "past"), corrected("2026-12-01", "modal", "modal")], today)).toBe("modal");
+  });
+
+  test("いちばん多くても 1 つだけなら、先にしない。文法の分からない間違いは数えない", () => {
+    expect(weakGrammar([corrected("2026-12-09", "past", "modal", null, null)], today)).toBeNull();
+    expect(weakGrammar([], today)).toBeNull();
+  });
+
+  test("28 日より前の間違いは数えない", () => {
+    expect(weakGrammar([corrected("2026-11-12", "past", "past"), corrected("2026-11-13", "modal", "modal")], today)).toBe("modal");
+    expect(weakGrammar([corrected("2026-11-12", "past", "past", "past")], today)).toBeNull();
   });
 });

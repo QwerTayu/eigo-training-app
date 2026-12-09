@@ -89,10 +89,21 @@ describe("afterAnswer", () => {
 });
 
 describe("batchText と levelChangeText", () => {
-  const input = { scenes: ["店で頼む"], count: 10, level: "normal", grammar: ["past", "present"], levelChange: null } as const;
+  const input = {
+    scenes: ["店で頼む"],
+    count: 10,
+    level: "normal",
+    grammar: ["past", "present"],
+    levelChange: null,
+    fromMistakes: false,
+  } as const;
 
   test("作る文の難しさと文法を出す", () => {
     expect(batchText(input)).toBe("ふつう（B1）で、「過去形」と「現在形」を練習する文を 10 組作る。");
+  });
+
+  test("録音の間違いが多いので選んだ文法は、そう書く", () => {
+    expect(batchText({ ...input, fromMistakes: true })).toBe("ふつう（B1）で、録音で間違いの多い「過去形」と、「現在形」を練習する文を 10 組作る。");
   });
 
   test("難しさを変えたときだけ、変えたわけと新しい難しさを知らせる", () => {

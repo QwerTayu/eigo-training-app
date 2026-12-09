@@ -31,7 +31,7 @@ import {
 } from "../domain/jobs.ts";
 import { type Level, nextLevel } from "../domain/level.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
-import { CARDS_PER_RECORDING, MISTAKE_WINDOW_DAYS, mistakeDrafts } from "../domain/mistakes.ts";
+import { CARDS_PER_RECORDING, MISTAKE_WINDOW_DAYS, mistakeDrafts, weakGrammar } from "../domain/mistakes.ts";
 import {
   type Feedback,
   HISTORY_DAYS,
@@ -407,12 +407,12 @@ export class Notebook extends DurableObject<Env> {
    * 今の設定の LLM につなぐ設定が足りなければ、並べずに断る。
    *
    * 難しさは、設定の難しさから始め、その難しさで作ったカードへの答えを見て 1 段ずつ変え、変えたら設定にも書く。
-   * 文法は、設定の単元か、文法ごとの答えから選ぶ。
+   * 文法は、設定の単元か、文法ごとの答えから選ぶ。単元を決めていなければ、直近の録音の添削で間違いの多い文法を先にする。
    *
    * `replaceUnseen` なら、並べる前に、まだ一度も答えていないカードを捨てる。答えたカードと、録音の間違いから作ったカードは残す。
    * 終わっていない仕事を返すときは、捨てない。
    */
-  async generateCards(now: number, replaceUnseen = false): Promise<JobOutcome> {
+  async generateCards(today: Day, now: number, replaceUnseen = false): Promise<JobOutcome> {
     this.#reconcile(now);
     let [job] = this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' AND status IN ('queued', 'running') ORDER BY id LIMIT 1");
     if (!job) {
@@ -429,12 +429,14 @@ export class Notebook extends DurableObject<Env> {
       }
       const { level, change } = nextLevel(settings.level, this.#levelAnswers(settings.level));
       if (change !== null) this.replaceSettings({ ...settings, level });
+      const weak = unit === null ? weakGrammar(this.#correctedSince(addDays(today, 1 - MISTAKE_WINDOW_DAYS)), today) : null;
       const input: GenerateCardsInput = {
         scenes,
         count: CARDS_PER_BATCH,
         level,
-        grammar: chooseGrammar(unit, this.#grammarAnswers()),
+        grammar: chooseGrammar(unit, this.#grammarAnswers(), weak),
         levelChange: change,
+        fromMistakes: weak !== null,
       };
       [job] = this.#jobs(
         "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES ('generateCards', 'queued', ?, ?, 0, ?) RETURNING *",

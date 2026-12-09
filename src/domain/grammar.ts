@@ -55,11 +55,18 @@ export const GRAMMAR_SAID_AT = 0.8;
  * - 決めていなければ、GRAMMAR の順に見て、まだ身に付いていない最初の文法。その前に身に付いた文法があれば、
  *   いちばん長く練習していないものを 1 つ混ぜる。
  * - 全部身に付いていれば、いちばん長く練習していない 2 つ。
+ * - 単元を決めておらず、録音の間違いが多い文法（`weak`）があれば、それを主にし、上で選んだ最初の文法を混ぜる。
  * 身に付いたとは、カードごと・日ごとの最初の答えが GRAMMAR_MIN_ANSWERS 回以上あり、最近の GRAMMAR_WINDOW 回で
  * 言えたが GRAMMAR_SAID_AT 以上のこと。`answers` は古い順。
  */
-export function chooseGrammar(unit: GrammarId | null, answers: readonly GrammarAnswer[]): GrammarId[] {
+export function chooseGrammar(unit: GrammarId | null, answers: readonly GrammarAnswer[], weak: GrammarId | null = null): GrammarId[] {
   if (unit !== null) return [unit];
+  const chosen = byProgress(answers);
+  return weak === null ? chosen : [weak, ...chosen.filter((id) => id !== weak)].slice(0, 2);
+}
+
+/** 答えだけから選ぶ、次の 10 組の文法。 */
+function byProgress(answers: readonly GrammarAnswer[]): GrammarId[] {
   const tries = firstTries(answers);
   const lastTry = new Map<GrammarId, number>();
   const byGrammar = new Map<GrammarId, GrammarAnswer[]>();

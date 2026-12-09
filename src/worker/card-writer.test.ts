@@ -9,6 +9,7 @@ const INPUT: GenerateCardsInput = {
   level: "easy",
   grammar: ["modal", "present"],
   levelChange: null,
+  fromMistakes: false,
 };
 
 /** LLM が返すカード 1 枚。 */

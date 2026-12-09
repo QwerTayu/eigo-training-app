@@ -38,10 +38,11 @@ export function afterAnswer(session: CardSession, cardId: CardId, result: Review
   return result === "said" ? { ...session, queue: rest, cleared: session.cleared + 1 } : { ...session, queue: [...rest, card] };
 }
 
-/** 文を作っている間に出す、作る文の難しさと文法。 */
-export function batchText({ level, grammar, count }: GenerateCardsInput): string {
+/** 文を作っている間に出す、作る文の難しさと文法。録音の間違いが多いので選んだ文法は、そう書く。 */
+export function batchText({ level, grammar, count, fromMistakes }: GenerateCardsInput): string {
   const { name, cefr } = LEVEL_INFO[level];
-  const patterns = grammar.map((id) => `「${grammarOf(id).name}」`).join("と");
+  const names = grammar.map((id) => `「${grammarOf(id).name}」`);
+  const patterns = fromMistakes ? `録音で間違いの多い${names.join("と、")}` : names.join("と");
   return `${name}（${cefr}）で、${patterns}を練習する文を ${count} 組作る。`;
 }
 

@@ -90,6 +90,8 @@ export interface GenerateCardsInput {
   readonly grammar: readonly GrammarId[];
   /** 答えに合わせて、設定の難しさから変えた向き。 */
   readonly levelChange: LevelChange;
+  /** `grammar` の最初の文法を、録音の添削の間違いが多いので選んだか。 */
+  readonly fromMistakes: boolean;
 }
 
 /** 文を作る仕事の結果。`skipped` は、前からある英文と同じだったので入れなかった数。 */

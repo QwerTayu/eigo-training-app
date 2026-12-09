@@ -1,5 +1,6 @@
 import type { CardDraft } from "./cards.ts";
 import { addDays, type Day } from "./day.ts";
+import type { GrammarId } from "./grammar.ts";
 import type { Mistake, Recording } from "./recordings.ts";
 
 /**
@@ -102,4 +103,27 @@ export function mistakeTable(recordings: readonly Pick<Recording, "day" | "feedb
         order(a.category) - order(b.category),
     );
   return { recordings: total, rows };
+}
+
+/** 録音の間違いから先に練習する文法を決めるのに要る、直近の間違いの数。1 度だけの言い間違いでは変えない。 */
+export const WEAK_MIN_MISTAKES = 2;
+
+/**
+ * 直近 MISTAKE_WINDOW_DAYS 日の添削で、間違いがいちばん多い文法の型。同じ数なら、新しい間違いのある方。
+ * いちばん多くても WEAK_MIN_MISTAKES に届かなければ null。文法の型の分からない間違いは数えない。
+ * `recordings` は添削した録音で、古い順。期間の外のものが混ざっていてよい。
+ */
+export function weakGrammar(recordings: readonly Pick<Recording, "day" | "feedback">[], today: Day): GrammarId | null {
+  const from = addDays(today, 1 - MISTAKE_WINDOW_DAYS);
+  const counted = new Map<GrammarId, { count: number; last: number }>();
+  let at = 0;
+  for (const { day, feedback } of recordings) {
+    if (!feedback || day > today || day < from) continue;
+    for (const { grammar } of feedback.mistakes) {
+      at++;
+      if (grammar !== null) counted.set(grammar, { count: (counted.get(grammar)?.count ?? 0) + 1, last: at });
+    }
+  }
+  const [weakest] = [...counted].sort(([, a], [, b]) => b.count - a.count || b.last - a.last);
+  return weakest && weakest[1].count >= WEAK_MIN_MISTAKES ? weakest[0] : null;
 }
