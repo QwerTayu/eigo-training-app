@@ -47,7 +47,12 @@ export function History() {
               <Measured topic={topic} />
             </>
           ) : (
-            <p class="message">測るお題がない。設定の topics で、measured を true にしたお題を足す。</p>
+            <div class="message">
+              <p>測るお題がない。設定で、測る録音のお題を足す。</p>
+              <a class="plain stock link-button" href="#today/settings">
+                設定を開く
+              </a>
+            </div>
           )}
           <Minutes view={view} />
         </>
