@@ -1270,6 +1270,17 @@ h1 {
   color: var(--muted);
 }
 
+/* 間違いの種類。理由の頭に、場面の札と同じ紙の地の札で置く。 */
+.kind {
+  margin-right: 6px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--paper2);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
 .review .done-line {
   display: flex;
   align-items: center;

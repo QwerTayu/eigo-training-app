@@ -1,6 +1,8 @@
 import { addDays, type Day } from "./day.ts";
+import type { GrammarId } from "./grammar.ts";
 import type { Job } from "./jobs.ts";
 import type { Menu } from "./menu.ts";
+import type { MistakeCategory } from "./mistakes.ts";
 import type { Topic } from "./settings.ts";
 import type { SourceUrl } from "./sources.ts";
 import { dailyGoal } from "./today.ts";
@@ -52,13 +54,21 @@ export interface Speech {
   readonly numbers: SpeechNumbers;
 }
 
-/** 文法や語の使い方の間違い 1 つ。 */
+/**
+ * 文法や語の使い方の間違い 1 つ。`category`・`grammar`・`sentence` は、あとから足した。
+ * 足す前に添削した録音の間違いでは、どれも null。
+ */
 export interface Mistake {
   /** 話した言い方。文字にしたものの一部。 */
   readonly said: string;
   readonly better: string;
   /** なぜ直すか。日本語。 */
   readonly why: string;
+  readonly category: MistakeCategory | null;
+  /** 間違えた文法の型。GRAMMAR のどれにも当たらない間違い（冠詞、前置詞など）では null。 */
+  readonly grammar: GrammarId | null;
+  /** 言おうとした文を直した英文と、言いたかったことの日本語。カードにする。LLM が使える文を書かなかったら null。 */
+  readonly sentence: { readonly en: string; readonly ja: string } | null;
 }
 
 /** 次に使える表現。 */

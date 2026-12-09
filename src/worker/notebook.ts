@@ -37,6 +37,7 @@ import {
   type HistoryView,
   historyView,
   measureSpeech,
+  type Mistake,
   mistakesOf,
   type Recording,
   type RecordingId,
@@ -819,7 +820,26 @@ function toRecording(row: RecordingRow): Recording {
     durationMs: row.duration_ms,
     sourceUrl: row.source_url as SourceUrl | null,
     speech: row.transcript === null || row.numbers === null ? null : { transcript: row.transcript, numbers: JSON.parse(row.numbers) },
-    feedback: row.feedback === null ? null : JSON.parse(row.feedback),
+    feedback: row.feedback === null ? null : toFeedback(row.feedback),
+  };
+}
+
+/** 帳面にある添削。間違いの種類・文法・カードにする文は、あとから足したので、足す前の添削の間違いにはない。 */
+type StoredFeedback = Omit<Feedback, "mistakes"> & {
+  readonly mistakes: readonly (Omit<Mistake, "category" | "grammar" | "sentence"> & Partial<Mistake>)[];
+};
+
+/** 足す前の添削の間違いは、種類・文法・カードにする文を null で読む。 */
+function toFeedback(json: string): Feedback {
+  const feedback: StoredFeedback = JSON.parse(json);
+  return {
+    ...feedback,
+    mistakes: feedback.mistakes.map(({ category = null, grammar = null, sentence = null, ...mistake }) => ({
+      ...mistake,
+      category,
+      grammar,
+      sentence,
+    })),
   };
 }
 

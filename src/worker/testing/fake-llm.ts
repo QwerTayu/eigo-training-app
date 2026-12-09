@@ -113,16 +113,58 @@ export const FAKE_FEEDBACK: Feedback = {
   rewrite:
     "Last weekend I went to the park with a friend. We played badminton and had lunch under a big tree. It was a really fun day, and I'd love to go again.",
   mistakes: [
-    { said: "I go to the park", better: "I went to the park", why: "先週末のことなので、過去形の went にする。" },
-    { said: "played the badminton", better: "played badminton", why: "スポーツの名前には the を付けない。" },
-    { said: "eat lunch", better: "ate lunch", why: "played と同じく過去のことなので、ate にする。" },
-    { said: "It was very fun day", better: "It was a really fun day", why: "数えられる day には a が要る。" },
+    {
+      said: "I go to the park",
+      better: "I went to the park",
+      why: "先週末のことなので、過去形の went にする。",
+      category: "tense",
+      grammar: "past",
+      sentence: { en: "Last weekend I went to the park with a friend.", ja: "先週末、友だちと公園に行きました。" },
+    },
+    {
+      said: "played the badminton",
+      better: "played badminton",
+      why: "スポーツの名前には the を付けない。",
+      category: "article",
+      grammar: null,
+      sentence: { en: "We played badminton.", ja: "バドミントンをしました。" },
+    },
+    {
+      said: "eat lunch",
+      better: "ate lunch",
+      why: "played と同じく過去のことなので、ate にする。",
+      category: "tense",
+      grammar: "past",
+      sentence: { en: "We ate lunch under a big tree.", ja: "大きな木の下でお昼を食べました。" },
+    },
+    {
+      said: "It was very fun day",
+      better: "It was a really fun day",
+      why: "数えられる day には a が要る。",
+      category: "article",
+      grammar: null,
+      sentence: { en: "It was a really fun day.", ja: "本当に楽しい一日でした。" },
+    },
   ],
   phrases: [
     { en: "We ended up staying until sunset.", ja: "思ったより長くいたことを言うときに使う。" },
     { en: "It was a nice change of pace.", ja: "いつもと違って気分転換になった、という意味。" },
   ],
 };
+
+/** 添削を、LLM が答える形にする。文法のない間違いは "none"、カードにする文は sentence と sentenceJa に分ける。 */
+export function correctionAnswer({ rewrite, mistakes, phrases }: Feedback): unknown {
+  return {
+    rewrite,
+    mistakes: mistakes.map(({ sentence, ...mistake }) => ({
+      ...mistake,
+      grammar: mistake.grammar ?? "none",
+      sentence: sentence?.en ?? "",
+      sentenceJa: sentence?.ja ?? "",
+    })),
+    phrases,
+  };
+}
 
 /** 場面を順に回して並べる。1 回分の CARDS_PER_BATCH 枚で、どの場面も出る。 */
 const ROUND_ROBIN: readonly FakeCard[] = [0, 1, 2, 3].flatMap((i) =>
@@ -176,7 +218,7 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
     }
     const text = () => {
       if (answer?.kind === "text") return answer.text;
-      if (isCorrection(body)) return JSON.stringify(FAKE_FEEDBACK);
+      if (isCorrection(body)) return JSON.stringify(correctionAnswer(FAKE_FEEDBACK));
       return JSON.stringify({ cards: nextCards(enumOf(body, "scene"), enumOf(body, "grammar")) });
     };
     const model = typeof body.model === "string" ? body.model : "fake";

@@ -1,6 +1,7 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { JobErrorReason } from "../domain/jobs.ts";
+import { categoryName } from "../domain/mistakes.ts";
 import {
   MAX_RECORDING_MS,
   MIN_RECORDING_MS,
@@ -585,7 +586,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                   </p>
                 ) : (
                   <ol class="mistakes">
-                    {feedback.mistakes.map(({ said, better, why }, i) => (
+                    {feedback.mistakes.map(({ said, better, why, category }, i) => (
                       <li key={i}>
                         <p lang="en">
                           <del>{said}</del>
@@ -593,7 +594,10 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                           <ins>{better}</ins>
                           <span class="visually-hidden">に直す</span>
                         </p>
-                        <p class="why">{why}</p>
+                        <p class="why">
+                          {category !== null && <span class="kind">{categoryName(category)}</span>}
+                          {why}
+                        </p>
                       </li>
                     ))}
                   </ol>

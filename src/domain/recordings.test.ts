@@ -58,7 +58,16 @@ describe("measureSpeech", () => {
 const NUMBERS: SpeechNumbers = { words: 90, speakingSeconds: 60, wordsPerMinute: 90, silences: 3 };
 const FEEDBACK: Feedback = {
   rewrite: "I went to the park.",
-  mistakes: [{ said: "I go to the park", better: "I went to the park", why: "過去のことなので過去形にする" }],
+  mistakes: [
+    {
+      said: "I go to the park",
+      better: "I went to the park",
+      why: "過去のことなので過去形にする",
+      category: "tense",
+      grammar: "past",
+      sentence: { en: "I went to the park.", ja: "公園に行きました。" },
+    },
+  ],
   phrases: [],
 };
 

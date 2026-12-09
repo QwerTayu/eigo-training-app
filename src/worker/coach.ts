@@ -1,7 +1,13 @@
 // 文字にした録音の添削を LLM に頼む文面と、LLM の答えを添削に直す関数。
+import { GRAMMAR, isGrammarId } from "../domain/grammar.ts";
+import { fitsLevel } from "../domain/level.ts";
+import { isMistakeCategory, MISTAKE_CATEGORIES } from "../domain/mistakes.ts";
 import type { Feedback, Mistake, Phrase } from "../domain/recordings.ts";
 import { JobFailure } from "./job-failure.ts";
 import { isRecord, type JsonSchema, type LlmRequest } from "./llm.ts";
+
+/** 間違いの文法が、GRAMMAR のどれにも当たらないときの答え。 */
+const NO_GRAMMAR = "none";
 
 const SYSTEM = `You coach an adult Japanese learner of English, around CEFR B1, on speaking.
 You get the topic of a short talk and a speech-recognition transcript of it. The learner spoke without notes.
@@ -10,13 +16,28 @@ The transcript has no reliable punctuation and drops filler words, so never coun
 Return three things:
 - rewrite: the whole talk as a fluent speaker would say it. Keep the learner's ideas and their order. Use spoken English with contractions and everyday words, about as long as the original.
 - mistakes: every grammar or word-usage error a listener would notice, in the order they appear. "said" is the learner's words copied exactly from the transcript, only the few words around the error. "better" is the corrected words. "why" is one short sentence in Japanese that explains the rule. Leave out things that are correct but could sound more natural; the rewrite covers those. If there are none, return an empty list.
-- phrases: two or three useful expressions for this topic that the learner did not use. "en" is the expression, and "ja" says in Japanese what it means or when to use it.`;
+- phrases: two or three useful expressions for this topic that the learner did not use. "en" is the expression, and "ja" says in Japanese what it means or when to use it.
+
+For each mistake, also give:
+- category: the kind of error, one of the categories below.
+- grammar: the grammar pattern below that the error belongs to, or "${NO_GRAMMAR}" when none fits, as with most article and preposition errors.
+- sentence: the whole sentence the learner was trying to say, corrected, as a fluent speaker would say it. One sentence of at most 16 words that makes sense on its own. The learner practises saying it later.
+- sentenceJa: what the learner meant by that sentence, in natural Japanese as they would think it, not a word-for-word translation. The learner reads it and says the sentence in English.
+
+Categories:
+${MISTAKE_CATEGORIES.map(({ id, prompt }) => `- ${id}: ${prompt}`).join("\n")}
+
+Grammar patterns:
+${GRAMMAR.map(({ id, prompt }) => `- ${id}: ${prompt}`).join("\n")}`;
 
 const MAX_REWRITE = 4000;
 const MAX_ENGLISH = 300;
 const MAX_JAPANESE = 200;
 const MAX_MISTAKES = 30;
 const MAX_PHRASES = 5;
+/** カードにする文の長さ。カードの文と同じにそろえる。 */
+const MAX_SENTENCE = 160;
+const MAX_SENTENCE_JA = 80;
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
 const STRING = { type: "string" } as const;
@@ -33,8 +54,16 @@ export function correctionRequest(topic: string, transcript: string): LlmRequest
           type: "array",
           items: {
             type: "object",
-            properties: { said: STRING, better: STRING, why: STRING },
-            required: ["said", "better", "why"],
+            properties: {
+              said: STRING,
+              better: STRING,
+              why: STRING,
+              category: { type: "string", enum: MISTAKE_CATEGORIES.map(({ id }) => id) },
+              grammar: { type: "string", enum: [...GRAMMAR.map(({ id }) => id), NO_GRAMMAR] },
+              sentence: STRING,
+              sentenceJa: STRING,
+            },
+            required: ["said", "better", "why", "category", "grammar", "sentence", "sentenceJa"],
             additionalProperties: false,
           },
         },
@@ -57,6 +86,8 @@ export function correctionRequest(topic: string, transcript: string): LlmRequest
 /**
  * LLM の答えを添削に直す。全体の形が違うか、言い直しが使えなければ badOutput で失敗にする。
  * 間違いと表現は 1 つずつ見て、空の文・長すぎる文・英語と日本語が入れ替わったものは落とす。
+ * 間違いの種類が分からなければ other、文法が分からなければ null にする。
+ * カードにする文は、長すぎるか、英文と日本語のどちらかが使えなければ null にして、間違いは残す。
  */
 export function parseFeedback(text: string): Feedback {
   let value: unknown;
@@ -81,14 +112,26 @@ function readMistake(item: unknown): Mistake[] {
   if (!isRecord(item)) return [];
   const said = english(item.said, MAX_ENGLISH);
   const better = english(item.better, MAX_ENGLISH);
-  const why = japanese(item.why);
-  return said && better && why ? [{ said, better, why }] : [];
+  const why = japanese(item.why, MAX_JAPANESE);
+  if (!said || !better || !why) return [];
+  const en = english(item.sentence, MAX_SENTENCE);
+  const ja = japanese(item.sentenceJa, MAX_SENTENCE_JA);
+  return [
+    {
+      said,
+      better,
+      why,
+      category: isMistakeCategory(item.category) ? item.category : "other",
+      grammar: isGrammarId(item.grammar) ? item.grammar : null,
+      sentence: en !== null && ja !== null && fitsLevel(en, "hard") ? { en, ja } : null,
+    },
+  ];
 }
 
 function readPhrase(item: unknown): Phrase[] {
   if (!isRecord(item)) return [];
   const en = english(item.en, MAX_ENGLISH);
-  const ja = japanese(item.ja);
+  const ja = japanese(item.ja, MAX_JAPANESE);
   return en && ja ? [{ en, ja }] : [];
 }
 
@@ -97,7 +140,7 @@ function english(value: unknown, max: number): string | null {
   return text !== "" && text.length <= max && !JAPANESE.test(text) ? text : null;
 }
 
-function japanese(value: unknown): string | null {
+function japanese(value: unknown, max: number): string | null {
   const text = typeof value === "string" ? value.trim() : "";
-  return text.length <= MAX_JAPANESE && JAPANESE.test(text) ? text : null;
+  return text.length <= max && JAPANESE.test(text) ? text : null;
 }

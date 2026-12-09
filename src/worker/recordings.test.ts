@@ -133,6 +133,22 @@ describe("録音して添削する", () => {
     expect(JSON.parse(user)).toEqual({ topic: title, transcript: done.recording.speech?.transcript });
   });
 
+  test("間違いの種類・文法・カードにする文を足す前の添削は、それらを null にして読める", async () => {
+    const done = await record(PRACTICE);
+    const old = {
+      ...FAKE_FEEDBACK,
+      mistakes: FAKE_FEEDBACK.mistakes.map(({ said, better, why }) => ({ said, better, why })),
+    };
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec("UPDATE recordings SET feedback = ? WHERE id = ?", JSON.stringify(old), done.recording.id);
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+
+    expect((await recording(done.recording.id)).recording.feedback).toEqual({
+      ...FAKE_FEEDBACK,
+      mistakes: FAKE_FEEDBACK.mistakes.map((mistake) => ({ ...mistake, category: null, grammar: null, sentence: null })),
+    });
+  });
+
   test("文字にできたら、音は帳面から消す", async () => {
     const done = await record(MEASURED);
     const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
