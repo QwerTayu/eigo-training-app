@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import { categoryName, type MistakeTable } from "../domain/mistakes.ts";
 import type { HistoryView, TopicHistory } from "../domain/recordings.ts";
 import type { SourceEntry, SourcesView } from "../domain/sources.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchHistory, fetchSources } from "./api.ts";
@@ -12,7 +13,7 @@ type Load =
   | { readonly kind: "ready"; readonly view: HistoryView; readonly sources: SourcesView }
   | { readonly kind: "failed"; readonly failure: Failure };
 
-/** 記録の画面。測るお題ごとの回ごとの数と、直近 28 日の分数と、記録に付けた教材。 */
+/** 記録の画面。測るお題ごとの回ごとの数と、間違いの種類ごとの数と、直近 28 日の分数と、記録に付けた教材。 */
 export function History() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [chosen, setChosen] = useState<string | null>(null);
@@ -59,6 +60,7 @@ export function History() {
               </a>
             </div>
           )}
+          {view.mistakes.recordings.recent + view.mistakes.recordings.before > 0 && <Mistakes table={view.mistakes} />}
           <Minutes view={view} />
           {load.kind === "ready" && load.sources.entries.length > 0 && <Sources entries={load.sources.entries} />}
         </>
@@ -151,6 +153,44 @@ function Measured({ topic }: { topic: TopicHistory }) {
           </table>
         </>
       )}
+    </section>
+  );
+}
+
+/** 録音の添削の間違いを、種類ごとに数えた表。直近 4 週の多い順に、その前の 4 週と並べる。 */
+function Mistakes({ table: { recordings, rows } }: { table: MistakeTable }) {
+  return (
+    <section class="chart-card kinds">
+      <header>
+        <h2>文法の間違い</h2>
+        <span>録音の添削から、種類ごとに</span>
+      </header>
+      {rows.length === 0 && <p class="chart-empty">直近 8 週の添削に、文法の間違いはなかった。</p>}
+      <table class="numbers">
+        <thead>
+          <tr>
+            <th scope="col">種類</th>
+            <th scope="col">直近 4 週</th>
+            <th scope="col">その前 4 週</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(({ category, recent, before }) => (
+            <tr key={category ?? "none"}>
+              <th scope="row">{category === null ? "分類する前" : categoryName(category)}</th>
+              <td>{recent}</td>
+              <td>{before}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">添削した録音</th>
+            <td>{recordings.recent}</td>
+            <td>{recordings.before}</td>
+          </tr>
+        </tfoot>
+      </table>
     </section>
   );
 }

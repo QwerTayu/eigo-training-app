@@ -1,4 +1,5 @@
 import type { CardDraft } from "./cards.ts";
+import { addDays, type Day } from "./day.ts";
 import type { Mistake, Recording } from "./recordings.ts";
 
 /**
@@ -51,4 +52,54 @@ export function mistakeDrafts(recording: Pick<Recording, "id" | "topicTitle">, m
           },
         ],
   );
+}
+
+/** 間違いを数える 1 回の日数。記録の画面の、ほかの「直近 4 週」と同じ。 */
+export const MISTAKE_WINDOW_DAYS = 28;
+
+/** 直近 MISTAKE_WINDOW_DAYS 日と、その前の同じ日数での数。 */
+export interface MistakeCount {
+  readonly recent: number;
+  readonly before: number;
+}
+
+/** 記録の画面の、間違いの種類ごとの数。 */
+export interface MistakeTable {
+  /** 添削した録音の数。 */
+  readonly recordings: MistakeCount;
+  /**
+   * 種類ごとの間違いの数。直近の多い順で、同じならその前の多い順、それも同じなら MISTAKE_CATEGORIES の順。
+   * どちらの期間にもない種類は入れない。種類を足す前に添削した間違いは `category` が null で、いちばん後ろに置く。
+   */
+  readonly rows: readonly ({ readonly category: MistakeCategory | null } & MistakeCount)[];
+}
+
+/** `recordings` は添削した録音で、期間の外のものが混ざっていてよい。今日の分は直近に入れる。 */
+export function mistakeTable(recordings: readonly Pick<Recording, "day" | "feedback">[], today: Day): MistakeTable {
+  const recentFrom = addDays(today, 1 - MISTAKE_WINDOW_DAYS);
+  const beforeFrom = addDays(recentFrom, -MISTAKE_WINDOW_DAYS);
+  const counted = new Map<MistakeCategory | null, { recent: number; before: number }>();
+  const total = { recent: 0, before: 0 };
+  for (const { day, feedback } of recordings) {
+    if (!feedback || day > today || day < beforeFrom) continue;
+    const period = day >= recentFrom ? "recent" : "before";
+    total[period]++;
+    for (const { category } of feedback.mistakes) {
+      const count = counted.get(category) ?? { recent: 0, before: 0 };
+      count[period]++;
+      counted.set(category, count);
+    }
+  }
+  const order = (category: MistakeCategory | null) =>
+    category === null ? MISTAKE_CATEGORIES.length : MISTAKE_CATEGORIES.findIndex(({ id }) => id === category);
+  const rows = [...counted]
+    .map(([category, count]) => ({ category, ...count }))
+    .sort(
+      (a, b) =>
+        Number(a.category === null) - Number(b.category === null) ||
+        b.recent - a.recent ||
+        b.before - a.before ||
+        order(a.category) - order(b.category),
+    );
+  return { recordings: total, rows };
 }

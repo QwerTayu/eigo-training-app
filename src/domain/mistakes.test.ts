@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { mistakeDrafts } from "./mistakes.ts";
-import type { Mistake, RecordingId } from "./recordings.ts";
+import type { Day } from "./day.ts";
+import { type MistakeCategory, mistakeDrafts, mistakeTable } from "./mistakes.ts";
+import type { Feedback, Mistake, RecordingId } from "./recordings.ts";
 
 const RECORDING = { id: 12 as RecordingId, topicTitle: "週末にしたことを話す" };
 
@@ -43,5 +44,54 @@ describe("mistakeDrafts", () => {
 
   test("間違いがなければ、カードもない", () => {
     expect(mistakeDrafts(RECORDING, [])).toEqual([]);
+  });
+});
+
+describe("mistakeTable", () => {
+  const today = "2026-12-10" as Day;
+  /** その日に添削した録音。間違いの種類を並べる。 */
+  const corrected = (day: string, ...categories: (MistakeCategory | null)[]) => ({
+    day: day as Day,
+    feedback: { rewrite: "Fine.", mistakes: categories.map((category) => mistake({ category })), phrases: [] } satisfies Feedback,
+  });
+
+  test("今日までの 28 日と、その前の 28 日で、種類ごとの間違いと、添削した録音を数える。期間の外は数えない", () => {
+    const table = mistakeTable(
+      [
+        corrected("2026-12-10", "tense", "article"),
+        corrected("2026-11-13", "tense"),
+        corrected("2026-11-12", "tense", "preposition"),
+        corrected("2026-10-16", "article"),
+        corrected("2026-10-15", "tense"),
+        corrected("2026-12-11", "tense"),
+      ],
+      today,
+    );
+    expect(table).toEqual({
+      recordings: { recent: 2, before: 2 },
+      rows: [
+        { category: "tense", recent: 2, before: 1 },
+        { category: "article", recent: 1, before: 1 },
+        { category: "preposition", recent: 0, before: 1 },
+      ],
+    });
+  });
+
+  test("直近の多い順、同じならその前の多い順、それも同じなら種類の順。種類のない前の間違いは後ろ", () => {
+    const table = mistakeTable(
+      [
+        corrected("2026-12-01", null, null, null, "other", "word-choice", "agreement"),
+        corrected("2026-11-01", "agreement"),
+      ],
+      today,
+    );
+    expect(table.rows.map(({ category }) => category)).toEqual(["agreement", "word-choice", "other", null]);
+  });
+
+  test("添削していない録音は数えない。間違いのない添削は、録音の数にだけ入る", () => {
+    expect(mistakeTable([{ day: today, feedback: null }, corrected("2026-12-09")], today)).toEqual({
+      recordings: { recent: 1, before: 0 },
+      rows: [],
+    });
   });
 });

@@ -2,7 +2,7 @@ import { addDays, type Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
 import type { Job } from "./jobs.ts";
 import type { Menu } from "./menu.ts";
-import type { MistakeCategory } from "./mistakes.ts";
+import { type MistakeCategory, type MistakeTable, mistakeTable } from "./mistakes.ts";
 import type { Topic } from "./settings.ts";
 import type { SourceUrl } from "./sources.ts";
 import { dailyGoal } from "./today.ts";
@@ -192,6 +192,8 @@ export interface HistoryView {
   readonly days: readonly { readonly day: Day; readonly minutes: number }[];
   /** 今の設定の測るお題と、設定から外したが測る録音のあるお題。 */
   readonly topics: readonly TopicHistory[];
+  /** 録音の添削の間違いの、種類ごとの数。測る録音も練習の録音も数える。 */
+  readonly mistakes: MistakeTable;
 }
 
 export interface TopicHistory {
@@ -208,13 +210,17 @@ export interface MeasuredPoint {
   readonly mistakes: number | null;
 }
 
-/** `minutes` は日ごとの分数で、ほかの日のものが混ざっていてよい。`measured` は測る録音で、順は問わない。 */
+/**
+ * `minutes` は日ごとの分数で、ほかの日のものが混ざっていてよい。`measured` は測る録音で、順は問わない。
+ * `corrected` は添削した録音で、間違いを数える期間の外のものが混ざっていてよい。
+ */
 export function historyView(input: {
   readonly today: Day;
   readonly menu: Menu;
   readonly topics: readonly Topic[];
   readonly minutes: ReadonlyMap<Day, number>;
   readonly measured: readonly Recording[];
+  readonly corrected: readonly Recording[];
 }): HistoryView {
   const { today, topics, minutes } = input;
   const days = Array.from({ length: HISTORY_DAYS }, (_, i) => {
@@ -243,5 +249,6 @@ export function historyView(input: {
           : [],
       ),
     })),
+    mistakes: mistakeTable(input.corrected, today),
   };
 }

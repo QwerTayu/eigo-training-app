@@ -31,7 +31,7 @@ import {
 } from "../domain/jobs.ts";
 import { type Level, nextLevel } from "../domain/level.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
-import { CARDS_PER_RECORDING, mistakeDrafts } from "../domain/mistakes.ts";
+import { CARDS_PER_RECORDING, MISTAKE_WINDOW_DAYS, mistakeDrafts } from "../domain/mistakes.ts";
 import {
   type Feedback,
   HISTORY_DAYS,
@@ -571,6 +571,7 @@ export class Notebook extends DurableObject<Env> {
       topics: this.settings().topics,
       minutes: new Map(minutes.map(({ day, minutes }) => [day as Day, minutes])),
       measured,
+      corrected: this.#correctedSince(addDays(today, 1 - 2 * MISTAKE_WINDOW_DAYS)),
     });
   }
 
@@ -625,6 +626,14 @@ export class Notebook extends DurableObject<Env> {
       )
       .toArray()
       .flatMap((row) => (isGrammarId(row.grammar) ? [{ ...toAnswer(row), grammar: row.grammar }] : []));
+  }
+
+  /** `from` の日からの、添削した録音。古い順。 */
+  #correctedSince(from: Day): Recording[] {
+    return this.#sql
+      .exec<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE feedback IS NOT NULL AND day >= ? ORDER BY id`, from)
+      .toArray()
+      .map(toRecording);
   }
 
   /** 動かしたまま時間が過ぎた仕事を、並べ直すか失敗にする。 */

@@ -358,6 +358,20 @@ describe("/api/history", () => {
     expect((await json<RecordingsView>(await send("/api/recordings"))).topics).toEqual(topics);
   });
 
+  test("測る録音と練習の録音の添削の間違いを、種類ごとに数える", async () => {
+    await record(MEASURED);
+    await record(PRACTICE);
+    const view = await json<HistoryView>(await send("/api/history"));
+    // 偽の添削には、時制の間違いと冠詞の間違いが 2 つずつある。
+    expect(view.mistakes).toEqual({
+      recordings: { recent: 2, before: 0 },
+      rows: [
+        { category: "tense", recent: 4, before: 0 },
+        { category: "article", recent: 4, before: 0 },
+      ],
+    });
+  });
+
   test("仕事の一覧からも、録音の仕事を読める", async () => {
     const done = await record(PRACTICE);
     const job = await json<Job>(await send(`/api/jobs/${done.job?.id}`));

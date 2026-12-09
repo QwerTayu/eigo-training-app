@@ -1520,6 +1520,21 @@ h1 {
   font-weight: 700;
 }
 
+/* 間違いの種類の表。行に押すものがないので、見出しの列も数の列と同じ余白にする。添削した録音の数は、下に添えて薄くする。 */
+.kinds tbody th {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+.kinds tfoot th,
+.kinds tfoot td {
+  border-top: 1px solid var(--rule);
+  border-bottom: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
 .days {
   display: flex;
   flex-direction: column;
