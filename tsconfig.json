@@ -2,6 +2,7 @@
   "files": [],
   "references": [
     { "path": "./src/domain" },
+    { "path": "./src/worker" },
     { "path": "./tsconfig.node.json" }
   ]
 }

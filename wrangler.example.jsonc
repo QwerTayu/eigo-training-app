@@ -1,0 +1,30 @@
+// wrangler.jsonc に写してから、自分の環境の値に変える。wrangler.jsonc は git に入れない。
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "eigo-training-app",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  // このアプリを出す独自ドメイン。Cloudflare に置いたドメインの下の、ほかで使っていない名前にする。
+  // 上げるとすぐに外から見えるので、先に同じ名前の Access のアプリを作る。
+  "routes": [{ "pattern": "eigo.example.com", "custom_domain": true }],
+  // workers.dev とプレビューの URL は Access を通らないので、出さない。
+  "workers_dev": false,
+  "preview_urls": false,
+
+  // Worker が console に書いたもの（断った JWT のわけなど）を、ダッシュボードの Observability で読む。
+  "observability": { "enabled": true },
+
+  "vars": {
+    // 日の変わり目を決めるタイムゾーン。週は月曜に始まる。
+    "TIME_ZONE": "Asia/Tokyo",
+    // Access のアプリ。この team がこのアプリのために出した JWT だけを通す。
+    // team のドメインは https:// を付けずに書く。AUD は、アプリの画面の「Application Audience (AUD) Tag」。
+    // 例の値のままなら、/api は 500 の misconfigured を返す。
+    "ACCESS_TEAM_DOMAIN": "example.cloudflareaccess.com",
+    "ACCESS_AUD": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+
+  // メニューと記録を持つ帳面。全部で 1 つだけ。
+  "durable_objects": { "bindings": [{ "name": "NOTEBOOK", "class_name": "Notebook" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Notebook"] }]
+}

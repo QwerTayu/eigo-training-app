@@ -1,0 +1,190 @@
+// 手元の入口を workerd で動かし、/api の答えを確かめる。帳面は本物の SQLite の Durable Object。
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { TestHarness } from "wrangler";
+import { addDays, dayAt } from "../domain/day.ts";
+import type { TodayView } from "../domain/today.ts";
+import { example, startApp } from "./testing/local.ts";
+
+const ORIGIN = "http://127.0.0.1:8787";
+const today = () => dayAt(Date.now(), String(example.vars?.TIME_ZONE));
+
+let app: TestHarness;
+
+beforeAll(async () => {
+  app = await startApp({ main: "src/worker/dev.ts" });
+}, 60_000);
+afterAll(() => app.close());
+beforeEach(async () => {
+  const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+  await storage.exec("DELETE FROM logs");
+  await storage.exec("DELETE FROM menu");
+  await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+});
+
+/** このページの JavaScript から送ったリクエスト。 */
+function send(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) {
+  const { method = "GET", body, headers = {} } = init;
+  const fromPage = method === "GET" ? { "Sec-Fetch-Site": "same-origin" } : { Origin: ORIGIN };
+  return app.getWorker().fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: { "CF-Connecting-IP": "127.0.0.1", ...fromPage, ...headers },
+    ...(body === undefined ? {} : { body: typeof body === "string" ? body : JSON.stringify(body) }),
+  });
+}
+
+async function view(response: Response): Promise<TodayView> {
+  expect(response.status).toBe(200);
+  return (await response.json()) as TodayView;
+}
+
+const minutesOf = ({ daily }: TodayView) => Object.fromEntries(daily.map(({ item, minutes }) => [item.id, minutes]));
+
+describe("GET /api/today", () => {
+  test("はじめは見本のメニューが並び、どれも 0", async () => {
+    const first = await view(await send("/api/today"));
+    expect(first).toMatchObject({ today: today(), minutes: 0, goal: 20, streak: 0 });
+    expect(first.daily.map(({ item }) => item.label)).toEqual(["シャドーイング", "日本語を見て英語で言う", "録音して添削"]);
+    expect(first.weekly.map(({ item, count }) => [item.label, count])).toEqual([["英語で人と話す", 0]]);
+  });
+
+  test("答えはキャッシュさせない", async () => {
+    const response = await send("/api/today");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(response.headers.get("Content-Type")).toMatch(/^application\/json/);
+  });
+});
+
+describe("POST /api/log", () => {
+  test("記録すると、今日の分数・練習ごとの分数・続いた日数が増える", async () => {
+    const after = await view(await send("/api/log", { method: "POST", body: { itemId: "shadowing", amount: 10 } }));
+    expect(after).toMatchObject({ minutes: 10, streak: 1 });
+    expect(after.daily[0]).toMatchObject({ minutes: 10, met: true });
+
+    const again = await view(await send("/api/log", { method: "POST", body: { itemId: "shadowing", amount: 5 } }));
+    expect(minutesOf(again)).toEqual({ shadowing: 15, "ja-to-en": 0, "record-review": 0 });
+    expect(await view(await send("/api/today"))).toEqual(again);
+  });
+
+  test("毎週の練習は回で数える", async () => {
+    const after = await view(await send("/api/log", { method: "POST", body: { itemId: "talk", amount: 1 } }));
+    expect(after.weekly[0]).toMatchObject({ count: 1, met: true });
+    expect(after).toMatchObject({ minutes: 0, streak: 0 });
+  });
+
+  test("昨日まで続いていれば、今日の記録で 1 日のびる", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    for (const back of [1, 2]) {
+      await storage.exec(
+        "INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, 'shadowing', 'minutes', 10, 0)",
+        addDays(today(), -back),
+      );
+    }
+    expect((await view(await send("/api/today"))).streak).toBe(2);
+    expect((await view(await send("/api/log", { method: "POST", body: { itemId: "ja-to-en", amount: 3 } }))).streak).toBe(3);
+  });
+
+  test("形の違う本文は 400 で断り、何も記録しない", async () => {
+    for (const body of [
+      "not json",
+      [],
+      {},
+      { itemId: "shadowing" },
+      { itemId: "shadowing", amount: 0 },
+      { itemId: "shadowing", amount: 2.5 },
+      { itemId: "shadowing", amount: "10" },
+      { itemId: "shadowing", amount: 601 },
+      { itemId: "Bad Id", amount: 10 },
+      "x".repeat(70_000),
+    ]) {
+      const response = await send("/api/log", { method: "POST", body });
+      expect(response.status, JSON.stringify(body).slice(0, 40)).toBe(400);
+      expect(await response.json()).toMatchObject({ reason: "badRequest" });
+    }
+    expect((await view(await send("/api/today"))).minutes).toBe(0);
+  });
+
+  test("メニューにない練習は 400 の unknownItem", async () => {
+    const response = await send("/api/log", { method: "POST", body: { itemId: "juggling", amount: 10 } });
+    expect([response.status, await response.json()]).toEqual([400, { reason: "unknownItem" }]);
+  });
+});
+
+describe("POST /api/log/undo", () => {
+  const log = async (itemId: string, amount: number) =>
+    view(await send("/api/log", { method: "POST", body: { itemId, amount } }));
+  const undo = (entryId: number | null) => send("/api/log/undo", { method: "POST", body: { entryId } });
+
+  test("今日のその練習の最後の記録を消す。送り直しても、2 件目は消えない", async () => {
+    await log("shadowing", 10);
+    const last = (await log("shadowing", 5)).daily[0]?.lastEntryId ?? null;
+
+    const undone = await view(await undo(last));
+    expect(minutesOf(undone).shadowing).toBe(10);
+    expect(minutesOf(await view(await undo(last))).shadowing).toBe(10);
+  });
+
+  test("最後でない記録と、昨日の記録は 409 で断る", async () => {
+    const first = (await log("shadowing", 10)).daily[0]?.lastEntryId ?? null;
+    await log("shadowing", 5);
+    const response = await undo(first);
+    expect([response.status, await response.json()]).toEqual([409, { reason: "notUndoable" }]);
+
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec(
+      "INSERT INTO logs (id, day, item_id, unit, amount, created_at) VALUES (999, ?, 'ja-to-en', 'minutes', 10, 0)",
+      addDays(today(), -1),
+    );
+    expect((await undo(999)).status).toBe(409);
+    expect((await view(await send("/api/today"))).minutes).toBe(15);
+  });
+
+  test("番号のない本文は 400", async () => {
+    expect((await undo(null)).status).toBe(400);
+    expect((await send("/api/log/undo", { method: "POST", body: { itemId: "shadowing" } })).status).toBe(400);
+  });
+});
+
+describe("/api/menu", () => {
+  const menu = [
+    { id: "reading", label: "音読", cadence: "daily", target: { kind: "minutes", min: 15 } },
+    { id: "podcast", label: "ポッドキャスト", cadence: "weekly", target: { kind: "times", min: 2, max: 3 } },
+  ];
+
+  test("PUT で丸ごと入れ替え、GET と今日の画面に出る。前の記録は残る", async () => {
+    await send("/api/log", { method: "POST", body: { itemId: "shadowing", amount: 10 } });
+    const put = await send("/api/menu", { method: "PUT", body: menu });
+    expect(put.status).toBe(200);
+    expect(await (await send("/api/menu")).json()).toEqual(menu.map((item) => ({ ...item, optional: false })));
+
+    const after = await view(await send("/api/today"));
+    expect(after).toMatchObject({ goal: 15, minutes: 10, streak: 1 });
+    expect(after.daily.map(({ item }) => item.id)).toEqual(["reading"]);
+  });
+
+  test("毎日の練習を回で数えるメニューは 400 で断り、前のメニューのまま", async () => {
+    const wrong = [{ ...menu[0], target: { kind: "times", min: 1, max: 2 } }];
+    const response = await send("/api/menu", { method: "PUT", body: wrong });
+    expect(response.status).toBe(400);
+    expect(((await (await send("/api/menu")).json()) as unknown[]).length).toBe(4);
+  });
+});
+
+describe("手元の入口が断るもの", () => {
+  test("ほかのページからの書き込み、ページでない GET、ほかのマシンからのリクエスト", async () => {
+    const foreign = await send("/api/log", {
+      method: "POST",
+      body: { itemId: "shadowing", amount: 10 },
+      headers: { Origin: "http://evil.example.com" },
+    });
+    expect([foreign.status, await foreign.json()]).toEqual([403, { reason: "foreignPage" }]);
+    expect((await send("/api/today", { headers: { "Sec-Fetch-Site": "cross-site" } })).status).toBe(403);
+    expect((await send("/api/today", { headers: { "CF-Connecting-IP": "192.0.2.1" } })).status).toBe(403);
+    expect((await view(await send("/api/today"))).minutes).toBe(0);
+  });
+
+  test("ない経路は 404、使えないメソッドは 405", async () => {
+    expect((await send("/api/nothing")).status).toBe(404);
+    const wrongMethod = await send("/api/today", { method: "POST", body: {} });
+    expect([wrongMethod.status, wrongMethod.headers.get("Allow")]).toEqual([405, "GET"]);
+  });
+});

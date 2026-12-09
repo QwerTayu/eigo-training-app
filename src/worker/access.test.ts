@@ -1,0 +1,90 @@
+// 本番の入口を workerd で動かし、Access の JWT がなければ /api に届かないことを確かめる。
+// 本物と違うのは、Access の公開鍵を testing/access.ts が答えることと、vars だけ。
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import type { TestHarness } from "wrangler";
+import { FakeAccess, makeSigningKey, signedWithPublicKey, unsigned } from "./testing/access.ts";
+import { startApp } from "./testing/local.ts";
+
+const ORIGIN = "https://eigo.example.com";
+const access = new FakeAccess();
+let restore: () => void;
+let app: TestHarness;
+
+beforeAll(async () => {
+  restore = access.install();
+  app = await startApp({ vars: { ACCESS_TEAM_DOMAIN: access.teamDomain, ACCESS_AUD: access.audience } });
+}, 60_000);
+afterAll(async () => {
+  await app.close();
+  restore();
+});
+
+function send(path: string, token: string | null, init: { method?: string; body?: unknown; on?: TestHarness } = {}) {
+  const { method = "GET", body, on = app } = init;
+  return on.getWorker().fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: { Origin: ORIGIN, ...(token === null ? {} : { "Cf-Access-Jwt-Assertion": token }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function expectSignIn(response: Response) {
+  expect([response.status, await response.json()]).toEqual([401, { reason: "signIn" }]);
+}
+
+describe("本番の入口", () => {
+  test("Access が出した JWT があれば、今日の画面を返す", async () => {
+    const response = await send("/api/today", await access.token());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ minutes: 0, goal: 20 });
+  });
+
+  test("JWT がなければ、どの経路も 401 で、記録もメニューも変わらない", async () => {
+    await expectSignIn(await send("/api/today", null));
+    await expectSignIn(await send("/api/nothing", null));
+    await expectSignIn(await send("/api/log", null, { method: "POST", body: { itemId: "shadowing", amount: 10 } }));
+    await expectSignIn(await send("/api/menu", null, { method: "PUT", body: [] }));
+    expect(await (await send("/api/today", await access.token())).json()).toMatchObject({ minutes: 0 });
+  });
+
+  test("宛先・出どころ・期限・署名のどれかが違う JWT は 401", async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const good = await access.token();
+    const wrong = [
+      await access.token({ claims: { aud: ["f".repeat(64)] } }),
+      await access.token({ claims: { iss: "https://other-team.cloudflareaccess.com" } }),
+      await access.token({ claims: { exp: now - 60 } }),
+      await access.token({ claims: { exp: undefined } }),
+      await access.token({ key: makeSigningKey("current") }),
+      await access.token({ alg: "RS512" }),
+      unsigned(good),
+      signedWithPublicKey(good, access.key),
+      "not-a-jwt",
+    ];
+    for (const token of wrong) await expectSignIn(await send("/api/today", token));
+  });
+
+  test("公開鍵を取れなければ、通さずに 503", async () => {
+    // 公開鍵を覚えていない、新しい Worker で確かめる。
+    const fresh = await startApp({ vars: { ACCESS_TEAM_DOMAIN: access.teamDomain, ACCESS_AUD: access.audience } });
+    access.broken = () => new Response("", { status: 500 });
+    try {
+      const response = await send("/api/today", await access.token(), { on: fresh });
+      expect([response.status, await response.json()]).toEqual([503, { reason: "unavailable" }]);
+    } finally {
+      access.broken = null;
+      await fresh.close();
+    }
+  }, 60_000);
+
+  test("wrangler.example.jsonc の例の値のままなら、確かめる前に 500 の misconfigured", async () => {
+    const asShipped = await startApp();
+    try {
+      const response = await send("/api/today", await access.token(), { on: asShipped });
+      expect(response.status).toBe(500);
+      expect(await response.json()).toMatchObject({ reason: "misconfigured" });
+    } finally {
+      await asShipped.close();
+    }
+  }, 60_000);
+});
