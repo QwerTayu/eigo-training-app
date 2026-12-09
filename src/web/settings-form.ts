@@ -1,0 +1,136 @@
+// 設定の画面で書きかけのものと、帳面に送る形をつなぐ。送る前に確かめるのは domain の parse で、ここは入力欄に出す一言を決める。
+import { type Activity, itemFor, MAX_AMOUNT, type Menu, parseMenu } from "../domain/menu.ts";
+import type { Topic } from "../domain/settings.ts";
+
+/** 行ごとの、直すところ。行の名前（お題と練習は id）から、入力欄ごとの一言を引く。 */
+export type RowProblems<Field extends string> = ReadonlyMap<string, Partial<Record<Field, string>>>;
+
+/**
+ * 新しいお題と練習の id。前に消したお題や練習と同じ id にすると、前の録音や記録がそちらに付くので、乱数で作る。
+ * 画面には出さず、変えさせない。
+ */
+export function newId(prefix: "topic" | "item"): string {
+  return `${prefix}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+}
+
+/** `index` の行を 1 つ上（-1）か下（1）に動かす。端では動かさない。 */
+export function move<T>(list: readonly T[], index: number, by: -1 | 1): T[] {
+  const next = [...list];
+  const to = index + by;
+  if (to < 0 || to >= list.length) return next;
+  const [row] = next.splice(index, 1);
+  if (row !== undefined) next.splice(to, 0, row);
+  return next;
+}
+
+export function topicProblems(topics: readonly Topic[]): RowProblems<"title"> {
+  return new Map(topics.flatMap(({ id, title }) => (title.trim() === "" ? [[id, { title: "名前を書く" }]] : [])));
+}
+
+/** 場面は id を持たないので、行の名前は並びの番号。 */
+export function sceneProblems(scenes: readonly string[]): RowProblems<"text"> {
+  const seen = new Set<string>();
+  const problems = new Map<string, { text: string }>();
+  scenes.forEach((text, i) => {
+    const name = text.trim();
+    if (name === "") problems.set(String(i), { text: "場面を書く" });
+    else if (seen.has(name)) problems.set(String(i), { text: "同じ場面が、上にもある" });
+    seen.add(name);
+  });
+  return problems;
+}
+
+/** 書きかけのメニューの練習。数は入力欄の文字のまま持ち、送るときに確かめる。 */
+export interface ItemDraft {
+  readonly id: string;
+  readonly label: string;
+  readonly cadence: "daily" | "weekly";
+  readonly min: string;
+  /** 毎日の練習では、空なら上はない。 */
+  readonly max: string;
+  readonly optional: boolean;
+}
+
+/** 書きかけのメニュー。画面との結び付けは練習の外に、画面ごとに 1 つ持つ。1 つの画面が 2 つの練習に結び付くことはない。 */
+export interface MenuDraft {
+  readonly items: readonly ItemDraft[];
+  readonly links: Readonly<Record<Activity, string | null>>;
+}
+
+export function menuDraft(menu: Menu): MenuDraft {
+  return {
+    items: menu.map(({ id, label, cadence, target, optional }) => ({
+      id,
+      label,
+      cadence,
+      min: String(target.min),
+      max: target.max === undefined ? "" : String(target.max),
+      optional,
+    })),
+    links: { cards: itemFor(menu, "cards")?.id ?? null, recording: itemFor(menu, "recording")?.id ?? null },
+  };
+}
+
+export const newItem = (): ItemDraft => ({ id: newId("item"), label: "", cadence: "daily", min: "10", max: "", optional: false });
+
+/** 数え方を変える。毎週にするときは、空の上の回数を下と同じにし、画面との結び付けを外す。 */
+export function setCadence(draft: MenuDraft, id: string, cadence: ItemDraft["cadence"]): MenuDraft {
+  return {
+    items: draft.items.map((item) =>
+      item.id === id ? { ...item, cadence, max: cadence === "weekly" && item.max.trim() === "" ? item.min : item.max } : item,
+    ),
+    links: cadence === "weekly" ? unlink(draft.links, id) : draft.links,
+  };
+}
+
+/** 画面を練習に結び付ける。その練習がほかの画面と結び付いていれば、そちらは外す。練習 1 つに画面は 1 つまで。 */
+export function link(draft: MenuDraft, activity: Activity, id: string | null): MenuDraft {
+  return { ...draft, links: { ...(id === null ? draft.links : unlink(draft.links, id)), [activity]: id } };
+}
+
+/** 練習を消す。その練習に結び付いていた画面は、どの練習とも結び付かなくなる。 */
+export function removeItem(draft: MenuDraft, id: string): MenuDraft {
+  return { items: draft.items.filter((item) => item.id !== id), links: unlink(draft.links, id) };
+}
+
+function unlink(links: MenuDraft["links"], id: string): MenuDraft["links"] {
+  return { cards: links.cards === id ? null : links.cards, recording: links.recording === id ? null : links.recording };
+}
+
+/** 書きかけのメニューを、帳面に送るメニューにする。形が違えば InvalidInput。 */
+export function menuOf({ items, links }: MenuDraft): Menu {
+  const linked = new Map(Object.entries(links).flatMap(([activity, id]) => (id === null ? [] : [[id, activity]])));
+  return parseMenu(
+    items.map(({ id, label, cadence, min, max, optional }) => {
+      const daily = cadence === "daily";
+      const most = daily && max.trim() === "" ? {} : { max: whole(max) };
+      const activity = daily && linked.has(id) ? { activity: linked.get(id) } : {};
+      return { id, label, cadence, target: { kind: daily ? "minutes" : "times", min: whole(min), ...most }, optional, ...activity };
+    }),
+  );
+}
+
+export function menuProblems({ items }: MenuDraft): RowProblems<"label" | "min" | "max"> {
+  const problems = new Map<string, Partial<Record<"label" | "min" | "max", string>>>();
+  for (const { id, label, cadence, min, max } of items) {
+    const found: Partial<Record<"label" | "min" | "max", string>> = {};
+    if (label.trim() === "") found.label = "名前を書く";
+    const least = whole(min);
+    const leastOk = least !== null && least >= 1 && least <= MAX_AMOUNT;
+    if (!leastOk) found.min = `1 から ${MAX_AMOUNT} までの数を書く`;
+    if (cadence === "weekly" && max.trim() === "") found.max = "毎週の練習は、上の回数も書く";
+    else if (max.trim() !== "") {
+      const floor = leastOk ? least : 1;
+      const most = whole(max);
+      if (most === null || most < floor || most > MAX_AMOUNT) found.max = `${floor} から ${MAX_AMOUNT} までの数を書く`;
+    }
+    if (Object.keys(found).length > 0) problems.set(id, found);
+  }
+  return problems;
+}
+
+/** 入力欄の文字を整数にする。全角の数字も読む。数でなければ null。 */
+function whole(text: string): number | null {
+  const digits = text.normalize("NFKC").trim();
+  return /^\d{1,4}$/.test(digits) ? Number(digits) : null;
+}
