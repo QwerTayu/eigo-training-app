@@ -30,13 +30,13 @@ describe("range", () => {
 
 describe("dailyNote", () => {
   test("まだ・途中・済みで言い方が変わる", () => {
-    expect(dailyNote({ item: shadowing, minutes: 0, met: false, lastEntryId: null })).toBe("10 分");
-    expect(dailyNote({ item: shadowing, minutes: 4, met: false, lastEntryId: 1 })).toBe("いま 4 / 10 分");
-    expect(dailyNote({ item: shadowing, minutes: 15, met: true, lastEntryId: 2 })).toBe("15 分 済み");
+    expect(dailyNote({ item: shadowing, minutes: 0, met: false, lastEntry: null })).toBe("10 分");
+    expect(dailyNote({ item: shadowing, minutes: 4, met: false, lastEntry: { id: 1, amount: 4 } })).toBe("いま 4 / 10 分");
+    expect(dailyNote({ item: shadowing, minutes: 15, met: true, lastEntry: { id: 2, amount: 15 } })).toBe("15 分 済み");
   });
 
   test("任意の練習は、まだのときにそう書く", () => {
     const optional: DailyItem = { ...shadowing, optional: true, target: { kind: "minutes", min: 5, max: 30 } };
-    expect(dailyNote({ item: optional, minutes: 0, met: false, lastEntryId: null })).toBe("任意、5〜30 分");
+    expect(dailyNote({ item: optional, minutes: 0, met: false, lastEntry: null })).toBe("任意、5〜30 分");
   });
 });

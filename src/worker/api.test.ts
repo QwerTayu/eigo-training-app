@@ -118,7 +118,7 @@ describe("POST /api/log/undo", () => {
 
   test("今日のその練習の最後の記録を消す。送り直しても、2 件目は消えない", async () => {
     await log("shadowing", 10);
-    const last = (await log("shadowing", 5)).daily[0]?.lastEntryId ?? null;
+    const last = (await log("shadowing", 5)).daily[0]?.lastEntry?.id ?? null;
 
     const undone = await view(await undo(last));
     expect(minutesOf(undone).shadowing).toBe(10);
@@ -126,7 +126,7 @@ describe("POST /api/log/undo", () => {
   });
 
   test("最後でない記録と、昨日の記録は 409 で断る", async () => {
-    const first = (await log("shadowing", 10)).daily[0]?.lastEntryId ?? null;
+    const first = (await log("shadowing", 10)).daily[0]?.lastEntry?.id ?? null;
     await log("shadowing", 5);
     const response = await undo(first);
     expect([response.status, await response.json()]).toEqual([409, { reason: "notUndoable" }]);
@@ -200,7 +200,7 @@ describe("教材", () => {
 
   test("取り消した記録の教材は消える。メニューから消した練習の名前は null", async () => {
     const logged = await view(await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/a" } }));
-    const entryId = logged.daily[0]?.lastEntryId ?? null;
+    const entryId = logged.daily[0]?.lastEntry?.id ?? null;
     await log({ itemId: "talk", amount: 1, source: { url: "https://example.com/b" } });
     await view(await send("/api/log/undo", { method: "POST", body: { entryId } }));
     await send("/api/menu", { method: "PUT", body: [{ id: "reading", label: "音読", cadence: "daily", target: { kind: "minutes", min: 15 } }] });

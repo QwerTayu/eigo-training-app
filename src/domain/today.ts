@@ -10,13 +10,15 @@ export interface LogEntry {
   readonly amount: number;
 }
 
+/** 今日のこの練習の、最後の記録。取り消せるのはこれだけ。 */
+export type LastEntry = Pick<LogEntry, "id" | "amount">;
+
 export interface DailyProgress {
   readonly item: DailyItem;
   /** 今日の分数。 */
   readonly minutes: number;
   readonly met: boolean;
-  /** 今日のこの練習の、最後の記録。取り消せるのはこれだけ。 */
-  readonly lastEntryId: number | null;
+  readonly lastEntry: LastEntry | null;
 }
 
 export interface WeeklyProgress {
@@ -24,7 +26,8 @@ export interface WeeklyProgress {
   /** 今週（月曜から）の回数。 */
   readonly count: number;
   readonly met: boolean;
-  readonly lastEntryId: number | null;
+  /** 今週でなく、今日の記録から選ぶ。 */
+  readonly lastEntry: LastEntry | null;
 }
 
 /** 今日の画面に出すもの全部。 */
@@ -73,8 +76,11 @@ export function todayView(input: {
   const ofToday = thisWeek.filter(({ day }) => day === today);
   const sum = (entries: readonly LogEntry[], itemId: string, unit: LogEntry["unit"]) =>
     entries.reduce((total, entry) => (entry.itemId === itemId && entry.unit === unit ? total + entry.amount : total), 0);
-  const lastEntryId = (itemId: string) =>
-    ofToday.reduce<number | null>((last, entry) => (entry.itemId === itemId && entry.id > (last ?? 0) ? entry.id : last), null);
+  const lastEntry = (itemId: string): LastEntry | null =>
+    ofToday.reduce<LastEntry | null>(
+      (last, { id, itemId: of, amount }) => (of === itemId && id > (last?.id ?? 0) ? { id, amount } : last),
+      null,
+    );
 
   return {
     today,
@@ -85,13 +91,13 @@ export function todayView(input: {
       .filter((item): item is DailyItem => item.cadence === "daily")
       .map((item) => {
         const minutes = sum(ofToday, item.id, "minutes");
-        return { item, minutes, met: minutes >= item.target.min, lastEntryId: lastEntryId(item.id) };
+        return { item, minutes, met: minutes >= item.target.min, lastEntry: lastEntry(item.id) };
       }),
     weekly: menu
       .filter((item): item is WeeklyItem => item.cadence === "weekly")
       .map((item) => {
         const count = sum(thisWeek, item.id, "times");
-        return { item, count, met: count >= item.target.min, lastEntryId: lastEntryId(item.id) };
+        return { item, count, met: count >= item.target.min, lastEntry: lastEntry(item.id) };
       }),
   };
 }

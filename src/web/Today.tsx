@@ -66,7 +66,7 @@ export function Today() {
       () => logPractice(item.id, amount),
       (view) => ({
         text: `${item.label} ${amount} ${unitOf(item)}を記録した`,
-        undo: [...view.daily, ...view.weekly].find((progress) => progress.item.id === item.id)?.lastEntryId ?? null,
+        undo: [...view.daily, ...view.weekly].find((progress) => progress.item.id === item.id)?.lastEntry?.id ?? null,
       }),
     );
   };

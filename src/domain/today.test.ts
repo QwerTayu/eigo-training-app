@@ -53,7 +53,7 @@ describe("todayView", () => {
   test("何も記録していなければ、メニューの順に 0 が並ぶ", () => {
     const empty = view([]);
     expect(empty).toMatchObject({ today: "2026-12-09", minutes: 0, goal: 20, streak: 0 });
-    expect(empty.daily.map(({ item, minutes, met, lastEntryId }) => [item.id, minutes, met, lastEntryId])).toEqual([
+    expect(empty.daily.map(({ item, minutes, met, lastEntry }) => [item.id, minutes, met, lastEntry])).toEqual([
       ["shadowing", 0, false, null],
       ["ja-to-en", 0, false, null],
       ["record-review", 0, false, null],
@@ -90,13 +90,14 @@ describe("todayView", () => {
     expect(week.minutes).toBe(0);
   });
 
-  test("取り消せるのは、今日のその練習の最後の記録", () => {
+  test("取り消せるのは、今日のその練習の最後の記録。その量も返す", () => {
     const yesterday = entry("2026-12-08", "talk", "times", 1);
     const first = entry("2026-12-09", "shadowing", "minutes", 10);
     const last = entry("2026-12-09", "shadowing", "minutes", 5);
     const latest = view([yesterday, first, last]);
-    expect(latest.daily[0]?.lastEntryId).toBe(last.id);
-    expect(latest.weekly[0]?.lastEntryId).toBeNull();
+    expect(latest.daily[0]?.lastEntry).toEqual({ id: last.id, amount: 5 });
+    expect(latest.daily[1]?.lastEntry).toBeNull();
+    expect(latest.weekly[0]?.lastEntry).toBeNull();
   });
 
   test("続いた日数は、分を記録した日から数える", () => {
