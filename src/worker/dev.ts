@@ -5,6 +5,7 @@ import { type Admit, createApp, refuse } from "./app.ts";
 import { readClaudeModel, readQwenConfig } from "./config.ts";
 import { claude, type Llm, qwen, type Send } from "./llm.ts";
 import { Notebook as DeployedNotebook } from "./notebook.ts";
+import { type RunWhisper, type Transcriber, whisper } from "./transcriber.ts";
 
 const LOOPBACK_NAMES = new Set(["localhost", "127.0.0.1"]);
 const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1"]);
@@ -29,10 +30,11 @@ const admitLocal: Admit = async ({ url, headers }) => {
 const send: Send = (url, init) => fetch(url, init);
 
 /**
- * 手元の帳面。`npm run fake-llm` の偽の LLM に送れるようにする。
+ * 手元の帳面。`npm run fake-llm` の偽の LLM と偽の whisper に送れるようにする。
  * - vars の ANTHROPIC_BASE_URL が手元の http の URL なら、Claude への頼みをそこに送る。鍵は送らない。
  * - QWEN_URL が手元の URL なら、MESH を通さずに直に送る（手元では VPC のバインディングが動かない）。
- * どちらでもなければ、本番と同じにつなぐ。
+ * - WHISPER_URL が手元の URL なら、録音の文字起こしを、その `/whisper` に送る（手元では AI のバインディングが動かない）。
+ * どれでもなければ、本番と同じにつなぐ。
  */
 export class Notebook extends DeployedNotebook {
   protected override llmFor(provider: ProviderName): Llm {
@@ -42,6 +44,20 @@ export class Notebook extends DeployedNotebook {
     if (provider === "qwen" && loopbackOrigin(env.QWEN_URL)) return qwen(readQwenConfig(env), send);
     return super.llmFor(provider);
   }
+
+  protected override transcriber(): Transcriber {
+    const fake = loopbackOrigin(this.env.WHISPER_URL);
+    return fake ? whisper(overHttp(`${fake}/whisper`)) : super.transcriber();
+  }
+}
+
+/** whisper に渡すものを JSON で POST し、答えの JSON を返す。Workers AI のバインディングの代わり。 */
+function overHttp(url: string): RunWhisper {
+  return async (input) => {
+    const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.json();
+  };
 }
 
 /** 手元の http の URL なら、その origin。 */

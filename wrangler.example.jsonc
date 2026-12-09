@@ -39,6 +39,10 @@
   // Qwen に届く道。Cloudflare Mesh の網に、Worker から HTTP で入る。手元では動かない（npm run dev は --local で外す）。
   "vpc_networks": [{ "binding": "MESH", "network_id": "cf1:network", "remote": true }],
 
+  // 録音を文字にする Workers AI（whisper-large-v3-turbo）。録音の長さの分だけ、Workers AI の使った量に数えられる。
+  // 手元では動かない（npm run dev は --local で外し、偽の whisper に送る）。
+  "ai": { "binding": "AI", "remote": true },
+
   // メニューと記録を持つ帳面。全部で 1 つだけ。
   "durable_objects": { "bindings": [{ "name": "NOTEBOOK", "class_name": "Notebook" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Notebook"] }]

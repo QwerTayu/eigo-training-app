@@ -3,18 +3,23 @@ import { type Day, dayAt } from "../domain/day.ts";
 import type { JobId } from "../domain/jobs.ts";
 import { ITEM_ID, MAX_AMOUNT, parseMenu } from "../domain/menu.ts";
 import { InvalidInput, readInteger, readMatching, readRecord } from "../domain/parse.ts";
+import { MAX_RECORDING_MS, MIN_RECORDING_MS, type RecordingId } from "../domain/recordings.ts";
 import { parseSettings } from "../domain/settings.ts";
+import { durationMs, parseWav, SAMPLE_RATE } from "../domain/wav.ts";
 import { ConfigError, readConfig } from "./config.ts";
 import type { LlmEnv } from "./llm.ts";
-import type { JobOutcome, Notebook, Outcome } from "./notebook.ts";
+import type { JobOutcome, Notebook, Outcome, RecordingOutcome } from "./notebook.ts";
+import type { TranscriberEnv } from "./transcriber.ts";
 
-export interface Env extends LlmEnv {
+export interface Env extends LlmEnv, TranscriberEnv {
   /** wrangler.jsonc の vars。 */
   readonly TIME_ZONE?: unknown;
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
   /** 手元の入口（dev.ts）だけが読む。Claude への頼みを、手元の偽の LLM に送る。 */
   readonly ANTHROPIC_BASE_URL?: unknown;
+  /** 手元の入口（dev.ts）だけが読む。録音の文字起こしを、手元の偽の whisper に送る。 */
+  readonly WHISPER_URL?: unknown;
   readonly NOTEBOOK: DurableObjectNamespace<Notebook>;
 }
 
@@ -32,6 +37,8 @@ const STATUS = {
   badRequest: 400,
   /** メニューにない練習。 */
   unknownItem: 400,
+  /** 設定にない録音のお題。 */
+  unknownTopic: 400,
   /** 今日のその練習の、最後の記録ではない。 */
   notUndoable: 409,
   misconfigured: 500,
@@ -102,6 +109,31 @@ const ROUTES: readonly Route[] = [
       return job ? Response.json(job) : refuse("notFound");
     },
   }),
+  route("/api/recordings", {
+    GET: async ({ notebook }) => Response.json(await notebook.recordings()),
+    POST: async ({ request, notebook, today }) => {
+      const topic = readMatching(new URL(request.url).searchParams.get("topic"), "topic", ITEM_ID, "a topic id");
+      const audio = await readAudio(request);
+      const length = durationMs(parseWav(audio));
+      if (length < MIN_RECORDING_MS || length > MAX_RECORDING_MS + RECORDING_SLACK_MS) {
+        throw new InvalidInput(`Keep the recording between ${MIN_RECORDING_MS / 1000} and ${MAX_RECORDING_MS / 1000} seconds`);
+      }
+      return answerRecording(await notebook.addRecording(today, topic, audio, length, Date.now()));
+    },
+  }),
+  route("/api/recordings/:id(\\d{1,15})", {
+    GET: async ({ notebook, params }) => {
+      const view = await notebook.recording(Number(params.id) as RecordingId);
+      return view ? Response.json(view) : refuse("notFound");
+    },
+  }),
+  route("/api/recordings/:id(\\d{1,15})/retry", {
+    POST: async ({ notebook, params }) => {
+      const view = await notebook.retryRecording(Number(params.id) as RecordingId, Date.now());
+      return view ? Response.json(view, { status: 202 }) : refuse("notFound");
+    },
+  }),
+  route("/api/history", { GET: async ({ notebook, today }) => Response.json(await notebook.history(today)) }),
   route("/api/settings", {
     GET: async ({ notebook }) => Response.json(await notebook.settings()),
     PUT: async ({ request, notebook }) => Response.json(await notebook.replaceSettings(parseSettings(await readBody(request)))),
@@ -110,6 +142,10 @@ const ROUTES: readonly Route[] = [
 
 /** メニューを入れ替えても収まる大きさ。 */
 const MAX_BODY = 64 * 1024;
+/** 画面は MAX_RECORDING_MS で止めるが、止めるまでに少し延びることがある。 */
+const RECORDING_SLACK_MS = 1000;
+/** 録音の WAV の大きさの上限。見出しと、MAX_RECORDING_MS に RECORDING_SLACK_MS を足した長さの音。 */
+const MAX_AUDIO = 44 + ((MAX_RECORDING_MS + RECORDING_SLACK_MS) / 1000) * SAMPLE_RATE * 2 + 1024;
 
 /** `/api` の入口。`admit` が通さないリクエストには、設定も帳面も触らせない。 */
 export function createApp(admit: Admit): ExportedHandler<Env> {
@@ -157,8 +193,34 @@ async function readBody(request: Request): Promise<unknown> {
   }
 }
 
+/** 録音の本文（audio/wav）を、MAX_AUDIO までだけ読む。 */
+async function readAudio(request: Request): Promise<Uint8Array> {
+  if (request.headers.get("Content-Type") !== "audio/wav") throw new InvalidInput("Send the recording as audio/wav");
+  const tooLarge = () => new InvalidInput(`Keep the recording under ${MAX_AUDIO} bytes`);
+  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_AUDIO) throw tooLarge();
+  const parts: Uint8Array[] = [];
+  let length = 0;
+  const reader = request.body?.getReader();
+  for (let read = await reader?.read(); read && !read.done; read = await reader?.read()) {
+    length += read.value.length;
+    if (length > MAX_AUDIO) {
+      await reader?.cancel();
+      throw tooLarge();
+    }
+    parts.push(read.value);
+  }
+  const audio = new Uint8Array(length);
+  parts.reduce((at, part) => (audio.set(part, at), at + part.length), 0);
+  return audio;
+}
+
 function answer(outcome: Outcome): Response {
   return "view" in outcome ? Response.json(outcome.view) : refuse(outcome.refused);
+}
+
+/** 録音は、文字にする仕事を並べたところで 202 で返す。 */
+function answerRecording(outcome: RecordingOutcome): Response {
+  return "view" in outcome ? Response.json(outcome.view, { status: 202 }) : refuse(outcome.refused);
 }
 
 /** 並べた仕事は 202 で返す。終わるのを待たない。 */

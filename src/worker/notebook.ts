@@ -12,23 +12,55 @@ import {
   review,
   todayQueue,
 } from "../domain/cards.ts";
-import { type Day, weekStart } from "../domain/day.ts";
-import { advance, isKind, isStale, type Job, type JobError, type JobEvent, type JobId, type JobOf, nextWake } from "../domain/jobs.ts";
+import { addDays, type Day, weekStart } from "../domain/day.ts";
+import {
+  advance,
+  isKind,
+  isStale,
+  type Job,
+  type JobError,
+  type JobEvent,
+  type JobId,
+  type JobKind,
+  type JobOf,
+  nextWake,
+} from "../domain/jobs.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
+import {
+  type Feedback,
+  HISTORY_DAYS,
+  type HistoryView,
+  historyView,
+  measureSpeech,
+  mistakesOf,
+  type Recording,
+  type RecordingId,
+  type RecordingMode,
+  type RecordingsView,
+  type RecordingView,
+  type SpeechNumbers,
+  summaryOf,
+} from "../domain/recordings.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
+import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
 import { cardRequest, parseCardDrafts } from "./card-writer.ts";
+import { correctionRequest, parseFeedback } from "./coach.ts";
 import { ConfigError } from "./config.ts";
 import { JobFailure } from "./job-failure.ts";
 import { connect, type Llm } from "./llm.ts";
+import { connectTranscriber, type Transcriber } from "./transcriber.ts";
 
 /** 記録を変えたときの答え。断ったときは、わけだけを返す。 */
 export type Outcome = { readonly view: TodayView } | { readonly refused: "unknownItem" | "notUndoable" };
 
 /** 文を作る仕事を頼んだときの答え。LLM の設定が足りなければ、並べずに断る。 */
 export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigured"; readonly problem: string };
+
+/** 録音を置いたときの答え。設定にないお題なら断る。 */
+export type RecordingOutcome = { readonly view: RecordingView } | { readonly refused: "unknownTopic" };
 
 type LogRow = { id: number; day: string; item_id: string; unit: string; amount: number };
 
@@ -43,6 +75,20 @@ type CardRow = {
   reviewed_on: string | null;
   reviewed_at: number | null;
   introduced_on: string | null;
+};
+
+type RecordingRow = {
+  id: number;
+  day: string;
+  created_at: number;
+  topic_id: string;
+  topic_title: string;
+  mode: string;
+  duration_ms: number;
+  transcript: string | null;
+  numbers: string | null;
+  feedback: string | null;
+  job_id: number | null;
 };
 
 type JobRow = {
@@ -64,6 +110,12 @@ const CARD_COLUMNS = `c.id, c.scene, c.ja, c.en, c.created_at, r.box, r.due, r.r
 
 /** LLM に見せる、もう帳面にある英文の数。同じ文を作らないように頼む。 */
 const AVOID_RECENT = 60;
+
+const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, duration_ms, transcript, numbers, feedback, job_id";
+/** 録音の画面に並べる、新しい録音の数。 */
+const RECENT_RECORDINGS = 5;
+/** 音を帳面に置くときの 1 行の大きさ。SQLite の 1 行の上限（2 MB）より小さくする。 */
+const AUDIO_PIECE_BYTES = 1024 * 1024;
 
 /**
  * メニュー・記録・カード・仕事・設定を持つ、ただ 1 つの帳面。名前は `me` だけを使う。
@@ -121,6 +173,28 @@ export class Notebook extends DurableObject<Env> {
       created_at INTEGER NOT NULL,
       started_at INTEGER,
       finished_at INTEGER
+    )`);
+    // 録音。words は文字にした語と時刻、numbers・feedback は SpeechNumbers・Feedback の JSON。job_id はいちばん新しい仕事。
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS recordings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      day TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      topic_id TEXT NOT NULL,
+      topic_title TEXT NOT NULL,
+      mode TEXT NOT NULL CHECK (mode IN ('measured', 'practice')),
+      duration_ms INTEGER NOT NULL,
+      transcript TEXT,
+      words TEXT,
+      numbers TEXT,
+      feedback TEXT,
+      job_id INTEGER
+    )`);
+    // 文字にするまでの音（WAV）。AUDIO_PIECE_BYTES ごとに切って置き、文字にできたら消す。
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS recording_audio (
+      recording_id INTEGER NOT NULL REFERENCES recordings (id),
+      seq INTEGER NOT NULL,
+      data BLOB NOT NULL,
+      PRIMARY KEY (recording_id, seq)
     )`);
     this.#sql.exec("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)");
     this.#sql.exec("INSERT OR IGNORE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(DEFAULT_SETTINGS));
@@ -260,6 +334,108 @@ export class Notebook extends DurableObject<Env> {
     return settings;
   }
 
+  recordings(): RecordingsView {
+    const rows = this.#sql
+      .exec<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings ORDER BY id DESC LIMIT ?`, RECENT_RECORDINGS)
+      .toArray();
+    return {
+      topics: this.settings().topics,
+      recent: rows.map((row) => summaryOf(toRecording(row), row.job_id === null ? null : this.job(row.job_id as JobId))),
+      logTo: itemFor(this.menu(), "recording")?.id ?? null,
+    };
+  }
+
+  /**
+   * 録音（WAV）を帳面に置き、文字にする仕事を並べて、すぐ返す。測る録音か練習かは、今の設定のお題で決まる。
+   * `audio` は入口で確かめた WAV で、`durationMs` はその長さ。
+   */
+  async addRecording(today: Day, topicId: string, audio: Uint8Array, durationMs: number, now: number): Promise<RecordingOutcome> {
+    this.#reconcile(now);
+    const topic = this.settings().topics.find(({ id }) => id === topicId);
+    if (!topic) return { refused: "unknownTopic" };
+    const mode: RecordingMode = topic.measured ? "measured" : "practice";
+    const id = this.ctx.storage.transactionSync(() => {
+      const [row] = this.#sql
+        .exec<{ id: number }>(
+          "INSERT INTO recordings (day, created_at, topic_id, topic_title, mode, duration_ms) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+          today,
+          now,
+          topic.id,
+          topic.title,
+          mode,
+          durationMs,
+        )
+        .toArray();
+      const recordingId = (row ?? expectRow()).id as RecordingId;
+      for (let seq = 0; seq * AUDIO_PIECE_BYTES < audio.length; seq++) {
+        const piece = audio.slice(seq * AUDIO_PIECE_BYTES, (seq + 1) * AUDIO_PIECE_BYTES);
+        this.#sql.exec("INSERT INTO recording_audio (recording_id, seq, data) VALUES (?, ?, ?)", recordingId, seq, piece.buffer);
+      }
+      this.#enqueueFor(recordingId, "transcribeRecording", "workersAi", now);
+      return recordingId;
+    });
+    await this.#wake();
+    return { view: this.recording(id) ?? expectRow() };
+  }
+
+  /** 録音 1 回と、その仕事。同じお題の前の録音と比べた値も付ける。ない録音には null。 */
+  recording(id: RecordingId): RecordingView | null {
+    const [row] = this.#sql.exec<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE id = ?`, id).toArray();
+    if (!row) return null;
+    const recording = toRecording(row);
+    const earlier = this.#sql
+      .exec<RecordingRow>(
+        `SELECT ${RECORDING_COLUMNS} FROM recordings WHERE topic_id = ? AND mode = ? AND id < ? ORDER BY id`,
+        row.topic_id,
+        row.mode,
+        id,
+      )
+      .toArray()
+      .map(toRecording);
+    const previous = earlier.findLast(({ speech }) => speech !== null);
+    return {
+      recording,
+      job: row.job_id === null ? null : this.job(row.job_id as JobId),
+      ordinal: recording.mode === "measured" ? earlier.length + 1 : null,
+      previous: previous?.speech ? { numbers: previous.speech.numbers, mistakes: mistakesOf(previous) } : null,
+    };
+  }
+
+  /**
+   * 失敗した仕事を、もう一度並べる。文字にできなかったなら文字にする仕事、添削できなかったなら今の設定の LLM で添削する仕事。
+   * 失敗していなければ何もしないので、送り直しても仕事は増えない。ない録音には null。
+   */
+  async retryRecording(id: RecordingId, now: number): Promise<RecordingView | null> {
+    this.#reconcile(now);
+    const view = this.recording(id);
+    if (view?.job?.status !== "failed") return view;
+    if (view.job.kind === "transcribeRecording") this.#enqueueFor(id, "transcribeRecording", "workersAi", now);
+    else this.#enqueueFor(id, "correctRecording", this.settings().provider, now);
+    await this.#wake();
+    return this.recording(id);
+  }
+
+  history(today: Day): HistoryView {
+    const minutes = this.#sql
+      .exec<{ day: string; minutes: number }>(
+        "SELECT day, SUM(amount) AS minutes FROM logs WHERE unit = 'minutes' AND day BETWEEN ? AND ? GROUP BY day",
+        addDays(today, 1 - HISTORY_DAYS),
+        today,
+      )
+      .toArray();
+    const measured = this.#sql
+      .exec<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE mode = 'measured' AND numbers IS NOT NULL`)
+      .toArray()
+      .map(toRecording);
+    return historyView({
+      today,
+      menu: this.menu(),
+      topics: this.settings().topics,
+      minutes: new Map(minutes.map(({ day, minutes }) => [day as Day, minutes])),
+      measured,
+    });
+  }
+
   /** 止まった仕事を片付け、並んだ仕事を 1 つ動かす。次に起きる時刻は、終わったあとの仕事の状態から決め直す。 */
   override async alarm(): Promise<void> {
     this.#reconcile(Date.now());
@@ -275,6 +451,11 @@ export class Notebook extends DurableObject<Env> {
   /** 仕事が頼む LLM。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の LLM に送る。 */
   protected llmFor(provider: ProviderName): Llm {
     return connect(provider, this.env);
+  }
+
+  /** 録音を文字にするもの。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の whisper に送る。 */
+  protected transcriber(): Transcriber {
+    return connectTranscriber(this.env);
   }
 
   /** 動かしたまま時間が過ぎた仕事を、並べ直すか失敗にする。 */
@@ -295,6 +476,10 @@ export class Notebook extends DurableObject<Env> {
     switch (job.kind) {
       case "generateCards":
         return this.#generateCards(job);
+      case "transcribeRecording":
+        return this.#transcribe(job);
+      case "correctRecording":
+        return this.#correct(job);
     }
   }
 
@@ -318,15 +503,77 @@ export class Notebook extends DurableObject<Env> {
   }
 
   /**
-   * 動かした回の仕事を終える。止まったと見て並べ直されたり失敗にされたりしていれば、何もしない。
-   * 終わりの状態と、そのときに書くもの（カード）は、1 つのトランザクションで書く。
+   * 録音を文字にして、数を数える。文字にできたら音を消し、同じトランザクションで添削する仕事を並べる。
+   * 添削は、文字にできたときの設定の LLM に頼む。
    */
-  #settle(job: JobOf<"generateCards">, decide: () => JobEvent<"generateCards">): void {
+  async #transcribe(job: JobOf<"transcribeRecording">): Promise<void> {
+    const { recordingId } = job.input;
+    try {
+      const pieces = this.#sql
+        .exec<{ data: ArrayBuffer }>("SELECT data FROM recording_audio WHERE recording_id = ? ORDER BY seq", recordingId)
+        .toArray()
+        .map(({ data }) => new Uint8Array(data));
+      const audio = new Uint8Array(pieces.reduce((length, piece) => length + piece.length, 0));
+      pieces.reduce((at, piece) => (audio.set(piece, at), at + piece.length), 0);
+      const { text, words } = await this.transcriber().transcribe(parseWav(audio));
+      const numbers: SpeechNumbers = measureSpeech(words);
+      if (numbers.words === 0) throw new JobFailure("noSpeech", "No words were recognized in the recording");
+      this.#settle(job, () => {
+        this.#sql.exec(
+          "UPDATE recordings SET transcript = ?, words = ?, numbers = ? WHERE id = ?",
+          text,
+          JSON.stringify(words),
+          JSON.stringify(numbers),
+          recordingId,
+        );
+        this.#sql.exec("DELETE FROM recording_audio WHERE recording_id = ?", recordingId);
+        this.#enqueueFor(recordingId, "correctRecording", this.settings().provider, Date.now());
+        return { type: "succeed", at: Date.now(), result: numbers };
+      });
+    } catch (error) {
+      this.#settle(job, () => ({ type: "fail", at: Date.now(), error: jobErrorOf(error) }));
+    }
+  }
+
+  async #correct(job: JobOf<"correctRecording">): Promise<void> {
+    const { recordingId } = job.input;
+    try {
+      const [row] = this.#sql
+        .exec<{ topic_title: string; transcript: string | null }>("SELECT topic_title, transcript FROM recordings WHERE id = ?", recordingId)
+        .toArray();
+      if (!row?.transcript) throw new Error(`Recording ${recordingId} has no transcript to correct`);
+      const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(correctionRequest(row.topic_title, row.transcript)));
+      this.#settle(job, () => {
+        this.#sql.exec("UPDATE recordings SET feedback = ? WHERE id = ?", JSON.stringify(feedback), recordingId);
+        return { type: "succeed", at: Date.now(), result: { mistakes: feedback.mistakes.length } };
+      });
+    } catch (error) {
+      this.#settle(job, () => ({ type: "fail", at: Date.now(), error: jobErrorOf(error) }));
+    }
+  }
+
+  /**
+   * 動かした回の仕事を終える。止まったと見て並べ直されたり失敗にされたりしていれば、何もしない。
+   * 終わりの状態と、そのときに書くもの（カード、文字にした録音、添削）は、1 つのトランザクションで書く。
+   */
+  #settle<K extends JobKind>(job: JobOf<K>, decide: () => JobEvent<K>): void {
     this.ctx.storage.transactionSync(() => {
       const current = this.job(job.id);
-      if (current?.status !== "running" || current.attempts !== job.attempts) return;
-      this.#save(advance(current, decide()));
+      if (current?.kind !== job.kind || current.status !== "running" || current.attempts !== job.attempts) return;
+      this.#save(advance(current as JobOf<K>, decide()));
     });
+  }
+
+  /** 録音の仕事を並べ、録音のいちばん新しい仕事にする。 */
+  #enqueueFor(recordingId: RecordingId, kind: "transcribeRecording" | "correctRecording", provider: string, now: number): void {
+    const [job] = this.#jobs(
+      "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES (?, 'queued', ?, ?, 0, ?) RETURNING *",
+      kind,
+      provider,
+      JSON.stringify({ recordingId }),
+      now,
+    );
+    this.#sql.exec("UPDATE recordings SET job_id = ? WHERE id = ?", (job ?? expectRow()).id, recordingId);
   }
 
   #addCards(drafts: readonly CardDraft[], jobId: JobId, now: number): GenerateCardsResult {
@@ -387,6 +634,21 @@ function toCardWithState(row: CardRow): CardWithState {
       reviewedAt: row.reviewed_at ?? 0,
       introducedOn: row.introduced_on as Day,
     },
+  };
+}
+
+/** 書くときに型の付いた値から作った行なので、そのまま型に直す。 */
+function toRecording(row: RecordingRow): Recording {
+  return {
+    id: row.id as RecordingId,
+    day: row.day as Day,
+    createdAt: row.created_at,
+    topicId: row.topic_id,
+    topicTitle: row.topic_title,
+    mode: row.mode as RecordingMode,
+    durationMs: row.duration_ms,
+    speech: row.transcript === null || row.numbers === null ? null : { transcript: row.transcript, numbers: JSON.parse(row.numbers) },
+    feedback: row.feedback === null ? null : JSON.parse(row.feedback),
   };
 }
 
