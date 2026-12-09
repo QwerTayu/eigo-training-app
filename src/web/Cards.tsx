@@ -2,8 +2,9 @@ import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { type Card, type CardId, CARDS_PER_BATCH, type CardSession, type ReviewResult } from "../domain/cards.ts";
 import { grammarOf } from "../domain/grammar.ts";
-import type { JobErrorReason } from "../domain/jobs.ts";
+import { isOpen, type JobErrorReason } from "../domain/jobs.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchCards, fetchJob, generateCards, reviewCard } from "./api.ts";
+import { CardSettings } from "./CardSettings.tsx";
 import { afterAnswer, batchText, type CardScreen, levelChangeText, screenOf } from "./card-screen.ts";
 import { CheckIcon } from "./icons.tsx";
 import { useMinutesLog, useVisible } from "./practice-time.ts";
@@ -33,6 +34,7 @@ export function Cards() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [judgeShown, setJudgeShown] = useJudgeShown();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const visible = useVisible();
   const flipButton = useRef<HTMLButtonElement>(null);
   const english = useRef<HTMLParagraphElement>(null);
@@ -40,6 +42,9 @@ export function Cards() {
   const focusNext = useRef(false);
   /** 答えの送り直しの番号。届いた答えが、いちばん新しい答えのものなら使う。 */
   const answered = useRef(0);
+  /** 今の画面の「設定」。設定を閉じたら、ここへフォーカスを戻す。 */
+  const settingsButton = useRef<HTMLButtonElement>(null);
+  const settingsWasOpen = useRef(false);
 
   const screen = load.kind === "ready" ? screenOf(load.session) : null;
   const card = screen?.kind === "card" ? screen.card : null;
@@ -77,6 +82,11 @@ export function Cards() {
     if (focusNext.current) flipButton.current?.focus({ preventScroll: true });
     focusNext.current = false;
   }, [card?.id]);
+
+  useEffect(() => {
+    if (!settingsOpen && settingsWasOpen.current) settingsButton.current?.focus({ preventScroll: true });
+    settingsWasOpen.current = settingsOpen;
+  }, [settingsOpen]);
 
   useEffect(() => {
     if (!notice) return;
@@ -120,19 +130,49 @@ export function Cards() {
     }
   };
 
+  /** まだ出していないカードを捨てて作り直し、設定を閉じて、作っている様子かカードを出す。 */
+  const replaceUnseen = async () => {
+    if (busy || load.kind !== "ready") return;
+    const { unseen } = load.session;
+    setBusy(true);
+    try {
+      const job = await generateCards(true);
+      setSettingsOpen(false);
+      setNotice([`${unseen} 枚を捨てて、作り直している`, levelChangeText(job.input)].filter(Boolean).join("。"));
+      await refresh();
+    } catch (error) {
+      setNotice(FAILURE_TEXT[failureOf(error)]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <main class="screen" aria-busy={load.kind === "loading"}>
-        {screen && (
+        {settingsOpen && load.kind === "ready" && (
+          <CardSettings
+            unseen={load.session.unseen}
+            generating={load.session.job !== null && isOpen(load.session.job)}
+            busy={busy}
+            judgeShown={judgeShown}
+            onJudgeShown={setJudgeShown}
+            onReplace={() => void replaceUnseen()}
+            onClose={() => setSettingsOpen(false)}
+            onNotice={setNotice}
+          />
+        )}
+        {!settingsOpen && screen && (
           <Screen
             screen={screen}
             flipped={card !== null && flipped === card.id}
             judgeShown={judgeShown}
             busy={busy}
-            refs={{ flipButton, english }}
+            refs={{ flipButton, english, settings: settingsButton }}
             onFlip={flip}
             onAnswer={answer}
             onGenerate={() => void generate()}
+            onSettings={() => setSettingsOpen(true)}
             onHideJudge={() => {
               setJudgeShown(false);
               english.current?.focus({ preventScroll: true });
@@ -165,14 +205,19 @@ interface ScreenProps {
   /** めくったあとに、答えのめやすを出すか。 */
   readonly judgeShown: boolean;
   readonly busy: boolean;
-  readonly refs: { readonly flipButton: Ref<HTMLButtonElement>; readonly english: Ref<HTMLParagraphElement> };
+  readonly refs: {
+    readonly flipButton: Ref<HTMLButtonElement>;
+    readonly english: Ref<HTMLParagraphElement>;
+    readonly settings: Ref<HTMLButtonElement>;
+  };
   readonly onFlip: (card: Card) => void;
   readonly onAnswer: (card: Card, result: ReviewResult) => void;
   readonly onGenerate: () => void;
+  readonly onSettings: () => void;
   readonly onHideJudge: () => void;
 }
 
-function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onGenerate, onHideJudge }: ScreenProps) {
+function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onGenerate, onSettings, onHideJudge }: ScreenProps) {
   switch (screen.kind) {
     case "card": {
       const { card, cleared, total } = screen;
@@ -196,6 +241,9 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
             <span class="count">
               {cleared} / {total}
             </span>
+            <button type="button" class="text-button settings-button" ref={refs.settings} onClick={onSettings}>
+              設定
+            </button>
           </header>
 
           <article class="flash" key={card.id}>
@@ -235,7 +283,7 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
     case "generating": {
       const { job } = screen;
       return (
-        <Status title="文を作っている">
+        <Status settings={{ ref: refs.settings, onClick: onSettings }} title="文を作っている">
           <p>
             {batchText(job.input)}
             {job.provider === "qwen" ? "数分かかることがある。" : "1 分ほどかかることがある。"}
@@ -252,7 +300,7 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
     case "failed":
       return (
         <>
-          <Status title="文を作れなかった">
+          <Status settings={{ ref: refs.settings, onClick: onSettings }} title="文を作れなかった">
             <p>{JOB_ERROR_TEXT[screen.error.reason]}</p>
             <p class="detail" lang="en">
               {screen.error.detail}
@@ -266,7 +314,7 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
     case "empty":
       return (
         <>
-          <Status title="まだカードがない">
+          <Status settings={{ ref: refs.settings, onClick: onSettings }} title="まだカードがない">
             <p>設定の場面に合わせて、日本語と英語の文を {CARDS_PER_BATCH} 組作る。1 分ほどかかることがある。</p>
           </Status>
           <button type="button" class="next stock" aria-disabled={busy} onClick={onGenerate}>
@@ -277,7 +325,7 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
     case "done":
       return (
         <>
-          <Status title="今日のカードは終わり">
+          <Status settings={{ ref: refs.settings, onClick: onSettings }} title="今日のカードは終わり">
             <p class="done-line">
               <CheckIcon />
               今日言えたカード {screen.cleared} 枚
@@ -353,10 +401,21 @@ function Judge({ onHide }: { onHide: () => void }) {
   );
 }
 
-function Status({ title, children }: { title: string; children: ComponentChildren }) {
+interface StatusProps {
+  readonly title: string;
+  readonly children: ComponentChildren;
+  readonly settings: { readonly ref: Ref<HTMLButtonElement>; readonly onClick: () => void };
+}
+
+function Status({ title, children, settings }: StatusProps) {
   return (
     <>
-      <h1>カード</h1>
+      <div class="masthead">
+        <h1>カード</h1>
+        <button type="button" class="text-button settings-button" ref={settings.ref} onClick={settings.onClick}>
+          設定
+        </button>
+      </div>
       <section class="status">
         <h2>{title}</h2>
         {children}

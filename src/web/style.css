@@ -116,6 +116,11 @@ a:focus-visible {
   color: var(--muted);
 }
 
+/* 開いたときにフォーカスを移す見出し。読み上げのために移すので、枠は出さない。 */
+h1[tabindex="-1"]:focus {
+  outline: none;
+}
+
 h1 {
   margin: 0;
   font-size: 34px;
@@ -419,6 +424,7 @@ h1 {
 
 .back {
   min-height: 44px;
+  padding: 0;
   display: flex;
   align-items: center;
   font-size: 15px;
@@ -599,6 +605,167 @@ h1 {
   font-size: 14px;
   font-weight: 700;
   color: var(--blue);
+}
+
+/* 見出しの帯の右の端に置く「設定」。文字の右の端を、画面の余白にそろえる。 */
+.settings-button {
+  flex-shrink: 0;
+  margin-right: -10px;
+  font-size: 15px;
+}
+
+.masthead .settings-button {
+  margin-top: -4px;
+}
+
+/* カードの設定。カードの画面の中に開き、変えたらすぐ帳面に書く。 */
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-group h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 選ぶもの。選んだものは、押したあとの形（厚み 1px）にし、縁を --ink にする。 */
+.choice {
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  cursor: pointer;
+}
+
+.choice:has(input:checked) {
+  --lift: 1px;
+  box-shadow: inset 0 0 0 2px var(--ink), 0 var(--lift) 0 0 var(--edge);
+}
+
+.choice:has(input:focus-visible) {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.choice-mark {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 0 0 2px var(--edge);
+  color: var(--card);
+}
+
+.choice-mark svg {
+  visibility: hidden;
+}
+
+.choice:has(input:checked) .choice-mark {
+  background: var(--ink);
+  box-shadow: none;
+}
+
+.choice:has(input:checked) .choice-mark svg {
+  visibility: visible;
+}
+
+/* iPhone の Safari が拡大しないよう、文字は 16px にする。 */
+.select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.select:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.hint {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.replace {
+  align-self: flex-start;
+}
+
+/* 捨てる前に確かめる。ブラウザの確かめる窓は使わない。赤は使わず、捨てるボタンを --ink の地にする。 */
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px 18px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+}
+
+.confirm p {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  text-wrap: pretty;
+}
+
+.confirm-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.confirm-yes {
+  background: var(--ink);
+  color: var(--card);
+}
+
+.toggle {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.toggle input {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.toggle input:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
 }
 
 .answers {

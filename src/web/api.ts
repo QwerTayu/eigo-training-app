@@ -1,6 +1,7 @@
 import type { CardId, CardSession, ReviewResult } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
+import type { Settings } from "../domain/settings.ts";
 import type { TodayView } from "../domain/today.ts";
 
 /**
@@ -33,13 +34,15 @@ export class ApiError extends Error {
 /** 送る本文。JSON にするものか、そのまま送るもの（録音の WAV）。 */
 type Body = { readonly json: unknown } | { readonly bytes: Uint8Array<ArrayBuffer>; readonly type: string };
 
+type Method = "POST" | "PUT";
+
 /** 自分の Worker の答えなので、形は T のとおりに届く。 */
-async function call<T>(path: string, write?: { readonly body: Body; readonly keepalive: boolean }): Promise<T> {
+async function call<T>(path: string, write?: { readonly body: Body; readonly keepalive: boolean; readonly method: Method }): Promise<T> {
   const init: RequestInit =
     write === undefined
       ? {}
       : {
-          method: "POST",
+          method: write.method,
           headers: { "Content-Type": "json" in write.body ? "application/json" : write.body.type },
           body: "json" in write.body ? JSON.stringify(write.body.json) : write.body.bytes,
           keepalive: write.keepalive,
@@ -59,12 +62,13 @@ async function call<T>(path: string, write?: { readonly body: Body; readonly kee
 let writes: Promise<unknown> = Promise.resolve();
 
 /** `keepalive` の書き込みは画面を離れる間際に送るので、前の書き込みを待たずにすぐ送る。 */
-function write<T>(path: string, json: unknown, { keepalive = false } = {}): Promise<T> {
-  return send<T>(path, { json }, keepalive);
+function write<T>(path: string, json: unknown, { keepalive = false, method = "POST" as Method } = {}): Promise<T> {
+  return send<T>(path, { json }, keepalive, method);
 }
 
-function send<T>(path: string, body: Body, keepalive: boolean): Promise<T> {
-  const sent = keepalive ? call<T>(path, { body, keepalive }) : writes.then(() => call<T>(path, { body, keepalive }));
+function send<T>(path: string, body: Body, keepalive: boolean, method: Method = "POST"): Promise<T> {
+  const request = { body, keepalive, method };
+  const sent = keepalive ? call<T>(path, request) : writes.then(() => call<T>(path, request));
   writes = Promise.all([writes, sent.catch(() => undefined)]);
   return sent;
 }
@@ -77,8 +81,11 @@ export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", 
 
 export const fetchCards = () => read<CardSession>("/api/cards/session");
 export const reviewCard = (cardId: CardId, result: ReviewResult) => write<CardSession>(`/api/cards/${cardId}/review`, { result });
-export const generateCards = () => write<JobOf<"generateCards">>("/api/cards/generate", {});
+/** `replaceUnseen` なら、まだ出していないカードを捨ててから作る。 */
+export const generateCards = (replaceUnseen = false) => write<JobOf<"generateCards">>("/api/cards/generate", { replaceUnseen });
 export const fetchJob = (jobId: JobId) => read<Job>(`/api/jobs/${jobId}`);
+export const fetchSettings = () => read<Settings>("/api/settings");
+export const saveSettings = (settings: Settings) => write<Settings>("/api/settings", settings, { method: "PUT" });
 /** カードの画面で練習した分を記録する。画面を閉じる間際でも届くように keepalive で送る。 */
 export const logMinutes = (itemId: string, minutes: number) => write<TodayView>("/api/log", { itemId, amount: minutes }, { keepalive: true });
 
