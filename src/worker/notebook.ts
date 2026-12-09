@@ -13,7 +13,7 @@ import {
   todayQueue,
 } from "../domain/cards.ts";
 import { type Day, weekStart } from "../domain/day.ts";
-import { advance, isStale, type Job, type JobError, type JobEvent, type JobId, type JobOf, nextWake } from "../domain/jobs.ts";
+import { advance, isKind, isStale, type Job, type JobError, type JobEvent, type JobId, type JobOf, nextWake } from "../domain/jobs.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
@@ -124,6 +124,11 @@ export class Notebook extends DurableObject<Env> {
     )`);
     this.#sql.exec("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)");
     this.#sql.exec("INSERT OR IGNORE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(DEFAULT_SETTINGS));
+    // 録音のお題は、あとから設定に足した。お題のない前の形の設定には、見本のお題を入れる。
+    this.#sql.exec(
+      "UPDATE settings SET value = json_set(value, '$.topics', json(?)) WHERE id = 1 AND json_type(value, '$.topics') IS NULL",
+      JSON.stringify(DEFAULT_SETTINGS.topics),
+    );
   }
 
   today(today: Day): TodayView {
@@ -188,7 +193,7 @@ export class Notebook extends DurableObject<Env> {
       today,
       ...todayQueue(cards, today),
       cardCount: cards.length,
-      job: this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' ORDER BY id DESC LIMIT 1")[0] ?? null,
+      job: this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' ORDER BY id DESC LIMIT 1").find(isKind("generateCards")) ?? null,
       logTo: itemFor(this.menu(), "cards")?.id ?? null,
     };
   }

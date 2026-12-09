@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import type { Card, CardId, CardSession } from "../domain/cards.ts";
 import { parseDay } from "../domain/day.ts";
-import type { Job, JobId } from "../domain/jobs.ts";
+import type { JobId, JobOf } from "../domain/jobs.ts";
 import { afterAnswer, screenOf } from "./card-screen.ts";
 
 const card = (id: number): Card => ({ id: id as CardId, scene: "店で頼む", ja: `文 ${id}`, en: `Sentence ${id}.`, createdAt: id });
@@ -15,6 +15,8 @@ const empty: CardSession = {
   job: null,
   logTo: "ja-to-en",
 };
+
+type Job = JobOf<"generateCards">;
 
 const job = (fields: Partial<Job>): Job =>
   ({

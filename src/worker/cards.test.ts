@@ -3,13 +3,15 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
 import type { CardDraft, CardSession } from "../domain/cards.ts";
-import { type Job, RUNNING_TIMEOUT_MS } from "../domain/jobs.ts";
+import { type JobOf, RUNNING_TIMEOUT_MS } from "../domain/jobs.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import type { TodayView } from "../domain/today.ts";
 import { type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
 import { example, startApp } from "./testing/local.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
+
+type CardJob = JobOf<"generateCards">;
 
 let fake: FakeLlm;
 let app: TestHarness;
@@ -47,14 +49,14 @@ async function json<T>(response: Response, status = 200): Promise<T> {
 }
 
 const session = async () => json<CardSession>(await send("/api/cards/session"));
-const enqueue = async () => json<Job>(await send("/api/cards/generate", { method: "POST", body: {} }), 202);
+const enqueue = async () => json<CardJob>(await send("/api/cards/generate", { method: "POST", body: {} }), 202);
 const answer = async (cardId: number, result: string) =>
   json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
 
 /** 仕事が status になるまで待つ。alarm は本物なので、少し待つ。 */
-async function until(id: number, done: (job: Job) => boolean): Promise<Job> {
+async function until(id: number, done: (job: CardJob) => boolean): Promise<CardJob> {
   for (let i = 0; i < 200; i++) {
-    const job = await json<Job>(await send(`/api/jobs/${id}`));
+    const job = await json<CardJob>(await send(`/api/jobs/${id}`));
     if (done(job)) return job;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
@@ -174,7 +176,7 @@ describe("文を作る仕事", () => {
     await stuck(902, 2);
     const next = await enqueue();
     expect(next.id).not.toBe(902);
-    expect(await json<Job>(await send("/api/jobs/902"))).toMatchObject({ status: "failed", error: { reason: "timedOut" } });
+    expect(await json<CardJob>(await send("/api/jobs/902"))).toMatchObject({ status: "failed", error: { reason: "timedOut" } });
     expect((await finished(next.id)).status).toBe("done");
   });
 
@@ -241,7 +243,7 @@ describe("カードに答える", () => {
 describe("/api/settings", () => {
   test("はじめは見本の場面と claude。PUT で丸ごと入れ替え、次の仕事から使う", async () => {
     expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
-    const mine = { provider: "claude", scenes: ["店で頼む", "道や交通で困る"] };
+    const mine = { provider: "claude", scenes: ["店で頼む", "道や交通で困る"], topics: [{ id: "town", title: "町の紹介", measured: true }] };
     expect(await json(await send("/api/settings", { method: "PUT", body: mine }))).toEqual(mine);
     expect(await json(await send("/api/settings"))).toEqual(mine);
     expect((await enqueue()).input.scenes).toEqual(mine.scenes);
@@ -252,5 +254,13 @@ describe("/api/settings", () => {
       expect((await send("/api/settings", { method: "PUT", body })).status).toBe(400);
     }
     expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
+  });
+
+  test("お題のない前の形の設定は、帳面が起きたときに見本のお題を足す。場面と LLM はそのまま", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    const before = { provider: "qwen", scenes: ["店で頼む"] };
+    await storage.exec("INSERT OR REPLACE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(before));
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+    expect(await json(await send("/api/settings"))).toEqual({ ...before, topics: DEFAULT_SETTINGS.topics });
   });
 });

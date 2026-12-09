@@ -29,3 +29,8 @@ export function readMatching(value: unknown, path: string, pattern: RegExp, shap
   if (typeof value !== "string" || !pattern.test(value)) throw new InvalidInput(`Write ${path} as ${shape}`);
   return value;
 }
+
+export function readBoolean(value: unknown, path: string): boolean {
+  if (typeof value !== "boolean") throw new InvalidInput(`Set ${path} to true or false`);
+  return value;
+}

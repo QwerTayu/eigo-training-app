@@ -1,5 +1,5 @@
 import type { CardId, CardSession, ReviewResult } from "../domain/cards.ts";
-import type { Job, JobId } from "../domain/jobs.ts";
+import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { TodayView } from "../domain/today.ts";
 
 /** うまくいかなかったわけ。`signIn` は Access のログインが切れたもの。`misconfigured` は LLM の設定が足りないもの。 */
@@ -65,7 +65,7 @@ export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", 
 
 export const fetchCards = () => read<CardSession>("/api/cards/session");
 export const reviewCard = (cardId: CardId, result: ReviewResult) => write<CardSession>(`/api/cards/${cardId}/review`, { result });
-export const generateCards = () => write<Job>("/api/cards/generate", {});
+export const generateCards = () => write<JobOf<"generateCards">>("/api/cards/generate", {});
 export const fetchJob = (jobId: JobId) => read<Job>(`/api/jobs/${jobId}`);
 /** カードの画面で練習した分を記録する。画面を閉じる間際でも届くように keepalive で送る。 */
 export const logMinutes = (itemId: string, minutes: number) => write<TodayView>("/api/log", { itemId, amount: minutes }, { keepalive: true });

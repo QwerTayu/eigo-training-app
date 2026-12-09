@@ -12,7 +12,8 @@
     "label": "録音して添削",
     "cadence": "daily",
     "target": { "kind": "minutes", "min": 5, "max": 30 },
-    "optional": true
+    "optional": true,
+    "activity": "recording"
   },
   { "id": "talk", "label": "英語で人と話す", "cadence": "weekly", "target": { "kind": "times", "min": 1, "max": 2 } }
 ]

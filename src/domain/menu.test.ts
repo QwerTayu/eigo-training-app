@@ -40,8 +40,9 @@ describe("parseMenu", () => {
     }
   });
 
-  test("毎日の練習は、カードの画面と結び付けられる。見本では「日本語を見て英語で言う」", () => {
+  test("毎日の練習は、カードと録音の画面と結び付けられる。見本では「日本語を見て英語で言う」と「録音して添削」", () => {
     expect(itemFor(parseMenu(sample), "cards")?.id).toBe("ja-to-en");
+    expect(itemFor(parseMenu(sample), "recording")?.id).toBe("record-review");
     expect(parseMenu([{ ...daily, activity: "cards" }])[0]).toMatchObject({ activity: "cards" });
     expect(itemFor(parseMenu([daily]), "cards")).toBeUndefined();
   });

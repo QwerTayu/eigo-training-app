@@ -1,5 +1,5 @@
 import { addDays, type Day } from "./day.ts";
-import type { Job } from "./jobs.ts";
+import type { JobOf } from "./jobs.ts";
 import { MAX_AMOUNT } from "./menu.ts";
 
 /** 帳面が付ける、カードの番号。 */
@@ -151,7 +151,7 @@ export interface CardSession extends CardQueue {
   /** 帳面にあるカードの数。 */
   readonly cardCount: number;
   /** いちばん新しい、文を作る仕事。 */
-  readonly job: Job | null;
+  readonly job: JobOf<"generateCards"> | null;
   /** カードの画面で練習した分を記録する、メニューの練習の id。結び付いた練習がなければ null。 */
   readonly logTo: string | null;
 }

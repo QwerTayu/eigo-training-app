@@ -1,4 +1,4 @@
-import { InvalidInput, readInteger, readMatching, readRecord, readText } from "./parse.ts";
+import { InvalidInput, readBoolean, readInteger, readMatching, readRecord, readText } from "./parse.ts";
 
 /** 1 日に何分か。`max` がなければ、上はない。 */
 export interface MinutesTarget {
@@ -23,8 +23,8 @@ interface ItemBase {
 }
 
 /** アプリの中の練習の画面。その画面で練習した分を、結び付けた毎日の練習に記録する。 */
-export type Activity = "cards";
-const ACTIVITIES: ReadonlySet<unknown> = new Set<Activity>(["cards"]);
+export type Activity = "cards" | "recording";
+const ACTIVITIES: ReadonlySet<unknown> = new Set<Activity>(["cards", "recording"]);
 
 /** 毎日の練習は分で、毎週の練習は回で数える。 */
 export interface DailyItem extends ItemBase {
@@ -93,11 +93,6 @@ function readItem(value: unknown, path: string): PracticeItem {
 }
 
 function readActivity(value: unknown, path: string): Activity {
-  if (!ACTIVITIES.has(value)) throw new InvalidInput(`Set ${path} to "cards"`);
+  if (!ACTIVITIES.has(value)) throw new InvalidInput(`Set ${path} to "cards" or "recording"`);
   return value as Activity;
-}
-
-function readBoolean(value: unknown, path: string): boolean {
-  if (typeof value !== "boolean") throw new InvalidInput(`Set ${path} to true or false`);
-  return value;
 }

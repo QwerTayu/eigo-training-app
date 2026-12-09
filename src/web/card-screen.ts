@@ -1,12 +1,12 @@
 import { type Card, type CardId, type CardSession, DAILY_NEW_CARDS, type ReviewResult } from "../domain/cards.ts";
-import type { Job, JobError } from "../domain/jobs.ts";
+import type { JobError, JobOf } from "../domain/jobs.ts";
 
 /** カードの画面に出すもの。 */
 export type CardScreen =
   /** 今日の残りの先頭のカード。`cleared / total` が進み。 */
   | { readonly kind: "card"; readonly card: Card; readonly cleared: number; readonly total: number }
   /** 文を作っている。 */
-  | { readonly kind: "generating"; readonly job: Job }
+  | { readonly kind: "generating"; readonly job: JobOf<"generateCards"> }
   /** 文を作れなかった。 */
   | { readonly kind: "failed"; readonly error: JobError }
   /** まだ 1 枚もない。 */

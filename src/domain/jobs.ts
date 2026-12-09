@@ -1,12 +1,21 @@
 import type { GenerateCardsInput, GenerateCardsResult } from "./cards.ts";
+import type { CorrectRecordingResult, RecordingJobInput, SpeechNumbers, TranscriberName } from "./recordings.ts";
 import type { ProviderName } from "./settings.ts";
 
 /** 帳面が付ける、仕事の番号。 */
 export type JobId = number & { readonly __brand: "JobId" };
 
-/** 仕事の種類ごとの、入力と結果。種類を足すときは、ここに 1 つ足す。 */
+/** 仕事の種類ごとの、入力と結果と、仕事を頼む先。種類を足すときは、ここに 1 つ足す。 */
 export interface JobKinds {
-  readonly generateCards: { readonly input: GenerateCardsInput; readonly result: GenerateCardsResult };
+  readonly generateCards: { readonly input: GenerateCardsInput; readonly result: GenerateCardsResult; readonly provider: ProviderName };
+  /** 録音を文字にして、1 分あたりの語数と沈黙を数える。 */
+  readonly transcribeRecording: { readonly input: RecordingJobInput; readonly result: SpeechNumbers; readonly provider: TranscriberName };
+  /** 文字にした録音を、LLM に添削してもらう。 */
+  readonly correctRecording: {
+    readonly input: RecordingJobInput;
+    readonly result: CorrectRecordingResult;
+    readonly provider: ProviderName;
+  };
 }
 
 export type JobKind = keyof JobKinds;
@@ -21,6 +30,7 @@ export type JobStatus = "queued" | "running" | "done" | "failed";
  * - `refused`: LLM が答えを断った。
  * - `badOutput`: 答えの形が違う。
  * - `duplicates`: 作った文が、どれも前からあるものと同じだった。
+ * - `noSpeech`: 録音から、話した語が 1 つも取れなかった。
  * - `timedOut`: 動かしている途中で止まり、並べ直しても終わらなかった。
  */
 export type JobErrorReason =
@@ -30,9 +40,10 @@ export type JobErrorReason =
   | "refused"
   | "badOutput"
   | "duplicates"
+  | "noSpeech"
   | "timedOut";
 
-/** `detail` は調べるときのための一言。秘密の値と、LLM の答えそのものは入れない。 */
+/** `detail` は調べるときのための一言。秘密の値と、LLM や文字起こしの答えそのものは入れない。 */
 export interface JobError {
   readonly reason: JobErrorReason;
   readonly detail: string;
@@ -41,8 +52,8 @@ export interface JobError {
 interface JobBase<K extends JobKind> {
   readonly id: JobId;
   readonly kind: K;
-  /** 並べたときの設定の LLM。 */
-  readonly provider: ProviderName;
+  /** 仕事を頼む先。LLM の仕事は、並べたときの設定の LLM。 */
+  readonly provider: JobKinds[K]["provider"];
   readonly input: JobKinds[K]["input"];
   /** 動かし始めた回数。 */
   readonly attempts: number;
@@ -62,7 +73,9 @@ type Phase<K extends JobKind> =
     }
   | { readonly status: "failed"; readonly startedAt: number; readonly finishedAt: number; readonly result: null; readonly error: JobError };
 
-export type JobOf<K extends JobKind> = JobBase<K> & Phase<K>;
+type Shaped<K extends JobKind> = JobBase<K> & Phase<K>;
+/** 種類を 1 つに決めた仕事。種類を並べて渡すと、種類ごとの仕事のどれか（Job と同じ形）になる。 */
+export type JobOf<K extends JobKind> = K extends JobKind ? Shaped<K> : never;
 export type Job = { [K in JobKind]: JobOf<K> }[JobKind];
 
 /** 仕事に起きること。`at` はその時刻（ミリ秒）。 */
@@ -87,7 +100,8 @@ export const MAX_ATTEMPTS = 2;
  * 仕事の状態を 1 つ進める。進めてよいのは次の 5 つだけで、ほかは IllegalTransition にする。
  * queued → running、running → done、running → failed、running → queued（止まって並べ直す）、running → failed（timedOut）
  */
-export function advance<K extends JobKind>(job: JobOf<K>, event: JobEvent<K>): JobOf<K> {
+export function advance<K extends JobKind>(job: JobOf<K>, event: JobEvent<K>): JobOf<K>;
+export function advance<K extends JobKind>(job: Shaped<K>, event: JobEvent<K>): Shaped<K> {
   const base: JobBase<K> = {
     id: job.id,
     kind: job.kind,
@@ -124,6 +138,12 @@ export function advance<K extends JobKind>(job: JobOf<K>, event: JobEvent<K>): J
   }
   throw new IllegalTransition(`Job ${job.id} can't take "${event.type}" while ${job.status}`);
 }
+
+/** その種類の仕事か。 */
+export const isKind =
+  <K extends JobKind>(kind: K) =>
+  (job: Job): job is JobOf<K> =>
+    job.kind === kind;
 
 /** まだ終わっていない仕事。 */
 export function isOpen(job: Job): boolean {

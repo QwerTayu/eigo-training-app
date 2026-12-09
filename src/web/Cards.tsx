@@ -29,6 +29,7 @@ const JOB_ERROR_TEXT: Readonly<Record<JobErrorReason, string>> = {
   refused: "LLM が文を作るのを断った",
   badOutput: "LLM の答えの形が違った",
   duplicates: "作った文が、どれも前からある文と同じだった",
+  noSpeech: "声が聞き取れなかった",
   timedOut: "途中で止まり、やり直しても終わらなかった",
 };
 
