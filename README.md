@@ -86,3 +86,7 @@ Every route sits behind Access in production. Every answer is JSON.
 | `PUT` | `/api/menu` | The menu | The menu |
 
 `amount` is minutes for a daily item and times for a weekly item. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
+
+## Licence
+
+Apache-2.0

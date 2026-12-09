@@ -86,3 +86,7 @@ secret は使わない。workers.dev とプレビューの URL は Access を通
 | `PUT` | `/api/menu` | メニュー | メニュー |
 
 `amount` は、毎日の練習なら分、毎週の練習なら回。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
+
+## ライセンス
+
+Apache-2.0
