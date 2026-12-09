@@ -142,12 +142,12 @@ export function Cards() {
   /** まだ出していないカードを捨てて作り直し、設定を閉じて、作っている様子かカードを出す。 */
   const replaceUnseen = async () => {
     if (busy || load.kind !== "ready") return;
-    const { unseen } = load.session;
+    const { replaceable } = load.session;
     setBusy(true);
     try {
       const job = await generateCards(true);
       closeSettings();
-      setNotice([`${unseen} 枚を捨てて、作り直している`, levelChangeText(job.input)].filter(Boolean).join("。"));
+      setNotice([`${replaceable} 枚を捨てて、作り直している`, levelChangeText(job.input)].filter(Boolean).join("。"));
       await refresh();
     } catch (error) {
       setNotice(FAILURE_TEXT[failureOf(error)]);
@@ -161,7 +161,7 @@ export function Cards() {
       <main class="screen" aria-busy={load.kind === "loading"}>
         {settingsOpen && load.kind === "ready" && (
           <CardSettings
-            unseen={load.session.unseen}
+            replaceable={load.session.replaceable}
             generating={load.session.job !== null && isOpen(load.session.job)}
             busy={busy}
             judgeShown={judgeShown}
@@ -351,9 +351,12 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
   }
 }
 
-/** めくったカードの、英語の下の欄。別の言い方・文法・言い回し。裏の欄を足す前のカードには出さない。 */
-function CardNotes({ card: { alt, grammar, phrase } }: { card: Card }) {
-  if (alt === null && grammar === null && phrase === null) return null;
+/**
+ * めくったカードの、英語の下の欄。別の言い方・文法・言い回しと、録音の間違いから作ったカードならその間違い。
+ * 裏の欄を足す前のカードには出さない。
+ */
+function CardNotes({ card: { alt, grammar, phrase, origin } }: { card: Card }) {
+  if (alt === null && grammar === null && phrase === null && origin === null) return null;
   return (
     <dl class="flash-notes">
       {alt !== null && (
@@ -379,6 +382,16 @@ function CardNotes({ card: { alt, grammar, phrase } }: { card: Card }) {
           <dd>
             <b lang="en">{phrase.en}</b>
             <span>{phrase.ja}</span>
+          </dd>
+        </div>
+      )}
+      {origin !== null && (
+        <div class="origin">
+          <dt>録音</dt>
+          <dd>
+            <del lang="en">{origin.said}</del>
+            <span>{origin.why}</span>
+            <a href={`#recording/${origin.recordingId}`}>録音で直した言い方</a>
           </dd>
         </div>
       )}

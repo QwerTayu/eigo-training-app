@@ -2,7 +2,8 @@
 // 帳面は本物の SQLite の Durable Object で、仕事は本物の alarm で動く。whisper と LLM だけが testing/fake-llm.ts の偽物。
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
-import type { Job } from "../domain/jobs.ts";
+import type { CardSession } from "../domain/cards.ts";
+import type { Job, JobOf } from "../domain/jobs.ts";
 import type { HistoryView, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import { recordingOf } from "./testing/audio.ts";
@@ -26,7 +27,9 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
-  for (const table of ["recording_audio", "recordings", "jobs", "settings", "logs", "menu"]) await storage.exec(`DELETE FROM ${table}`);
+  for (const table of ["recording_audio", "recordings", "card_answers", "card_reviews", "cards", "jobs", "settings", "logs", "menu"]) {
+    await storage.exec(`DELETE FROM ${table}`);
+  }
   await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
   fake.requests.length = 0;
 });
@@ -217,6 +220,75 @@ describe("録音して添削する", () => {
       { id: second.recording.id, mode: "practice", stage: "transcribeFailed", wordsPerMinute: null },
       { id: first.recording.id, mode: "measured", stage: "done", wordsPerMinute: first.recording.speech?.numbers.wordsPerMinute },
     ]);
+  });
+});
+
+describe("録音の間違いから作るカード", () => {
+  const session = async () => json<CardSession>(await send("/api/cards/session"));
+  const post = (path: string, body: unknown) => send(path, { method: "POST", body: JSON.stringify(body), type: "application/json" });
+  /** 文を作る仕事を並べ、終わるまで待つ。 */
+  async function generate(body: unknown = {}): Promise<JobOf<"generateCards">> {
+    const queued = await json<JobOf<"generateCards">>(await post("/api/cards/generate", body), 202);
+    for (let i = 0; i < 200; i++) {
+      const job = await json<JobOf<"generateCards">>(await send(`/api/jobs/${queued.id}`));
+      if (job.status === "done" || job.status === "failed") return job;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error(`Job ${queued.id} didn't finish in time`);
+  }
+  const fromMistakes = FAKE_FEEDBACK.mistakes.flatMap(({ sentence }) => (sentence ? [sentence] : []));
+
+  test("添削が終わると、間違いのうち 3 つを、言いたかったことを表に、直した文を答えにしたカードにする", async () => {
+    const done = await record(PRACTICE);
+    expect(done.cards).toBe(3);
+    const title = DEFAULT_SETTINGS.topics.find(({ id }) => id === PRACTICE)?.title;
+    const [went, badminton, lunch] = FAKE_FEEDBACK.mistakes;
+    expect((await session()).queue).toMatchObject([
+      {
+        scene: title,
+        ja: went?.sentence?.ja,
+        en: went?.sentence?.en,
+        grammar: { id: "past", rule: null },
+        origin: { recordingId: done.recording.id, said: went?.said, why: went?.why },
+      },
+      { en: badminton?.sentence?.en, grammar: null, origin: { said: badminton?.said } },
+      { en: lunch?.sentence?.en, grammar: { id: "past" }, origin: { said: lunch?.said } },
+    ]);
+  });
+
+  test("帳面にもう同じ英文があれば、その間違いは飛ばして次の間違いをカードにする", async () => {
+    await record(PRACTICE);
+    const second = await record(PRACTICE);
+    expect(second.cards).toBe(1);
+    expect((await session()).queue.map(({ en }) => en)).toEqual(fromMistakes.map(({ en }) => en));
+  });
+
+  test("新しいカードは、録音から作ったものを、LLM が場面から作ったものより先に出す", async () => {
+    await generate();
+    await record(PRACTICE);
+    const { queue, unseen } = await session();
+    expect(unseen).toBe(13);
+    expect(queue).toHaveLength(10);
+    expect(queue.slice(0, 3).map(({ origin }) => origin !== null)).toEqual([true, true, true]);
+    expect(queue.slice(3).every(({ origin }) => origin === null)).toBe(true);
+  });
+
+  test("作り直しても、録音から作ったカードは捨てない", async () => {
+    await generate();
+    await record(PRACTICE);
+    expect(await session()).toMatchObject({ unseen: 13, replaceable: 10 });
+    expect((await generate({ replaceUnseen: true })).status).toBe("done");
+    const after = await session();
+    expect(after).toMatchObject({ unseen: 13, replaceable: 10 });
+    expect(after.queue.slice(0, 3).map(({ en }) => en)).toEqual(fromMistakes.slice(0, 3).map(({ en }) => en));
+  });
+
+  test("録音から作ったカードは、今の難しさで作ったカードの答えの数えを区切らない", async () => {
+    await generate();
+    for (const { id } of (await session()).queue) await json(await post(`/api/cards/${id}/review`, { result: "said" }));
+    await record(PRACTICE);
+    const next = await generate();
+    expect(next.input).toMatchObject({ level: "normal", levelChange: "harder" });
   });
 });
 

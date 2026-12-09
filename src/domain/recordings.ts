@@ -137,6 +137,8 @@ export interface RecordingView {
   readonly ordinal: number | null;
   /** 同じお題で同じ測り方の、1 つ前の録音。文字にできたものだけを見る。 */
   readonly previous: { readonly numbers: SpeechNumbers; readonly mistakes: number | null } | null;
+  /** この録音の添削の間違いから作ったカードの数。 */
+  readonly cards: number;
 }
 
 /** 録音の画面の、お題を選ぶところに出すもの。 */

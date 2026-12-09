@@ -41,6 +41,7 @@ const ORDER_DRAFT: CardDraft = {
   alt: ORDER.alt,
   grammar: { id: "modal", rule: ORDER.rule },
   phrase: null,
+  origin: null,
 };
 const ASK_DRAFT: CardDraft = {
   scene: ASK.scene,
@@ -49,6 +50,7 @@ const ASK_DRAFT: CardDraft = {
   alt: ASK.alt,
   grammar: { id: "present", rule: ASK.rule },
   phrase: { en: "push back", ja: "後ろにずらす" },
+  origin: null,
 };
 
 const answer = (cards: unknown) => JSON.stringify({ cards });

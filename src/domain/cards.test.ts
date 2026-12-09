@@ -10,6 +10,7 @@ import {
   todayQueue,
 } from "./cards.ts";
 import { type Day, parseDay } from "./day.ts";
+import type { RecordingId } from "./recordings.ts";
 
 const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
 const TODAY = day("2026-12-09");
@@ -24,6 +25,7 @@ const card = (id: number): Card => ({
   alt: null,
   grammar: null,
   phrase: null,
+  origin: null,
 });
 const state = (fields: Partial<ReviewState> & Pick<ReviewState, "box" | "due">): ReviewState => ({
   reviewedOn: day("2026-12-01"),
@@ -122,8 +124,33 @@ describe("todayQueue", () => {
       queue: [card(2)],
       cleared: 1,
       unseen: 1,
+      replaceable: 1,
     });
-    expect(todayQueue([], TODAY)).toEqual({ queue: [], cleared: 0, unseen: 0 });
+    expect(todayQueue([], TODAY)).toEqual({ queue: [], cleared: 0, unseen: 0, replaceable: 0 });
+  });
+
+  test("新しいカードは、録音の間違いから作ったものを先に、作った順に出す。1 日の上限は同じ", () => {
+    const fromRecording = (id: number): Card => ({ ...card(id), origin: { recordingId: 1 as RecordingId, said: "I go", why: "過去のこと" } });
+    const cards: CardWithState[] = [
+      { card: card(1), state: null },
+      { card: card(2), state: null },
+      { card: fromRecording(4), state: null },
+      { card: card(3), state: state({ box: 2, due: TODAY }) },
+      { card: fromRecording(5), state: null },
+    ];
+    expect(ids(cards)).toEqual([3, 4, 5, 1, 2]);
+    expect(ids(cards, 3)).toEqual([3, 4, 5, 1]);
+    expect(ids(cards, 1)).toEqual([3, 4]);
+  });
+
+  test("作り直すときに捨てるカードには、録音の間違いから作ったカードを数えない", () => {
+    const fromRecording: Card = { ...card(3), origin: { recordingId: 1 as RecordingId, said: "I go", why: "過去のこと" } };
+    const cards: CardWithState[] = [
+      { card: card(1), state: null },
+      { card: card(2), state: state({ box: 2, due: TODAY }) },
+      { card: fromRecording, state: null },
+    ];
+    expect(todayQueue(cards, TODAY)).toMatchObject({ unseen: 2, replaceable: 1 });
   });
 
   test("答えを 1 つずつ返すと、残りが減って言えた数が増える", () => {

@@ -6,8 +6,8 @@ import { FAILURE_TEXT, failureOf, fetchSettings, saveSettings } from "./api.ts";
 import { CheckIcon } from "./icons.tsx";
 
 interface Props {
-  /** まだ一度も出していないカードの数。 */
-  readonly unseen: number;
+  /** まだ一度も出していないカードのうち、作り直すときに捨てるカードの数。録音から作ったカードは数えない。 */
+  readonly replaceable: number;
   /** 文を作っている途中なら、作り直せない。 */
   readonly generating: boolean;
   readonly busy: boolean;
@@ -30,7 +30,7 @@ const UNIT_HINT =
   `おまかせなら上から順に進み、最初の答えの ${tenths(HARDER_AT)} 割以上を言えた文法から次へ進む。`;
 
 /** カードの画面の中に開く、難しさ・文法の単元・答えのめやすの設定。変えたらすぐ帳面に書く。 */
-export function CardSettings({ unseen, generating, busy, judgeShown, onJudgeShown, onReplace, onClose, onNotice }: Props) {
+export function CardSettings({ replaceable, generating, busy, judgeShown, onJudgeShown, onReplace, onClose, onNotice }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -139,13 +139,13 @@ export function CardSettings({ unseen, generating, busy, judgeShown, onJudgeShow
         </>
       )}
 
-      {!generating && unseen > 0 && (
+      {!generating && replaceable > 0 && (
         <section class="settings-group">
           <h2>まだ出していないカード</h2>
-          <p class="hint">{unseen} 枚ある。捨てると、今の設定で作り直す。答えたカードは残る。</p>
+          <p class="hint">{replaceable} 枚ある。捨てると、今の設定で作り直す。答えたカードと、録音の間違いから作ったカードは残る。</p>
           {confirming ? (
             <div class="confirm">
-              <p>まだ出していない {unseen} 枚を捨てる。元に戻せない。</p>
+              <p>まだ出していない {replaceable} 枚を捨てる。元に戻せない。</p>
               <div class="confirm-buttons">
                 <button type="button" class="plain stock" ref={cancel} onClick={() => setConfirming(false)}>
                   やめる

@@ -13,6 +13,7 @@ const card = (id: number): Card => ({
   alt: null,
   grammar: null,
   phrase: null,
+  origin: null,
 });
 
 const empty: CardSession = {
@@ -20,6 +21,7 @@ const empty: CardSession = {
   queue: [],
   cleared: 0,
   unseen: 0,
+  replaceable: 0,
   cardCount: 0,
   job: null,
   logTo: "ja-to-en",

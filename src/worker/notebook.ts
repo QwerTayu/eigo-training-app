@@ -31,6 +31,7 @@ import {
 } from "../domain/jobs.ts";
 import { type Level, nextLevel } from "../domain/level.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
+import { CARDS_PER_RECORDING, mistakeDrafts } from "../domain/mistakes.ts";
 import {
   type Feedback,
   HISTORY_DAYS,
@@ -84,6 +85,9 @@ type CardRow = {
   rule: string | null;
   phrase_en: string | null;
   phrase_ja: string | null;
+  recording_id: number | null;
+  mistake_said: string | null;
+  mistake_why: string | null;
   box: number | null;
   due: string | null;
   reviewed_on: string | null;
@@ -123,14 +127,26 @@ type JobRow = {
 };
 
 const CARD_COLUMNS = `c.id, c.scene, c.ja, c.en, c.created_at, c.alt, c.grammar, c.rule, c.phrase_en, c.phrase_ja,
+  c.recording_id, c.mistake_said, c.mistake_why,
   r.box, r.due, r.reviewed_on, r.reviewed_at, r.introduced_on
   FROM cards c LEFT JOIN card_reviews r ON r.card_id = c.id`;
 
 /**
- * カードの裏の欄と、作ったときの難しさ。あとから足した列なので、前からある帳面にも足す。
- * 裏の欄を足す前に作ったカードでは、どれも NULL。
+ * あとから足した列と、その型。前からある帳面にも足し、足す前に作ったカードでは、どれも NULL。
+ * - 裏の欄と、作ったときの難しさ。録音の間違いから作ったカードには、難しさがない。
+ * - 録音の間違いから作ったカードの、録音と、話した言い方と、なぜ直したか。LLM が場面から作ったカードでは NULL。
  */
-const CARD_EXTRA_COLUMNS = ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"] as const;
+const CARD_EXTRA_COLUMNS = {
+  level: "TEXT",
+  grammar: "TEXT",
+  rule: "TEXT",
+  alt: "TEXT",
+  phrase_en: "TEXT",
+  phrase_ja: "TEXT",
+  recording_id: "INTEGER",
+  mistake_said: "TEXT",
+  mistake_why: "TEXT",
+} as const;
 
 /** 記録に付けた教材。あとから足した列なので、前からある帳面にも足す。教材を付けない記録と、足す前の記録では NULL。 */
 const LOG_SOURCE_COLUMNS = ["source_url", "source_memo"] as const;
@@ -190,8 +206,8 @@ export class Notebook extends DurableObject<Env> {
       created_at INTEGER NOT NULL
     )`);
     const cardColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(cards)").toArray().map(({ name }) => name));
-    for (const column of CARD_EXTRA_COLUMNS) {
-      if (!cardColumns.has(column)) this.#sql.exec(`ALTER TABLE cards ADD COLUMN ${column} TEXT`);
+    for (const [column, type] of Object.entries(CARD_EXTRA_COLUMNS)) {
+      if (!cardColumns.has(column)) this.#sql.exec(`ALTER TABLE cards ADD COLUMN ${column} ${type}`);
     }
     // 一度でも答えたカードの、復習の状態。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS card_reviews (
@@ -335,6 +351,7 @@ export class Notebook extends DurableObject<Env> {
     this.ctx.storage.transactionSync(() => {
       // 音は録音を指すので、録音より先に消す。
       for (const table of ["logs", "card_answers", "card_reviews", "recording_audio", "recordings"]) this.#sql.exec(`DELETE FROM ${table}`);
+      this.#sql.exec("DELETE FROM cards WHERE recording_id IS NOT NULL");
       this.#sql.exec("DELETE FROM jobs WHERE status IN ('done', 'failed') OR kind IN ('transcribeRecording', 'correctRecording')");
     });
     await this.#wake();
@@ -392,7 +409,7 @@ export class Notebook extends DurableObject<Env> {
    * 難しさは、設定の難しさから始め、その難しさで作ったカードへの答えを見て 1 段ずつ変え、変えたら設定にも書く。
    * 文法は、設定の単元か、文法ごとの答えから選ぶ。
    *
-   * `replaceUnseen` なら、並べる前に、まだ一度も答えていないカードを捨てる。答えたカードは残す。
+   * `replaceUnseen` なら、並べる前に、まだ一度も答えていないカードを捨てる。答えたカードと、録音の間違いから作ったカードは残す。
    * 終わっていない仕事を返すときは、捨てない。
    */
   async generateCards(now: number, replaceUnseen = false): Promise<JobOutcome> {
@@ -407,7 +424,9 @@ export class Notebook extends DurableObject<Env> {
         if (error instanceof ConfigError) return { refused: "misconfigured", problem: error.message };
         throw error;
       }
-      if (replaceUnseen) this.#sql.exec("DELETE FROM cards WHERE id NOT IN (SELECT card_id FROM card_reviews)");
+      if (replaceUnseen) {
+        this.#sql.exec("DELETE FROM cards WHERE recording_id IS NULL AND id NOT IN (SELECT card_id FROM card_reviews)");
+      }
       const { level, change } = nextLevel(settings.level, this.#levelAnswers(settings.level));
       if (change !== null) this.replaceSettings({ ...settings, level });
       const input: GenerateCardsInput = {
@@ -510,11 +529,13 @@ export class Notebook extends DurableObject<Env> {
       .toArray()
       .map(toRecording);
     const previous = earlier.findLast(({ speech }) => speech !== null);
+    const [made] = this.#sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM cards WHERE recording_id = ?", id).toArray();
     return {
       recording,
       job: row.job_id === null ? null : this.job(row.job_id as JobId),
       ordinal: recording.mode === "measured" ? earlier.length + 1 : null,
       previous: previous?.speech ? { numbers: previous.speech.numbers, mistakes: mistakesOf(previous) } : null,
+      cards: made?.n ?? 0,
     };
   }
 
@@ -579,12 +600,14 @@ export class Notebook extends DurableObject<Env> {
    * 今の難しさで作り続けているカードへの答え。古い順。
    * ほかの難しさで作った最後のカードより後のカードだけを見るので、難しさを選び直したり変えたりすると、
    * 新しい難しさで作ったカードの答えから数え直す。前に同じ難しさだったころの答えは数えない。
+   * 録音の間違いから作ったカードは、難しさを決めて作ったものではないので、区切りにも答えにも数えない。
    */
   #levelAnswers(level: Level): CardAnswer[] {
     return this.#sql
       .exec<AnswerRow>(
-        `SELECT a.card_id, a.day, a.result FROM card_answers a
-         WHERE a.card_id > (SELECT COALESCE(MAX(id), 0) FROM cards WHERE level IS NOT ?)
+        `SELECT a.card_id, a.day, a.result FROM card_answers a JOIN cards c ON c.id = a.card_id
+         WHERE c.recording_id IS NULL
+           AND a.card_id > (SELECT COALESCE(MAX(id), 0) FROM cards WHERE recording_id IS NULL AND level IS NOT ?)
          ORDER BY a.id DESC LIMIT ?`,
         level,
         LEVEL_ANSWERS,
@@ -638,7 +661,7 @@ export class Notebook extends DurableObject<Env> {
       const text = await this.llmFor(job.provider).complete(cardRequest(job.input, avoid));
       const drafts = parseCardDrafts(text, job.input);
       this.#settle(job, () => {
-        const result = this.#addCards(drafts, job, Date.now());
+        const result = this.#addCards(drafts, { jobId: job.id, level: job.input.level }, Date.now());
         if (result.added > 0) return { type: "succeed", at: Date.now(), result };
         const detail = `All ${result.skipped} sentences were already in the notebook`;
         return { type: "fail", at: Date.now(), error: { reason: "duplicates", detail } };
@@ -681,6 +704,10 @@ export class Notebook extends DurableObject<Env> {
     }
   }
 
+  /**
+   * 文字にした録音を添削する。添削を書くのと同じトランザクションで、間違いからカードを CARDS_PER_RECORDING 枚まで作る。
+   * 添削の仕事は、終わったら並べ直さないので、同じ録音からカードを 2 度作らない。
+   */
   async #correct(job: JobOf<"correctRecording">): Promise<void> {
     const { recordingId } = job.input;
     try {
@@ -691,6 +718,8 @@ export class Notebook extends DurableObject<Env> {
       const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(correctionRequest(row.topic_title, row.transcript)));
       this.#settle(job, () => {
         this.#sql.exec("UPDATE recordings SET feedback = ? WHERE id = ?", JSON.stringify(feedback), recordingId);
+        const drafts = mistakeDrafts({ id: recordingId, topicTitle: row.topic_title }, feedback.mistakes);
+        this.#addCards(drafts, { jobId: job.id, level: null }, Date.now(), CARDS_PER_RECORDING);
         return { type: "succeed", at: Date.now(), result: { mistakes: feedback.mistakes.length } };
       });
     } catch (error) {
@@ -722,30 +751,48 @@ export class Notebook extends DurableObject<Env> {
     this.#sql.exec("UPDATE recordings SET job_id = ? WHERE id = ?", (job ?? expectRow()).id, recordingId);
   }
 
-  #addCards(drafts: readonly CardDraft[], job: JobOf<"generateCards">, now: number): GenerateCardsResult {
+  /**
+   * 下書きを前から順にカードにして、`limit` 枚入れたら止める。帳面にもう同じ英文があるものは飛ばす。
+   * `level` は、作ったときの難しさ。録音の間違いから作ったカードは null。
+   */
+  #addCards(
+    drafts: readonly CardDraft[],
+    { jobId, level }: { readonly jobId: JobId; readonly level: Level | null },
+    now: number,
+    limit = drafts.length,
+  ): GenerateCardsResult {
     let added = 0;
-    for (const { scene, ja, en, alt, grammar, phrase } of drafts) {
+    let skipped = 0;
+    for (const { scene, ja, en, alt, grammar, phrase, origin } of drafts) {
+      if (added >= limit) break;
       const key = englishKey(en);
-      if (this.#sql.exec("SELECT 1 FROM cards WHERE en_key = ?", key).toArray().length > 0) continue;
+      if (this.#sql.exec("SELECT 1 FROM cards WHERE en_key = ?", key).toArray().length > 0) {
+        skipped++;
+        continue;
+      }
       this.#sql.exec(
-        `INSERT INTO cards (scene, ja, en, en_key, job_id, created_at, level, grammar, rule, alt, phrase_en, phrase_ja)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO cards (scene, ja, en, en_key, job_id, created_at, level, grammar, rule, alt, phrase_en, phrase_ja,
+           recording_id, mistake_said, mistake_why)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         scene,
         ja,
         en,
         key,
-        job.id,
+        jobId,
         now,
-        job.input.level,
+        level,
         grammar?.id ?? null,
         grammar?.rule ?? null,
         alt,
         phrase?.en ?? null,
         phrase?.ja ?? null,
+        origin?.recordingId ?? null,
+        origin?.said ?? null,
+        origin?.why ?? null,
       );
       added++;
     }
-    return { added, skipped: drafts.length - added };
+    return { added, skipped };
   }
 
   /** 並んだ仕事があればすぐ、動かしている仕事だけなら止まったと見る時刻に起きる。どちらもなければ起きない。 */
@@ -794,6 +841,10 @@ function toCardWithState(row: CardRow): CardWithState {
     // GRAMMAR から外した型の id が残っていれば、文法の欄を出さない。
     grammar: isGrammarId(row.grammar) ? { id: row.grammar, rule: row.rule } : null,
     phrase: row.phrase_en !== null && row.phrase_ja !== null ? { en: row.phrase_en, ja: row.phrase_ja } : null,
+    origin:
+      row.recording_id !== null && row.mistake_said !== null && row.mistake_why !== null
+        ? { recordingId: row.recording_id as RecordingId, said: row.mistake_said, why: row.mistake_why }
+        : null,
   };
   if (row.box === null) return { card, state: null };
   return {

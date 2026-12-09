@@ -3,6 +3,7 @@ import type { GrammarId } from "./grammar.ts";
 import type { JobOf } from "./jobs.ts";
 import type { Level, LevelChange } from "./level.ts";
 import { MAX_AMOUNT } from "./menu.ts";
+import type { RecordingId } from "./recordings.ts";
 
 /** 帳面が付ける、カードの番号。 */
 export type CardId = number & { readonly __brand: "CardId" };
@@ -10,7 +11,7 @@ export type CardId = number & { readonly __brand: "CardId" };
 /** 場面の日本語の文と、その場で口にする英語。 */
 export interface Card {
   readonly id: CardId;
-  /** 場面の名前。作ったときの設定の場面のどれか。 */
+  /** 場面の名前。作ったときの設定の場面のどれか。録音の間違いから作ったカードは、録音のお題の名前。 */
   readonly scene: string;
   readonly ja: string;
   readonly en: string;
@@ -22,6 +23,17 @@ export interface Card {
   readonly grammar: CardGrammar | null;
   /** 英文の中の決まった言い回しと、その意味。決まった言い回しがなければ null。 */
   readonly phrase: Phrase | null;
+  /** 録音の添削の間違いから作ったカードなら、その間違い。LLM が場面から作ったカードは null。 */
+  readonly origin: MistakeOrigin | null;
+}
+
+/** カードにした、録音の添削の間違い。 */
+export interface MistakeOrigin {
+  readonly recordingId: RecordingId;
+  /** 録音で話した言い方。 */
+  readonly said: string;
+  /** なぜ直したか。日本語。 */
+  readonly why: string;
 }
 
 export interface CardGrammar {
@@ -131,12 +143,17 @@ export function saidShare(answers: readonly CardAnswer[]): number {
 
 /** 今日のカードの残りと、進み。 */
 export interface CardQueue {
-  /** 出す順。今日出す番のカード、新しいカード（1 日の上限まで）、今日「もう一度」にしたカード。 */
+  /**
+   * 出す順。今日出す番のカード、新しいカード（1 日の上限まで）、今日「もう一度」にしたカード。
+   * 新しいカードは、録音の間違いから作ったものを先に出す。
+   */
   readonly queue: readonly Card[];
   /** 今日言えたカードの数。 */
   readonly cleared: number;
   /** まだ一度も答えていないカードの数。 */
   readonly unseen: number;
+  /** そのうち、作り直すときに捨てるカードの数。録音の間違いから作ったカードは捨てないので、数えない。 */
+  readonly replaceable: number;
 }
 
 export function todayQueue(cards: readonly CardWithState[], today: Day, newLimit = DAILY_NEW_CARDS): CardQueue {
@@ -159,7 +176,7 @@ export function todayQueue(cards: readonly CardWithState[], today: Day, newLimit
   }
   due.sort((a, b) => compare(a.state.due, b.state.due) || a.state.box - b.state.box || a.card.id - b.card.id);
   again.sort((a, b) => a.state.reviewedAt - b.state.reviewedAt);
-  fresh.sort((a, b) => a.id - b.id);
+  fresh.sort((a, b) => Number(b.origin !== null) - Number(a.origin !== null) || a.id - b.id);
   return {
     queue: [
       ...due.map(({ card }) => card),
@@ -168,6 +185,7 @@ export function todayQueue(cards: readonly CardWithState[], today: Day, newLimit
     ],
     cleared,
     unseen: fresh.length,
+    replaceable: fresh.filter(({ origin }) => origin === null).length,
   };
 }
 

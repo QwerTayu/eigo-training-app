@@ -602,6 +602,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                     ))}
                   </ol>
                 )}
+                {view.cards > 0 && <p class="cards-made">{view.cards} つの言い方をカードにした。カードの画面で、新しいカードの先に出る</p>}
               </div>
               {feedback.phrases.length > 0 && (
                 <div class="review-block">

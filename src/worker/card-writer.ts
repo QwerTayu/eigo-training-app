@@ -126,6 +126,7 @@ function readDraft(item: unknown, { scenes, level, grammar }: GenerateCardsInput
     alt: alt !== null && englishKey(alt) !== englishKey(en) ? alt : null,
     grammar: readGrammar(item.grammar, item.rule, grammar),
     phrase: readPhrase(item.phrase, item.phraseJa),
+    origin: null,
   };
 }
 

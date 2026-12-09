@@ -550,6 +550,29 @@ h1 {
   color: var(--muted);
 }
 
+/* 録音の間違いから作ったカードの、話した言い方と、その録音へのリンク。 */
+.flash-notes del {
+  color: var(--muted);
+  text-decoration-color: var(--muted);
+}
+
+.flash-notes dd a {
+  align-self: flex-start;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.flash-notes dd a:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 /* 答えのめやす。答えのボタンのすぐ上に置く。 */
 .judge {
   margin-top: auto;
@@ -1267,6 +1290,14 @@ h1 {
   font-size: 14px;
   font-weight: 500;
   line-height: 1.6;
+  color: var(--muted);
+}
+
+/* 間違いから作ったカードの数。間違いの一覧と同じ間を空けて、下に添える。 */
+.review-block .cards-made {
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 700;
   color: var(--muted);
 }
 

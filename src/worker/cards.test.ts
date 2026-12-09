@@ -128,7 +128,7 @@ describe("文を作る仕事", () => {
   test("裏の欄を足す前の帳面のカードは、裏の欄なしで出る", async () => {
     const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
     await session();
-    for (const column of ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"]) {
+    for (const column of ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja", "recording_id", "mistake_said", "mistake_why"]) {
       await storage.exec(`ALTER TABLE cards DROP COLUMN ${column}`);
     }
     await storage.exec(
@@ -136,7 +136,17 @@ describe("文を作る仕事", () => {
     );
     await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
     expect((await session()).queue).toEqual([
-      { id: expect.any(Number), scene: "店で頼む", ja: "袋は要りません。", en: "No bag, thanks.", createdAt: 0, alt: null, grammar: null, phrase: null },
+      {
+        id: expect.any(Number),
+        scene: "店で頼む",
+        ja: "袋は要りません。",
+        en: "No bag, thanks.",
+        createdAt: 0,
+        alt: null,
+        grammar: null,
+        phrase: null,
+        origin: null,
+      },
     ]);
     // 足した列に、新しいカードも書ける。
     expect((await generated()).queue.at(-1)?.grammar).not.toBeNull();
