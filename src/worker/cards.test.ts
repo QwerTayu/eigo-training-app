@@ -51,7 +51,7 @@ async function json<T>(response: Response, status = 200): Promise<T> {
 }
 
 const session = async () => json<CardSession>(await send("/api/cards/session"));
-const enqueue = async () => json<CardJob>(await send("/api/cards/generate", { method: "POST", body: {} }), 202);
+const enqueue = async (body: unknown = {}) => json<CardJob>(await send("/api/cards/generate", { method: "POST", body }), 202);
 const answer = async (cardId: number, result: string) =>
   json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
 
@@ -238,6 +238,42 @@ describe("文を作る仕事", () => {
   test("ない仕事は 404", async () => {
     expect((await send("/api/jobs/999999")).status).toBe(404);
     expect((await send("/api/jobs/first")).status).toBe(404);
+  });
+});
+
+describe("まだ出していないカードを捨てて作り直す", () => {
+  test("答えたカードは残し、まだ答えていないカードだけを捨ててから作る", async () => {
+    const first = await generated();
+    const [said, again] = first.queue;
+    if (!said || !again) return expect.unreachable();
+    await answer(said.id, "said");
+    await answer(again.id, "again");
+
+    const job = await enqueue({ replaceUnseen: true });
+    expect(await session()).toMatchObject({ cardCount: 2, unseen: 0, queue: [{ id: again.id }] });
+    expect((await finished(job.id)).status).toBe("done");
+    const after = await session();
+    expect(after).toMatchObject({ cardCount: 12, unseen: 10 });
+    expect(after.queue.map(({ id }) => id)).not.toContain(first.queue[2]?.id);
+  });
+
+  test("作っている仕事があれば、捨てずにその仕事を返す", async () => {
+    await generated();
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
+    const running = await enqueue();
+    await until(running.id, ({ status }) => status === "running");
+    expect(await enqueue({ replaceUnseen: true })).toMatchObject({ id: running.id });
+    expect((await session()).cardCount).toBe(10);
+    release();
+    await finished(running.id);
+  });
+
+  test("replaceUnseen が true か false でなければ 400 で断り、何も捨てない", async () => {
+    await generated();
+    const response = await send("/api/cards/generate", { method: "POST", body: { replaceUnseen: "yes" } });
+    expect([response.status, await response.json()]).toEqual([400, expect.objectContaining({ reason: "badRequest" })]);
+    expect((await session()).cardCount).toBe(10);
   });
 });
 

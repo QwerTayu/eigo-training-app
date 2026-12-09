@@ -102,7 +102,13 @@ const ROUTES: readonly Route[] = [
       return session ? Response.json(session) : refuse("notFound");
     },
   }),
-  route("/api/cards/generate", { POST: async ({ notebook }) => answerJob(await notebook.generateCards(Date.now())) }),
+  route("/api/cards/generate", {
+    POST: async ({ request, notebook }) => {
+      const { replaceUnseen = false } = readRecord(await readBody(request), "the body");
+      if (typeof replaceUnseen !== "boolean") throw new InvalidInput("Set replaceUnseen to true or false");
+      return answerJob(await notebook.generateCards(Date.now(), replaceUnseen));
+    },
+  }),
   route("/api/jobs/:id(\\d{1,15})", {
     GET: async ({ notebook, params }) => {
       const job = await notebook.job(Number(params.id) as JobId);

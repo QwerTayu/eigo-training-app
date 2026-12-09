@@ -334,8 +334,11 @@ export class Notebook extends DurableObject<Env> {
    *
    * 難しさは、設定の難しさから始め、その難しさで作ったカードへの答えを見て 1 段ずつ変え、変えたら設定にも書く。
    * 文法は、設定の単元か、文法ごとの答えから選ぶ。
+   *
+   * `replaceUnseen` なら、並べる前に、まだ一度も答えていないカードを捨てる。答えたカードは残す。
+   * 終わっていない仕事を返すときは、捨てない。
    */
-  async generateCards(now: number): Promise<JobOutcome> {
+  async generateCards(now: number, replaceUnseen = false): Promise<JobOutcome> {
     this.#reconcile(now);
     let [job] = this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' AND status IN ('queued', 'running') ORDER BY id LIMIT 1");
     if (!job) {
@@ -347,6 +350,7 @@ export class Notebook extends DurableObject<Env> {
         if (error instanceof ConfigError) return { refused: "misconfigured", problem: error.message };
         throw error;
       }
+      if (replaceUnseen) this.#sql.exec("DELETE FROM cards WHERE id NOT IN (SELECT card_id FROM card_reviews)");
       const { level, change } = nextLevel(settings.level, this.#levelAnswers(settings.level));
       if (change !== null) this.replaceSettings({ ...settings, level });
       const input: GenerateCardsInput = {
