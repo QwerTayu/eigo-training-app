@@ -39,14 +39,15 @@ const mistakeOf = (fields: Record<string, unknown>) =>
   parseFeedback(JSON.stringify({ ...ANSWER, mistakes: [{ ...ANSWERED, ...fields }] })).mistakes[0];
 
 describe("correctionRequest", () => {
-  test("お題と文字にしたものを渡し、言い直し・間違い・表現の形で答えるよう頼む", () => {
-    const request = correctionRequest("週末の話", "I go to the park");
-    expect(JSON.parse(request.user)).toEqual({ topic: "週末の話", transcript: "I go to the park" });
+  test("お題と文字にしたものと固有名詞を渡し、言い直し・間違い・表現の形で答えるよう頼む", () => {
+    const request = correctionRequest("週末の話", "I go to the park", ["Example Kit"]);
+    expect(JSON.parse(request.user)).toEqual({ topic: "週末の話", transcript: "I go to the park", names: ["Example Kit"] });
+    expect(request.system).toContain("names");
     expect(request.schema).toMatchObject({ required: ["rewrite", "mistakes", "phrases"], additionalProperties: false });
   });
 
   test("間違いごとに、種類・文法・カードにする文と日本語を、決まった選びの中から答えるよう頼む", () => {
-    const { schema } = correctionRequest("週末の話", "I go to the park");
+    const { schema } = correctionRequest("週末の話", "I go to the park", []);
     const item = (schema as { properties: { mistakes: { items: { required: string[]; properties: Record<string, { enum?: string[] }> } } } })
       .properties.mistakes.items;
     expect(item.required).toEqual(["said", "better", "why", "category", "grammar", "sentence", "sentenceJa"]);

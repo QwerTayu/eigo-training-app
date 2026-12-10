@@ -133,10 +133,10 @@ describe("録音して添削する", () => {
     expect(asked?.path).toBe("/v1/messages");
     const user = (asked?.body.messages as { content: string }[] | undefined)?.[0]?.content ?? "";
     const title = DEFAULT_SETTINGS.topics.find(({ id }) => id === PRACTICE)?.title;
-    expect(JSON.parse(user)).toEqual({ topic: title, transcript: done.recording.speech?.transcript });
+    expect(JSON.parse(user)).toEqual({ topic: title, transcript: done.recording.speech?.transcript, names: [] });
   });
 
-  test("設定の固有名詞を、whisper に「, 」でつないだ initial_prompt として送る。固有名詞がなければ送らない", async () => {
+  test("設定の固有名詞を、whisper に「, 」でつないだ initial_prompt として、添削の LLM に names として送る。固有名詞がなければ initial_prompt は送らない", async () => {
     await record(PRACTICE);
     expect(fake.requests.find(({ path }) => path === "/whisper")?.body).not.toHaveProperty("initial_prompt");
 
@@ -145,6 +145,8 @@ describe("録音して添削する", () => {
     await json(await send("/api/settings", { method: "PUT", body, type: "application/json" }));
     await record(PRACTICE);
     expect(fake.requests.find(({ path }) => path === "/whisper")?.body).toMatchObject({ initial_prompt: "Example Kit, foo-bar.js" });
+    const asked = fake.requests.find(({ path }) => path === "/v1/messages")?.body.messages as { content: string }[] | undefined;
+    expect(JSON.parse(asked?.[0]?.content ?? "{}")).toMatchObject({ names: ["Example Kit", "foo-bar.js"] });
   });
 
   test("間違いの種類・文法・カードにする文を足す前の添削は、それらを null にして読める", async () => {

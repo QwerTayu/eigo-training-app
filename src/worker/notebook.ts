@@ -928,7 +928,8 @@ export class Notebook extends DurableObject<Env> {
         .exec<{ topic_title: string; transcript: string | null }>("SELECT topic_title, transcript FROM recordings WHERE id = ?", recordingId)
         .toArray();
       if (!row?.transcript) throw new Error(`Recording ${recordingId} has no transcript to correct`);
-      const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(correctionRequest(row.topic_title, row.transcript)));
+      const request = correctionRequest(row.topic_title, row.transcript, this.settings().terms);
+      const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(request));
       this.#settle(job, () => {
         this.#sql.exec("UPDATE recordings SET feedback = ? WHERE id = ?", JSON.stringify(feedback), recordingId);
         const drafts = mistakeDrafts({ id: recordingId, topicTitle: row.topic_title }, feedback.mistakes);

@@ -12,6 +12,7 @@ const NO_GRAMMAR = "none";
 const SYSTEM = `You coach an adult Japanese learner of English, around CEFR B1, on speaking.
 You get the topic of a short talk and a speech-recognition transcript of it. The learner spoke without notes.
 The transcript has no reliable punctuation and drops filler words, so never count punctuation, capital letters or fillers as mistakes.
+You also get names: proper nouns the learner often says, such as their own projects and tools, spelled correctly. Speech recognition may mishear them. When words in the transcript sound like one of these names, read them as that name and write the name as given in the rewrite. Never count these names, or how the transcript spells them, as mistakes.
 
 Return three things:
 - rewrite: the whole talk as a fluent speaker would say it. Keep the learner's ideas and their order. Use spoken English with contractions and everyday words, about as long as the original.
@@ -42,10 +43,11 @@ const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
 const STRING = { type: "string" } as const;
 
-export function correctionRequest(topic: string, transcript: string): LlmRequest {
+/** `names` は設定のよく使う固有名詞。正しい書き方として渡し、間違いにさせない。 */
+export function correctionRequest(topic: string, transcript: string, names: readonly string[]): LlmRequest {
   return {
     system: SYSTEM,
-    user: JSON.stringify({ topic, transcript }),
+    user: JSON.stringify({ topic, transcript, names }),
     schema: {
       type: "object",
       properties: {
