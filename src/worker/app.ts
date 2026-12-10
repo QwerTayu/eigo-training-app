@@ -1,6 +1,6 @@
 import { type CardCheckId, MAX_CHECK_MS, parseAttempts } from "../domain/card-checks.ts";
 import type { CardId } from "../domain/cards.ts";
-import { type Day, dayAt } from "../domain/day.ts";
+import { type Day, dayAt, parseDay } from "../domain/day.ts";
 import type { JobId } from "../domain/jobs.ts";
 import { ITEM_ID, MAX_AMOUNT, parseMenu } from "../domain/menu.ts";
 import { InvalidInput, readInteger, readMatching, readRecord } from "../domain/parse.ts";
@@ -74,6 +74,9 @@ interface Call {
   readonly params: Readonly<Record<string, string | undefined>>;
 }
 
+/** 外の日報の仕組みが読む、1 日の練習。 */
+export const REPORT_PATH = "/api/report";
+
 type Handler = (call: Call) => Promise<Response>;
 type Route = readonly [URLPattern, Readonly<Record<string, Handler>>];
 
@@ -105,8 +108,8 @@ const ROUTES: readonly Route[] = [
     },
   }),
   route("/api/sources/:item", {
-    GET: async ({ notebook, params }) =>
-      Response.json(await notebook.itemSources(readMatching(params.item, "item", ITEM_ID, "a menu item id"))),
+    GET: async ({ notebook, today, params }) =>
+      Response.json(await notebook.itemSources(readMatching(params.item, "item", ITEM_ID, "a menu item id"), today)),
   }),
   route("/api/menu", {
     GET: async ({ notebook }) => Response.json(await notebook.menu()),
@@ -185,6 +188,12 @@ const ROUTES: readonly Route[] = [
       return view ? Response.json(view, { status: 202 }) : refuse("notFound");
     },
   }),
+  route(REPORT_PATH, {
+    GET: async ({ request, notebook, today }) => {
+      const day = new URL(request.url).searchParams.get("day");
+      return Response.json(await notebook.report(day === null ? today : readReportDay(day, today), today));
+    },
+  }),
   route("/api/history", { GET: async ({ notebook, today }) => Response.json(await notebook.history(today)) }),
   route("/api/settings", {
     GET: async ({ notebook }) => Response.json(await notebook.settings()),
@@ -241,6 +250,14 @@ async function readBody(request: Request): Promise<unknown> {
   const text = await request.text();
   if (text.length > MAX_BODY) throw new InvalidInput(`Keep the body under ${MAX_BODY} characters`);
   return readJson(text, "the body");
+}
+
+/** 日報の日。今日か、それより前の日だけを受ける。 */
+function readReportDay(value: string, today: Day): Day {
+  const day = parseDay(value);
+  if (day === null) throw new InvalidInput("Write day as YYYY-MM-DD");
+  if (day > today) throw new InvalidInput("Set day to today or an earlier day");
+  return day;
 }
 
 function readJson(text: string, path: string): unknown {

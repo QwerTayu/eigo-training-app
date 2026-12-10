@@ -62,6 +62,7 @@ import {
   summaryOf,
   type TimedWord,
 } from "../domain/recordings.ts";
+import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import type { ItemSourcesView, Source, SourceUrl, SourcesView } from "../domain/sources.ts";
@@ -387,15 +388,17 @@ export class Notebook extends DurableObject<Env> {
     };
   }
 
-  /** その練習の記録に付けた教材を、URL ごとにまとめる。最後に付けたのが新しい順に、すべて。 */
-  itemSources(itemId: string): ItemSourcesView {
+  /** その練習の記録に付けた教材を、`through` の日までの記録で、URL ごとにまとめる。最後に付けたのが新しい順に、すべて。 */
+  itemSources(itemId: string, through: Day): ItemSourcesView {
     const rows = this.#sql.exec<ItemSourceRow>(
-      `SELECT l.source_url, COUNT(DISTINCT l.day) AS days, MAX(l.day) AS last_day,
-        (SELECT m.source_memo FROM logs m
+      `WITH upto AS (SELECT * FROM logs WHERE day <= ?)
+      SELECT l.source_url, COUNT(DISTINCT l.day) AS days, MAX(l.day) AS last_day,
+        (SELECT m.source_memo FROM upto m
           WHERE m.item_id = l.item_id AND m.source_url = l.source_url AND m.source_memo IS NOT NULL
           ORDER BY m.id DESC LIMIT 1) AS source_memo
-      FROM logs l WHERE l.item_id = ? AND l.source_url IS NOT NULL
+      FROM upto l WHERE l.item_id = ? AND l.source_url IS NOT NULL
       GROUP BY l.source_url ORDER BY MAX(l.id) DESC`,
+      through,
       itemId,
     );
     return {
@@ -705,6 +708,40 @@ export class Notebook extends DurableObject<Env> {
     else this.#enqueueForCheck(id, "judgeCardCheck", this.settings().provider, now);
     await this.#wake();
     return this.cardCheck(id);
+  }
+
+  /**
+   * 日報に載せる `day` の練習。`today` は本当の今日で、記録のない日を「まだ」か「お休み」かに分ける。
+   * 数は `day` までの記録から出すので、あとの日に記録しても変わらない。目標と練習の名前だけは、今のメニューから出す。
+   */
+  report(day: Day, today: Day): Report {
+    const [cards] = this.#sql
+      .exec<{ answered: number; said: number }>(
+        `SELECT COUNT(DISTINCT card_id) AS answered, COUNT(DISTINCT CASE WHEN result = 'said' THEN card_id END) AS said
+        FROM card_answers WHERE day = ?`,
+        day,
+      )
+      .toArray();
+    const sourced = this.#sql
+      .exec<{ item_id: string; source_url: string }>(
+        "SELECT item_id, source_url FROM logs WHERE day = ? AND source_url IS NOT NULL GROUP BY item_id, source_url ORDER BY MAX(id) DESC",
+        day,
+      )
+      .toArray();
+    return reportOf({
+      today,
+      view: this.today(day),
+      cards: cards ?? { answered: 0, said: 0 },
+      measured: this.#sql
+        .exec<RecordingRow>(`SELECT ${RECORDING_COLUMNS} FROM recordings WHERE day = ? AND mode = 'measured' ORDER BY id`, day)
+        .toArray()
+        .map(toRecording),
+      sourced: sourced.map(({ item_id, source_url }) => ({
+        itemId: item_id,
+        url: source_url as SourceUrl,
+        used: this.itemSources(item_id, day).sources,
+      })),
+    });
   }
 
   history(today: Day): HistoryView {
