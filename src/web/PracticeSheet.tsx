@@ -346,12 +346,21 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 {materials?.found && materials.found.candidates.length > 0 && (
                   <ul>
                     {materials.found.candidates.map((candidate) => (
-                      <li key={candidate.url}>
+                      <li key={candidate.url} class="find">
                         <button type="button" onClick={() => pickCandidate(candidate)}>
                           <span class="recent-title find-title">{candidate.title}</span>
                           <span class="recent-note">{candidateNote(candidate)}</span>
                           {candidate.reason !== "" && <span class="find-reason">{candidate.reason}</span>}
                         </button>
+                        <a
+                          class="text-button find-open"
+                          href={candidate.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`${candidate.title}を開く`}
+                        >
+                          開く
+                        </a>
                       </li>
                     ))}
                   </ul>

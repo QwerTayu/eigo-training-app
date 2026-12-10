@@ -2349,6 +2349,28 @@ html:has(.sheet[open]) {
   margin-top: 8px;
 }
 
+/* 候補の行は、押すと欄に入れるボタンと、右の端の、新しいタブで開く「開く」を並べる。線は行に引く。 */
+.picks li.find {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.picks li.find button {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-bottom: 0;
+}
+
+.find-open {
+  flex-shrink: 0;
+  min-width: 56px;
+  margin-right: -10px;
+  justify-content: center;
+  font-size: 15px;
+}
+
 .find-title {
   display: -webkit-box;
   -webkit-line-clamp: 2;
