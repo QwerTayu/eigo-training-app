@@ -1,3 +1,4 @@
+import type { CardCheckJobInput, JudgeCardCheckResult } from "./card-checks.ts";
 import type { GenerateCardsInput, GenerateCardsResult } from "./cards.ts";
 import type { CorrectRecordingResult, RecordingJobInput, SpeechNumbers, TranscriberName } from "./recordings.ts";
 import type { ProviderName } from "./settings.ts";
@@ -16,6 +17,14 @@ export interface JobKinds {
     readonly result: CorrectRecordingResult;
     readonly provider: ProviderName;
   };
+  /** 通して録ったカードの録音を文字にする。`words` は聞き取れた語の数。 */
+  readonly transcribeCardCheck: {
+    readonly input: CardCheckJobInput;
+    readonly result: { readonly words: number };
+    readonly provider: TranscriberName;
+  };
+  /** 文字にしたものをカードごとに分け、LLM に確かめてもらう。 */
+  readonly judgeCardCheck: { readonly input: CardCheckJobInput; readonly result: JudgeCardCheckResult; readonly provider: ProviderName };
 }
 
 export type JobKind = keyof JobKinds;
