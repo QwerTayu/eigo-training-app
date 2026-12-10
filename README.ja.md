@@ -196,6 +196,85 @@ await fetch("/api/settings", {
 
 仕事が失敗したら、`POST /api/recordings/:id/retry` で失敗した仕事をもう一度並べる。文字にできなかった録音は音を残しているので、同じ音を送り直す。
 
+## 日報
+
+外の日報の仕組みは、`GET /api/report` で 1 日の英語の練習を読み、日報のカードに載せる。`lines` は、そのまま 1 行ずつ載せる日本語で、`numbers` は行の元の数。文字にしたもの・言い直し・間違いのわけは返さない。
+
+日報の仕組みは、Access のサービストークンで Access を通る。サービストークンで通れるのは、`ACCESS_REPORT_CLIENT_ID` に書いたトークンの `GET /api/report` だけで、ほかの経路は `403` の `forbidden` になる。Worker は、Access の JWT に `email` があればログインした人、`common_name` があればサービストークン（`common_name` が Client ID）と見分ける。見分け方は、Cloudflare の文書の [Application token](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/) の中身の例による。
+
+### サービストークンを通す
+
+1. Cloudflare Zero Trust で、サービストークンを作る。Client Secret は作ったときにしか出ないので、そのまま日報の仕組みの側に置く。
+2. このアプリの Access アプリケーションに、アクションが Service Auth のポリシーを足し、Include でそのサービストークンを選ぶ。別の Access アプリケーションを作ると AUD が変わり、Worker が `401` で断る。
+3. `wrangler.jsonc` の `vars` の `ACCESS_REPORT_CLIENT_ID` に、サービストークンの Client ID（`<32 桁の 16 進>.access`）を書いて、デプロイする。書かなければ、どのサービストークンも `403` になる。
+
+Client Secret は、日報の仕組みのマシンで、その仕組みだけが読めるところ（macOS のキーチェーンか、パーミッションが `600` のファイル）に置く。このリポジトリ、Worker の secret、コマンドの引数、ログには出さない。
+
+### 日報を読む
+
+日報の仕組みは、`CF-Access-Client-Id` と `CF-Access-Client-Secret` のヘッダーを付けて送る。curl なら、2 つのヘッダーをファイルに書き、`-H @<ファイル>` で渡すと、Client Secret がコマンドの引数に出ない。
+
+```sh
+# ~/.config/eigo-report/access-headers（パーミッション 600）
+# CF-Access-Client-Id: 00000000000000000000000000000000.access
+# CF-Access-Client-Secret: <Client Secret>
+curl --fail-with-body -H @"$HOME/.config/eigo-report/access-headers" "https://eigo.example.com/api/report?day=2026-12-10"
+```
+
+`day` は `YYYY-MM-DD` で、`TIME_ZONE` の暦の日。書かなければ今日。今日より先の日は断る。前の日の数は、その日までの記録から出す。目標と練習の名前だけは、今のメニューから出す。
+
+答えの例:
+
+```json
+{
+  "day": "2026-12-10",
+  "lines": [
+    "英語の練習は25分（目標20分、4日つづいた）",
+    "瞬間英作文は2枚言えた",
+    "測る録音は115語/分（住んでいる町を紹介する）",
+    "シャドーイングは『TED の 1 分』（3日目）"
+  ],
+  "numbers": {
+    "minutes": 25,
+    "goal": 20,
+    "streak": 4,
+    "daily": [
+      { "itemId": "shadowing", "label": "シャドーイング", "minutes": 10, "met": true },
+      { "itemId": "ja-to-en", "label": "日本語を見て英語で言う", "minutes": 15, "met": true },
+      { "itemId": "record-review", "label": "録音して添削", "minutes": 0, "met": false }
+    ],
+    "weekly": [{ "itemId": "talk", "label": "英語で人と話す", "count": 0, "met": false }],
+    "cardsAnswered": 3,
+    "cardsSaid": 2,
+    "measured": [{ "topic": "住んでいる町を紹介する", "wordsPerMinute": 115, "words": 20, "silences": 1, "mistakes": 4 }],
+    "sources": [
+      { "itemId": "shadowing", "item": "シャドーイング", "url": "https://example.com/clip", "memo": "TED の 1 分", "dayCount": 3 }
+    ]
+  }
+}
+```
+
+`lines` は、次の順に並ぶ。
+
+- 1 行目はいつも出る。その日の分数、毎日の目標、続いた日数。記録のない日は、今日なら「英語の練習はまだ」で、昨日まで続いていれば「英語の練習はまだ（昨日まで3日つづいた）」のように添える。前の日なら「英語の練習はお休み」。
+- その日にカードに答えていれば、言えたカードの数。数え方は、カードの画面の「今日言えた」と同じで、その日の最後の答えが「言えた」のカードを数える。確かめで戻したカードは、その日にもう一度言えるまで入らない。
+- その日に文字にできた測る録音があれば、いちばん新しい回の 1 分あたりの語数と、お題。2 回以上なら「測る録音は115語/分（住んでいる町を紹介する、ほか1回）」のように添える。
+- その日の記録に教材を付けていれば、最後に付けたものから 2 つまで。メモがあればメモを題にし、なければ URL のホスト名を出す。何日目かは、その練習でその教材を付けた、その日までの日数。
+
+長いお題・メモ・練習の名前は、「…」で切る。`numbers` の `streak` は、今日の画面がその日に出す続いた日数で、その日に記録がなければ前の日までの分。`mistakes` は、まだ添削していなければ `null`。`sources` の `item` は、メニューから消した練習なら `null`。
+
+断るときは、ほかの経路と同じく `{"reason": "..."}` で返す。
+
+| 番号 | `reason` | とき |
+|---|---|---|
+| `400` | `badRequest` | `day` の形が違うか、今日より先の日 |
+| `401` | `signIn` | Access の JWT がないか、このアプリのものでない |
+| `403` | `forbidden` | `ACCESS_REPORT_CLIENT_ID` を書いていないか、ほかのサービストークン |
+| `500` | `misconfigured` | `ACCESS_REPORT_CLIENT_ID` の形が違うか、例の値のまま |
+| `503` | `unavailable` | Access の公開鍵を取れないなど、答えられなかった |
+
+ヘッダーが違うか、ポリシーに入っていないサービストークンは、Worker に届く前に Access が断る。その答えは、このアプリの JSON ではない。
+
 ## API
 
 本番では、どの経路も Access の内側にある。答えはどれも JSON。
@@ -223,10 +302,11 @@ await fetch("/api/settings", {
 | `GET` | `/api/card-checks/:id` | | 確かめ（写したカードと時刻、判定）と、いちばん新しい仕事 |
 | `POST` | `/api/card-checks/:id/retry` | `{}` | 確かめとその仕事（`202`） |
 | `GET` | `/api/history` | | 直近 28 日の分数、毎日の目標、お題ごとの測る録音、直近 4 週とその前の 4 週の、種類ごとの間違いの数と、添削した録音とカードの確かめの数 |
+| `GET` | `/api/report`、前の日なら `?day=2026-12-09` | | その日の日報の行と数（[日報](#日報)） |
 | `GET` | `/api/settings` | | 設定 |
 | `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...], "level": "easy", "unit": null}` | 設定 |
 
-`amount` は、毎日の練習なら分、毎週の練習なら回。`source` の URL は `http://` か `https://` で始まるものだけで、URL の形に直して残すので、`https://Example.com/a` と `https://example.com/a` は同じ教材になる。メモはなくてよく、200 文字まで。今日の画面の値には、練習ごとに今日の最後の記録 `lastEntry`（`id` と `amount`）が入る。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/records/reset` は、練習の記録と付けた教材の URL とメモ、カードへの答え、録音と音・文字にしたもの・添削、録音の間違いから作ったカード、通して録ったカードの録音と音・文字にしたもの・確かめ、終わった仕事を消す。メニュー・設定・場面から作ったカードは残し、どのカードもまだ出していないカードに戻る。並んでいるか動いている録音と確かめの仕事は、録音・確かめと一緒に消え、終わっても何も書かず、カードも戻さない。作っている文の仕事は、そのまま続く。送り直しても、それ以上は変わらない。設定の画面のいちばん下の「記録を消す」は、1 回確かめてからこれを送る。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`replaceUnseen` を付けると、並べる前に、まだ一度も答えていないカードを消す。録音の間違いから作ったカードは消さない。終わっていない仕事を返すときは消さない。`PUT /api/settings` の `level` は `easy`・`normal`・`hard`、`unit` は `src/domain/grammar.ts` の文法の id か `null`。どちらもない設定は、`easy` と `null` として読む。`POST /api/recordings/:id/retry` と `POST /api/card-checks/:id/retry` は、その録音か確かめのいちばん新しい仕事が失敗していなければ、何もしない。`POST /api/card-checks` は、帳面にないカードを飛ばし、1 枚も残らなければ `unknownCard` で断る。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`、`unknownCard`）、`401`（`signIn`）、`403`（`foreignPage`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
+`amount` は、毎日の練習なら分、毎週の練習なら回。`source` の URL は `http://` か `https://` で始まるものだけで、URL の形に直して残すので、`https://Example.com/a` と `https://example.com/a` は同じ教材になる。メモはなくてよく、200 文字まで。今日の画面の値には、練習ごとに今日の最後の記録 `lastEntry`（`id` と `amount`）が入る。`POST /api/log/undo` は、その記録が今日のその練習の最後の記録のときだけ消す。同じものを送り直しても、それ以上は消えない。`POST /api/records/reset` は、練習の記録と付けた教材の URL とメモ、カードへの答え、録音と音・文字にしたもの・添削、録音の間違いから作ったカード、通して録ったカードの録音と音・文字にしたもの・確かめ、終わった仕事を消す。メニュー・設定・場面から作ったカードは残し、どのカードもまだ出していないカードに戻る。並んでいるか動いている録音と確かめの仕事は、録音・確かめと一緒に消え、終わっても何も書かず、カードも戻さない。作っている文の仕事は、そのまま続く。送り直しても、それ以上は変わらない。設定の画面のいちばん下の「記録を消す」は、1 回確かめてからこれを送る。`POST /api/cards/generate` は、終わっていない仕事があれば、新しく並べずにそれを返す。`replaceUnseen` を付けると、並べる前に、まだ一度も答えていないカードを消す。録音の間違いから作ったカードは消さない。終わっていない仕事を返すときは消さない。`PUT /api/settings` の `level` は `easy`・`normal`・`hard`、`unit` は `src/domain/grammar.ts` の文法の id か `null`。どちらもない設定は、`easy` と `null` として読む。`POST /api/recordings/:id/retry` と `POST /api/card-checks/:id/retry` は、その録音か確かめのいちばん新しい仕事が失敗していなければ、何もしない。`POST /api/card-checks` は、帳面にないカードを飛ばし、1 枚も残らなければ `unknownCard` で断る。仕事の `status` は `queued` から `running` に進み、`result` を持って `done` になるか、`error`（`{"reason": "...", "detail": "..."}`）を持って `failed` になる。断るときは `{"reason": "..."}` を、次のどれかの番号で返す。`400`（`badRequest`、`unknownItem`、`unknownTopic`、`unknownCard`）、`401`（`signIn`）、`403`（`foreignPage`、`forbidden`）、`404`、`405`、`409`（`notUndoable`）、`500`（`misconfigured`）、`503`（`unavailable`）。
 
 ## ライセンス
 

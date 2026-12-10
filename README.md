@@ -196,6 +196,85 @@ The numbers come from the word timings:
 
 If a job fails, `POST /api/recordings/:id/retry` queues the failed job again. A failed transcription keeps its audio, so the retry sends the same audio.
 
+## Daily report
+
+An outside daily-report system reads one day of English practice from `GET /api/report` and puts it on its report card. `lines` holds Japanese lines to print one per row. `numbers` holds the numbers behind them. The answer never includes transcripts, rewrites or the reasons for corrections.
+
+The report system passes Access with an Access service token. A service token reaches only `GET /api/report`, and only the token whose Client ID is in `ACCESS_REPORT_CLIENT_ID`. Every other path answers `403` with `forbidden`. The Worker tells the two kinds of caller apart by the Access JWT. A JWT with `email` comes from a person who signed in. A JWT with `common_name` comes from a service token, and `common_name` is its Client ID. The example payloads in Cloudflare's [Application token](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/) page show these claims.
+
+### Let the service token in
+
+1. In Cloudflare Zero Trust, create a service token. Cloudflare shows the Client Secret only once, so store it on the report system's side right away.
+2. In this app's Access application, add a policy with the Service Auth action, and select the service token in its Include rule. Do not create a separate Access application for the path. It has its own AUD, and the Worker answers `401`.
+3. In `wrangler.jsonc`, set `ACCESS_REPORT_CLIENT_ID` in `vars` to the token's Client ID (`<32 hex digits>.access`), then deploy. Without it, every service token gets `403`.
+
+Keep the Client Secret on the report system's machine, where only that system can read it, such as the macOS Keychain or a file with mode `600`. Never put it in this repository, in a Worker secret, in a command line or in a log.
+
+### Read a report
+
+Send the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers. With curl, write both headers in a file and pass it with `-H @<file>`, so the Client Secret stays out of the command line.
+
+```sh
+# ~/.config/eigo-report/access-headers (mode 600)
+# CF-Access-Client-Id: 00000000000000000000000000000000.access
+# CF-Access-Client-Secret: <Client Secret>
+curl --fail-with-body -H @"$HOME/.config/eigo-report/access-headers" "https://eigo.example.com/api/report?day=2026-12-10"
+```
+
+`day` is a `YYYY-MM-DD` calendar day in `TIME_ZONE`. Without it, the report is for today. A day after today is refused. The numbers for a past day come from the logs up to that day. Only the goal and the item labels come from the current menu.
+
+An example answer:
+
+```json
+{
+  "day": "2026-12-10",
+  "lines": [
+    "英語の練習は25分（目標20分、4日つづいた）",
+    "瞬間英作文は2枚言えた",
+    "測る録音は115語/分（住んでいる町を紹介する）",
+    "シャドーイングは『TED の 1 分』（3日目）"
+  ],
+  "numbers": {
+    "minutes": 25,
+    "goal": 20,
+    "streak": 4,
+    "daily": [
+      { "itemId": "shadowing", "label": "シャドーイング", "minutes": 10, "met": true },
+      { "itemId": "ja-to-en", "label": "日本語を見て英語で言う", "minutes": 15, "met": true },
+      { "itemId": "record-review", "label": "録音して添削", "minutes": 0, "met": false }
+    ],
+    "weekly": [{ "itemId": "talk", "label": "英語で人と話す", "count": 0, "met": false }],
+    "cardsAnswered": 3,
+    "cardsSaid": 2,
+    "measured": [{ "topic": "住んでいる町を紹介する", "wordsPerMinute": 115, "words": 20, "silences": 1, "mistakes": 4 }],
+    "sources": [
+      { "itemId": "shadowing", "item": "シャドーイング", "url": "https://example.com/clip", "memo": "TED の 1 分", "dayCount": 3 }
+    ]
+  }
+}
+```
+
+`lines` comes in this order.
+
+- The first line is always there. It gives the day's minutes, the daily goal and the streak. On a day with no logs, it reads 英語の練習はまだ (not yet) for today, or 英語の練習はまだ（昨日まで3日つづいた） when the streak up to yesterday is 3. For a past day, it reads 英語の練習はお休み (a day off).
+- If you answered cards that day, the next line gives how many you said. It counts the same way as 今日言えた on the cards screen: a card counts when its last answer that day is 言えた. A card that a session check sent back does not count until you say it again that day.
+- If a measured recording from that day has a transcript, the next line gives the words per minute of the newest one and its topic. With two or more, it adds how many others there were, as in 測る録音は115語/分（住んでいる町を紹介する、ほか1回）.
+- If logs that day have materials attached, up to two lines follow, the most recently attached first. Each shows the memo as the title, or the URL's host name when there is no memo, and which day this is for that material in that item, counting up to that day.
+
+Long topics, memos and item labels are cut with 「…」. `numbers.streak` is the streak the 今日 screen shows on that day, so a day without logs gives the streak up to the day before. `mistakes` is `null` until the recording is corrected. In `sources`, `item` is `null` for an item no longer in the menu.
+
+A refusal is `{"reason": "..."}`, as on every other path.
+
+| Status | `reason` | When |
+|---|---|---|
+| `400` | `badRequest` | `day` is malformed or after today |
+| `401` | `signIn` | The Access JWT is missing or is not for this app |
+| `403` | `forbidden` | `ACCESS_REPORT_CLIENT_ID` is not set, or the request used another service token |
+| `500` | `misconfigured` | `ACCESS_REPORT_CLIENT_ID` is malformed or still the example value |
+| `503` | `unavailable` | The Worker could not answer, for example because it could not fetch the Access keys |
+
+Access refuses a request with wrong headers, or with a service token that no policy admits, before the Worker sees it. That answer is not this app's JSON.
+
 ## API
 
 Every route sits behind Access in production. Every answer is JSON.
@@ -223,10 +302,11 @@ Every route sits behind Access in production. Every answer is JSON.
 | `GET` | `/api/card-checks/:id` | | The check (the copied cards with their timings, and the verdicts) and its latest job |
 | `POST` | `/api/card-checks/:id/retry` | `{}` | The check and its job, with `202` |
 | `GET` | `/api/history` | | Minutes for each of the last 28 days, the daily goal, the measured recordings for each topic, and the mistakes by kind, the corrected recordings and the checked sessions over the last four weeks and the four weeks before |
+| `GET` | `/api/report`, or `?day=2026-12-09` for a past day | | That day's report lines and numbers. See [Daily report](#daily-report) |
 | `GET` | `/api/settings` | | The settings |
 | `PUT` | `/api/settings` | `{"provider": "claude", "scenes": ["..."], "topics": [...], "level": "easy", "unit": null}` | The settings |
 
-`amount` is minutes for a daily item and times for a weekly item. A `source` URL must start with `http://` or `https://` and is kept in its normalized form, so `https://Example.com/a` and `https://example.com/a` are the same material. The memo is optional, up to 200 characters. Today's view gives each item its `lastEntry` today, with its `id` and `amount`. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/records/reset` deletes the logs with their URLs and memos, the answers to the cards, the recordings with their audio, transcripts and corrections, the cards made from those recordings, the recorded card sessions with their audio, transcripts and checks, and the finished jobs. It keeps the menu, the settings and the cards made from scenes, and every card becomes new again. A recording or check job that is queued or running goes with its recording or check, writes nothing when it ends, and sends no card back. A batch of cards being written carries on. Sending it again does nothing more. The 記録を消す button at the bottom of the settings screen sends it after one confirmation. `POST /api/cards/generate` returns the unfinished job instead when there is one. With `replaceUnseen`, it first deletes the cards you have never answered, except those made from your recordings, unless it returns an unfinished job. In `PUT /api/settings`, `level` is `easy`, `normal` or `hard`, and `unit` is a grammar id from `src/domain/grammar.ts` or `null`. Settings without them read as `easy` and `null`. `POST /api/recordings/:id/retry` and `POST /api/card-checks/:id/retry` do nothing when the latest job of that recording or check has not failed. `POST /api/card-checks` skips cards that are not in the notebook and refuses with `unknownCard` when none are left. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`, `unknownCard`), `401` (`signIn`), `403` (`foreignPage`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
+`amount` is minutes for a daily item and times for a weekly item. A `source` URL must start with `http://` or `https://` and is kept in its normalized form, so `https://Example.com/a` and `https://example.com/a` are the same material. The memo is optional, up to 200 characters. Today's view gives each item its `lastEntry` today, with its `id` and `amount`. `POST /api/log/undo` removes that entry only when it is the last entry for its item today. Sending it again does nothing more. `POST /api/records/reset` deletes the logs with their URLs and memos, the answers to the cards, the recordings with their audio, transcripts and corrections, the cards made from those recordings, the recorded card sessions with their audio, transcripts and checks, and the finished jobs. It keeps the menu, the settings and the cards made from scenes, and every card becomes new again. A recording or check job that is queued or running goes with its recording or check, writes nothing when it ends, and sends no card back. A batch of cards being written carries on. Sending it again does nothing more. The 記録を消す button at the bottom of the settings screen sends it after one confirmation. `POST /api/cards/generate` returns the unfinished job instead when there is one. With `replaceUnseen`, it first deletes the cards you have never answered, except those made from your recordings, unless it returns an unfinished job. In `PUT /api/settings`, `level` is `easy`, `normal` or `hard`, and `unit` is a grammar id from `src/domain/grammar.ts` or `null`. Settings without them read as `easy` and `null`. `POST /api/recordings/:id/retry` and `POST /api/card-checks/:id/retry` do nothing when the latest job of that recording or check has not failed. `POST /api/card-checks` skips cards that are not in the notebook and refuses with `unknownCard` when none are left. A job's `status` moves from `queued` to `running`, then to `done` with a `result` or to `failed` with an `error` (`{"reason": "...", "detail": "..."}`). A refusal is `{"reason": "..."}` with one of these statuses: `400` (`badRequest`, `unknownItem`, `unknownTopic`, `unknownCard`), `401` (`signIn`), `403` (`foreignPage`, `forbidden`), `404`, `405`, `409` (`notUndoable`), `500` (`misconfigured`) and `503` (`unavailable`).
 
 ## Licence
 

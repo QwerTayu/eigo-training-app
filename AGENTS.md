@@ -15,6 +15,7 @@
 - **秘密の値は Worker の secret だけに置く。** `wrangler secret put` に標準入力で渡し、コマンドの引数・ファイル・ログに出さない。今使う secret は、カードの文と添削を Claude に頼む `ANTHROPIC_API_KEY` だけ。使わない secret は宣言しない。
 - **本物の LLM と Workers AI には、手元からもテストからも送らない。** 手元では `npm run fake-llm` の偽の LLM と偽の whisper に、テストでは `src/worker/testing/fake-llm.ts` に答えさせる。
 - **`/api` は、Access の JWT を確かめてから通す。** workers.dev とプレビューの URL は Access を通らないので出さない。データを変えるリクエストは、同じ origin のページからだけ受ける。
+  - JWT に `email` があればログインした人で、どの経路にも通す。`common_name` があれば Access のサービストークンで、vars の `ACCESS_REPORT_CLIENT_ID` のトークンの `GET /api/report` だけを通し、ほかは `403` にする。どちらもない JWT も `403`。日報の答えには、文字にしたものと添削の文を入れない。
 
 ## 進め方
 
@@ -37,7 +38,7 @@
 - メニュー・記録・カード・録音・仕事・設定は、SQLite の Durable Object `Notebook` 1 つ（`idFromName("me")`）に置く。初めて起きたときに、見本のメニューと設定を入れる。表や設定の形を変えたら、前の形の行を、帳面が起きたときに新しい形に直す（例は、お題のない設定に見本のお題を足すところ）。
 - 日の変わり目は vars の `TIME_ZONE` で決め、週は月曜に始まる。今日が何日かは Worker が決め、画面からは受け取らない。
 - 外から来るデータ（リクエストの本文、vars、帳面に書いたメニュー）は、入口で確かめて型に直す。中では確かめ直さない。
-- 今日の値（今日の分数、毎日の目標、練習ごとの進み、続いた日数、今週の回数）は、`src/domain/today.ts` の純粋な関数で出す。カードの復習の箱と今日のカードの並びは `src/domain/cards.ts`、次に作る文の難しさは `src/domain/level.ts`、文法の型は `src/domain/grammar.ts`、仕事の状態の進め方は `src/domain/jobs.ts`、録音の数（1 分あたりの語数、沈黙）と記録の画面の値は `src/domain/recordings.ts`、録音を運ぶ WAV は `src/domain/wav.ts`。Worker と画面は、`src/domain` の型を共有する。
+- 今日の値（今日の分数、毎日の目標、練習ごとの進み、続いた日数、今週の回数）は、`src/domain/today.ts` の純粋な関数で出す。カードの復習の箱と今日のカードの並びは `src/domain/cards.ts`、次に作る文の難しさは `src/domain/level.ts`、文法の型は `src/domain/grammar.ts`、仕事の状態の進め方は `src/domain/jobs.ts`、録音の数（1 分あたりの語数、沈黙）と記録の画面の値は `src/domain/recordings.ts`、外の日報に渡す行と数は `src/domain/report.ts`、録音を運ぶ WAV は `src/domain/wav.ts`。Worker と画面は、`src/domain` の型を共有する。
 - 時間のかかる仕事（文を作る、録音を文字にする、添削する）は、帳面の `jobs` 表に並べてすぐ答え、帳面の `alarm()` で 1 つずつ動かす。`ctx.waitUntil` は使わない。状態は `queued`・`running`・`done`・`failed` で、`advance()` が決めた道でだけ進める。動かしたまま止まった仕事は、次の alarm が並べ直すか失敗にする。仕事の種類を足すときは、`JobKinds` に、入力・結果・頼む先（`provider`）を足す。仕事の結果と、そのときに書くもの（カード、文字にした録音、添削、次の仕事）は、`#settle` の 1 つのトランザクションで書く。
 - LLM と文字起こしの答えは外から来たデータとして扱い、入口（`src/worker/card-writer.ts`、`src/worker/coach.ts`、`src/worker/transcriber.ts`）で確かめて型に直す。形が違えば、投げずに仕事をわけ付き（`JobFailure`）で失敗にする。LLM は `src/worker/llm.ts` の `Llm` の形で頼み、Claude は fetch、Qwen は Workers VPC の `MESH` バインディング越しに送る。`MESH` は手元で動かないので、`npm run dev` は `--local` で動かす。
 - 録音は、画面が 16 kHz・モノラル・16 ビットの WAV に直して送る。Worker は WAV だけを受け、長さは標本の数で確かめる（1 秒から 3 分）。音は帳面の `recording_audio` に 1 MB ごとに置き、文字にできたら消す。R2 は使わない。
