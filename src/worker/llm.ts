@@ -21,6 +21,32 @@ export interface Llm {
   complete(request: LlmRequest): Promise<string>;
 }
 
+/** Web で調べてもらう頼み。答えの形は縛らず、調べたことを文で書いてもらう。`maxUses` は検索の回数の上限。 */
+export interface SearchRequest {
+  readonly system: string;
+  readonly user: string;
+  readonly maxUses: number;
+}
+
+/** 検索で見つかったページ。 */
+export interface SearchResult {
+  readonly url: string;
+  readonly title: string;
+}
+
+/** 調べた結果。`text` は Claude の書いた文、`results` は検索で見つかったページ、`searches` は検索した回数。 */
+export interface SearchNotes {
+  readonly text: string;
+  readonly results: readonly SearchResult[];
+  readonly searches: number;
+}
+
+/** Web で調べる LLM。Claude だけができる。 */
+export interface WebSearch {
+  /** うまくいかなければ JobFailure を投げる。 */
+  search(request: SearchRequest): Promise<SearchNotes>;
+}
+
 /** LLM につなぐための vars・secret・バインディング。 */
 export interface LlmEnv {
   readonly ANTHROPIC_API_KEY?: unknown;
@@ -69,6 +95,71 @@ export function claude({ apiKey, baseUrl, model }: ClaudeConfig, send: Send): Ll
       return claudeText(body);
     },
   };
+}
+
+/**
+ * Anthropic の web search の道具。版は、Haiku 5.5 を含め、どのモデルでも使える基本のもの（web_search_20250305）にする。
+ * Claude が直に検索し、dynamic filtering のコード実行は使わない。
+ */
+const WEB_SEARCH_TOOL = "web_search_20250305";
+/** 長い検索で止まった（pause_turn）答えを、続けて頼む回数の上限。 */
+const MAX_CONTINUATIONS = 2;
+
+/**
+ * Messages API に web search の道具を付けて調べてもらう。考える量は medium にする。
+ * 止まった答えは、それまでの答えをそのまま付けて続きを頼む。検索の回数の上限は、続きの頼みもまとめて数えられる。
+ */
+export function claudeSearch({ apiKey, baseUrl, model }: ClaudeConfig, send: Send): WebSearch {
+  return {
+    async search({ system, user, maxUses }) {
+      const messages: unknown[] = [{ role: "user", content: user }];
+      const text: string[] = [];
+      const results: SearchResult[] = [];
+      let searches = 0;
+      for (let continued = 0; ; continued++) {
+        const body = await post(
+          send,
+          `${baseUrl}/v1/messages`,
+          { "x-api-key": apiKey, "anthropic-version": ANTHROPIC_VERSION },
+          {
+            model,
+            max_tokens: MAX_TOKENS,
+            system,
+            messages,
+            tools: [{ type: WEB_SEARCH_TOOL, name: "web_search", max_uses: maxUses }],
+            output_config: { effort: "medium" },
+          },
+        );
+        checkClaudeStop(body);
+        const content: unknown[] = Array.isArray(body.content) ? body.content : [];
+        for (const block of content) {
+          if (!isRecord(block)) continue;
+          if (block.type === "text" && typeof block.text === "string") text.push(block.text);
+          // 検索の失敗は、content が並びでなく、error_code を持つ 1 つの値で届く。
+          if (block.type === "web_search_tool_result" && Array.isArray(block.content)) results.push(...searchResults(block.content));
+        }
+        searches += searchCount(body.usage);
+        if (body.stop_reason !== "pause_turn") break;
+        if (continued >= MAX_CONTINUATIONS) throw new JobFailure("badOutput", `The search paused more than ${MAX_CONTINUATIONS} times`);
+        messages.push({ role: "assistant", content });
+      }
+      if (text.join("").trim() === "") throw new JobFailure("badOutput", "The search answer had no text");
+      return { text: text.join(""), results, searches };
+    },
+  };
+}
+
+function searchResults(content: readonly unknown[]): SearchResult[] {
+  return content.flatMap((result) =>
+    isRecord(result) && typeof result.url === "string" && typeof result.title === "string" ? [{ url: result.url, title: result.title }] : [],
+  );
+}
+
+/** 答えの usage にある、検索した回数。 */
+function searchCount(usage: unknown): number {
+  const tools = isRecord(usage) ? usage.server_tool_use : undefined;
+  const count = isRecord(tools) ? tools.web_search_requests : undefined;
+  return typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : 0;
 }
 
 /** Ollama の `/api/chat`。答えの形は `format` に JSON Schema を渡して縛る。 */
@@ -127,12 +218,18 @@ async function post(send: Send, url: string, headers: Record<string, string>, bo
   return json;
 }
 
-function claudeText({ stop_reason: stop, stop_details: details, content }: Readonly<Record<string, unknown>>): string {
+/** 断った答えと、max_tokens で切れた答えを JobFailure にする。 */
+function checkClaudeStop({ stop_reason: stop, stop_details: details }: Readonly<Record<string, unknown>>): void {
   if (stop === "refusal") {
     const category = isRecord(details) && typeof details.category === "string" ? ` (${details.category})` : "";
     throw new JobFailure("refused", `Claude declined${category}`);
   }
   if (stop === "max_tokens") throw new JobFailure("badOutput", "The answer was cut off at max_tokens");
+}
+
+function claudeText(body: Readonly<Record<string, unknown>>): string {
+  checkClaudeStop(body);
+  const { content } = body;
   const text = Array.isArray(content)
     ? content.flatMap((block: unknown) => (isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : []))
     : [];

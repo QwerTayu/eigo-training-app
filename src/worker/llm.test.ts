@@ -2,7 +2,7 @@
 import { describe, expect, test } from "vitest";
 import { ConfigError } from "./config.ts";
 import { JobFailure } from "./job-failure.ts";
-import { claude, connect, type LlmRequest, type Send } from "./llm.ts";
+import { claude, claudeSearch, connect, type LlmRequest, type SearchRequest, type Send } from "./llm.ts";
 
 const REQUEST: LlmRequest = {
   system: "You write cards.",
@@ -107,6 +107,86 @@ describe("claude", () => {
     expect(offline.reason).toBe("unreachable");
     const notJson = await failureOf(claude(claudeConfig, fakeSend(() => new Response("ok")).send).complete(REQUEST));
     expect(notJson.reason).toBe("providerError");
+  });
+});
+
+describe("claudeSearch", () => {
+  const SEARCH: SearchRequest = { system: "You find material.", user: "Find 5 talks.", maxUses: 4 };
+  const serverToolUse = { type: "server_tool_use", id: "srvtoolu_1", name: "web_search", input: { query: "example talks" } };
+  const searchResult = {
+    type: "web_search_tool_result",
+    tool_use_id: "srvtoolu_1",
+    content: [
+      { type: "web_search_result", url: "https://example.com/talk", title: "Example talk", encrypted_content: "opaque" },
+      { type: "web_search_result", url: "https://example.org/podcast", title: "Example podcast", encrypted_content: "opaque" },
+    ],
+  };
+  const usage = (searches: number) => ({ input_tokens: 10, output_tokens: 5, server_tool_use: { web_search_requests: searches } });
+
+  /** 決めた答えを、頼まれた順に 1 つずつ返す口。 */
+  const answers = (...bodies: Record<string, unknown>[]) => {
+    let next = 0;
+    return fakeSend(() => claudeAnswer(bodies[next++] ?? {}));
+  };
+
+  test("web search の道具を、回数の上限と一緒に付けて送り、書いた文・見つかったページ・検索の回数を返す", async () => {
+    const { send, sent } = answers({
+      content: [{ type: "text", text: "I'll search." }, serverToolUse, searchResult, { type: "text", text: "1. Example talk", citations: [] }],
+      usage: usage(1),
+    });
+    expect(await claudeSearch(claudeConfig, send).search(SEARCH)).toEqual({
+      text: "I'll search.1. Example talk",
+      results: [
+        { url: "https://example.com/talk", title: "Example talk" },
+        { url: "https://example.org/podcast", title: "Example podcast" },
+      ],
+      searches: 1,
+    });
+    expect(sent).toEqual([
+      {
+        url: "http://127.0.0.1:9/v1/messages",
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": "test-key", "anthropic-version": "2026-10-21" },
+        body: {
+          model: "claude-test-model",
+          max_tokens: 16000,
+          system: "You find material.",
+          messages: [{ role: "user", content: "Find 5 talks." }],
+          tools: [{ type: "web_search_20250305", name: "web_search", max_uses: 4 }],
+          output_config: { effort: "medium" },
+        },
+      },
+    ]);
+  });
+
+  test("止まった答え（pause_turn）は、答えをそのまま付けて続きを頼み、文と検索の回数をつなげる", async () => {
+    const paused = [{ type: "text", text: "Searching. " }, serverToolUse];
+    const { send, sent } = answers(
+      { stop_reason: "pause_turn", content: paused, usage: usage(1) },
+      { content: [searchResult, { type: "text", text: "Done." }], usage: usage(2) },
+    );
+    const notes = await claudeSearch(claudeConfig, send).search(SEARCH);
+    expect(notes).toMatchObject({ text: "Searching. Done.", searches: 3 });
+    expect(sent.map(({ body }) => body.messages)).toEqual([
+      [{ role: "user", content: "Find 5 talks." }],
+      [
+        { role: "user", content: "Find 5 talks." },
+        { role: "assistant", content: paused },
+      ],
+    ]);
+  });
+
+  test("止まり続ける答え、断られた答え、文のない答えは失敗にする。検索のエラーは、ページのない検索として読む", async () => {
+    const pause = { stop_reason: "pause_turn", content: [serverToolUse] };
+    expect((await failureOf(claudeSearch(claudeConfig, answers(pause, pause, pause).send).search(SEARCH))).reason).toBe("badOutput");
+    const refusal = { stop_reason: "refusal", stop_details: { type: "refusal", category: null } };
+    expect((await failureOf(claudeSearch(claudeConfig, answers(refusal).send).search(SEARCH))).reason).toBe("refused");
+    const failed = { type: "web_search_tool_result", tool_use_id: "srvtoolu_1", content: { type: "web_search_tool_result_error", error_code: "max_uses_exceeded" } };
+    expect((await failureOf(claudeSearch(claudeConfig, answers({ content: [serverToolUse, failed] }).send).search(SEARCH))).reason).toBe(
+      "badOutput",
+    );
+    const noted = await claudeSearch(claudeConfig, answers({ content: [failed, { type: "text", text: "Nothing found." }] }).send).search(SEARCH);
+    expect(noted).toEqual({ text: "Nothing found.", results: [], searches: 0 });
   });
 });
 
