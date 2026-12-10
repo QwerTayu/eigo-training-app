@@ -70,7 +70,8 @@ export const MAX_TERMS = 40;
 export const MAX_TERM = 30;
 /** 名前の文字を合わせた長さの上限。区切りは数えない。 */
 export const MAX_TERMS_LENGTH = 200;
-const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+/** 固有名詞に使えない、かなと漢字。 */
+export const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 const CONTROL = /\p{Cc}/u;
 
 /**

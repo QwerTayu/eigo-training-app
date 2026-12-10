@@ -1,6 +1,6 @@
 // 設定の画面で書きかけのものと、帳面に送る形をつなぐ。送る前に確かめるのは domain の parse で、ここは入力欄に出す一言を決める。
 import { type Activity, itemFor, MAX_AMOUNT, MAX_STEP, MAX_STEPS, type Menu, parseMenu } from "../domain/menu.ts";
-import type { Topic } from "../domain/settings.ts";
+import { JAPANESE, MAX_TERM, MAX_TERMS, MAX_TERMS_LENGTH, type Topic } from "../domain/settings.ts";
 
 /** 行ごとの、直すところ。行の名前（お題と練習は id）から、入力欄ごとの一言を引く。 */
 export type RowProblems<Field extends string> = ReadonlyMap<string, Partial<Record<Field, string>>>;
@@ -38,6 +38,27 @@ export function sceneProblems(scenes: readonly string[]): RowProblems<"text"> {
     seen.add(name);
   });
   return problems;
+}
+
+/**
+ * 固有名詞の入力欄の文字を、名前の並びにする。1 行に 1 つで、全角の英数字は半角に、続いた空白は 1 つにする。
+ * 空の行と、同じ名前の 2 つ目は捨てる。
+ */
+export function termsOf(text: string): string[] {
+  const lines = text.split("\n").map((line) => line.normalize("NFKC").replace(/\s+/g, " ").trim());
+  return [...new Set(lines.filter((line) => line !== ""))];
+}
+
+/** 名前の文字を合わせた長さ。区切りは数えない。 */
+export const termsLength = (terms: readonly string[]) => terms.join("").length;
+
+/** 固有名詞の欄の、直すところの一言。なければ undefined。 */
+export function termsProblem(terms: readonly string[]): string | undefined {
+  if (terms.length > MAX_TERMS) return `${MAX_TERMS} 個までにする`;
+  if (terms.some((term) => term.length > MAX_TERM)) return `1 つを ${MAX_TERM} 文字までにする`;
+  if (terms.some((term) => JAPANESE.test(term))) return "かなと漢字を使わず、英語の書き方で書く";
+  if (termsLength(terms) > MAX_TERMS_LENGTH) return `合わせて ${MAX_TERMS_LENGTH} 文字までにする`;
+  return undefined;
 }
 
 /** 書きかけのメニューの練習。数は入力欄の文字のまま持ち、送るときに確かめる。 */

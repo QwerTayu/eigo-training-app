@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ITEM_ID, itemFor, parseMenu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
+import { DEFAULT_SETTINGS, parseSettings } from "../domain/settings.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import {
   type MenuDraft,
@@ -14,6 +15,8 @@ import {
   removeItem,
   sceneProblems,
   setCadence,
+  termsOf,
+  termsProblem,
   topicProblems,
 } from "./settings-form.ts";
 
@@ -133,5 +136,27 @@ describe("お題と場面", () => {
   test("空の場面と、前後の空白を除いて上と同じ場面に一言を付ける", () => {
     const problems = sceneProblems(["店で頼む", "上司に相談する", " 店で頼む ", ""]);
     expect(Object.fromEntries(problems)).toEqual({ 2: { text: "同じ場面が、上にもある" }, 3: { text: "場面を書く" } });
+  });
+});
+
+describe("よく使う固有名詞", () => {
+  test("1 行に 1 つ読む。全角の英数字は半角に、続いた空白は 1 つにし、空の行と同じ名前の 2 つ目は捨てる", () => {
+    expect(termsOf(" Example Kit \n\nＦｏｏ　Ｂａｒ\nfoo-bar.js\nExample Kit\nexample kit\n")).toEqual([
+      "Example Kit",
+      "Foo Bar",
+      "foo-bar.js",
+      "example kit",
+    ]);
+    expect(termsOf("")).toEqual([]);
+  });
+
+  test("多すぎる名前、長すぎる名前、かなと漢字、合わせて長すぎる名前に一言を付ける。帳面が受けるものには付けない", () => {
+    const ok = Array.from({ length: 40 }, (_, i) => `n${String(i).padStart(3, "0")}`);
+    expect(termsProblem(ok)).toBeUndefined();
+    expect(parseSettings({ ...DEFAULT_SETTINGS, terms: ok }).terms).toEqual(ok);
+    expect(termsProblem([...ok, "n040"])).toBe("40 個までにする");
+    expect(termsProblem(["a".repeat(31)])).toBe("1 つを 30 文字までにする");
+    expect(termsProblem(["エグザンプル"])).toBe("かなと漢字を使わず、英語の書き方で書く");
+    expect(termsProblem(Array.from({ length: 7 }, (_, i) => String(i).repeat(30)))).toBe("合わせて 200 文字までにする");
   });
 });

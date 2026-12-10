@@ -3,7 +3,17 @@ import { grammarOf } from "../domain/grammar.ts";
 import { LEVEL_INFO } from "../domain/level.ts";
 import { type Activity, MAX_ITEMS, MAX_LABEL, MAX_STEPS, type Menu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
-import { MAX_SCENE, MAX_SCENES, MAX_TOPIC, MAX_TOPICS, parseSettings, type Settings, type Topic } from "../domain/settings.ts";
+import {
+  MAX_SCENE,
+  MAX_SCENES,
+  MAX_TERMS,
+  MAX_TERMS_LENGTH,
+  MAX_TOPIC,
+  MAX_TOPICS,
+  parseSettings,
+  type Settings,
+  type Topic,
+} from "../domain/settings.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchSettings, resetRecords, saveMenu, saveSettings } from "./api.ts";
 import { ArrowIcon, ChevronIcon } from "./icons.tsx";
 import {
@@ -21,6 +31,9 @@ import {
   type RowProblems,
   sceneProblems,
   setCadence,
+  termsLength,
+  termsOf,
+  termsProblem,
   topicProblems,
 } from "./settings-form.ts";
 
@@ -75,6 +88,7 @@ export function SettingsScreen() {
         {load.kind === "ready" && (
           <>
             <TopicsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
+            <TermsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <MenuSection menu={load.menu} onSaved={onMenu} notify={setNotice} />
             <CardsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <ProviderSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
@@ -156,7 +170,7 @@ function useForm<T>(name: string, saved: T, notify: Notify): Form<T> {
 }
 
 /** 設定のうち 1 つの欄を送る。`PUT /api/settings` は丸ごと入れ替えるので、送る直前に帳面の設定を読み、ほかの欄はそのまま送る。 */
-async function saveSlice<K extends "topics" | "scenes" | "provider">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
+async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
   const latest = await fetchSettings();
   const next = await saveSettings(parseSettings({ ...latest, [key]: value }));
   onSaved(next);
@@ -248,6 +262,36 @@ function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
         {full ? `お題は ${MAX_TOPICS} まで` : "お題を足す"}
       </button>
       <SaveBar form={form} onSave={() => form.save(firstProblem("topic", problems), () => saveSlice("topics", topics, onSaved), "お題")} />
+    </section>
+  );
+}
+
+/** よく使う固有名詞の欄。1 行に 1 つ書く。書きかけは入力欄の文字のまま持ち、送るときに名前の並びにする。 */
+function TermsSection({ settings, onSaved, notify }: SettingsProps) {
+  const form = useForm("terms", settings.terms.join("\n"), notify);
+  const terms = termsOf(form.draft);
+  const problem = termsProblem(terms);
+  const persist = async () => (await saveSlice("terms", terms, onSaved)).join("\n");
+  return (
+    <section class="settings-group" aria-labelledby="terms-title">
+      <h2 id="terms-title">よく使う固有名詞</h2>
+      <p class="hint">
+        自分のプロジェクトや道具の名前を、正しい書き方で 1 行に 1 つ書く。録音とカードの録音を文字にするときの手がかりにし、添削では間違いに数えない。
+      </p>
+      <TextField
+        id="terms-text"
+        label="名前（1 行に 1 つ）"
+        value={form.draft}
+        multiline
+        rows={6}
+        verbatim
+        problem={form.checked ? problem : undefined}
+        onInput={form.setDraft}
+      />
+      <p class="hint">
+        {terms.length} / {MAX_TERMS} 個、{termsLength(terms)} / {MAX_TERMS_LENGTH} 文字。文字にする whisper が一度に読める長さに収める。
+      </p>
+      <SaveBar form={form} onSave={() => form.save(problem === undefined ? null : "terms-text", persist, "固有名詞")} />
     </section>
   );
 }
@@ -525,7 +569,7 @@ const RESET_DELETES = [
   "録音の間違いから作ったカード",
   "通して録ったカードの録音と、その確かめ",
 ];
-const RESET_KEEPS = ["練習のメニュー", "録音のお題、カードの場面・難しさ・文法の単元、LLM の設定", "場面から作ったカードの文"];
+const RESET_KEEPS = ["練習のメニュー", "録音のお題、よく使う固有名詞、カードの場面・難しさ・文法の単元、LLM の設定", "場面から作ったカードの文"];
 
 /** 試しに付けた記録を消して、始め直す。消す前に、消えるものと残るものをシートで見せて確かめる。 */
 function RecordsSection({ notify }: { notify: Notify }) {
@@ -656,6 +700,8 @@ function TextField({
   maxLength,
   numeric = false,
   multiline = false,
+  rows = 3,
+  verbatim = false,
   hideLabel = false,
 }: {
   id: string;
@@ -667,12 +713,18 @@ function TextField({
   numeric?: boolean;
   /** 改行を書ける欄にする。 */
   multiline?: boolean;
+  /** 改行を書ける欄の、はじめの行の数。 */
+  rows?: number;
+  /** 名前を書いたとおりに残す欄にする。iPhone の自動の直しと、頭を大文字にする働きを切る。 */
+  verbatim?: boolean;
   hideLabel?: boolean;
 }) {
   const shared = {
     id,
     value,
     autocomplete: "off",
+    // autocorrect は、Chrome と新しい Safari では真偽の property で、"off" を渡すと on になる。autoCorrect と書き、属性として付ける。
+    ...(verbatim ? { autocapitalize: "off" as const, autoCorrect: "off", spellcheck: false } : {}),
     "aria-invalid": problem === undefined ? undefined : ("true" as const),
     "aria-describedby": problem === undefined ? undefined : `${id}-problem`,
     onInput: (event: { currentTarget: HTMLInputElement | HTMLTextAreaElement }) => onInput(event.currentTarget.value),
@@ -683,7 +735,7 @@ function TextField({
         {label}
       </label>
       {multiline ? (
-        <textarea class="text area" rows={3} {...shared} />
+        <textarea class="text area" rows={rows} {...shared} />
       ) : (
         <input
           class="text"

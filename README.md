@@ -70,7 +70,7 @@ Create the Access application before the first deploy. The custom domain is publ
 6. To use Qwen, run Ollama on a machine in your Cloudflare Mesh network and set its Mesh IPv4 address and port in `QWEN_URL` and the model in `QWEN_MODEL`. The Worker reaches it through the `MESH` VPC network binding. Mesh routes by IP only, so `QWEN_URL` takes an address, not a host name. While `QWEN_URL` is still the example value, choosing Qwen makes `POST /api/cards/generate` answer `500` with `misconfigured`.
 7. Deploy with `npx wrangler deploy`.
 8. Check the gate. Open the hostname in a private window, and Access should ask you to sign in. `curl https://<hostname>/api/today` without a sign-in should not reach the app.
-9. Enter your own menu, recording topics and card scenes. Open the app, tap 設定 at the top right of the 今日 screen, edit each section and press 保存する in that section. Delete the sample topics and items, then add your own.
+9. Enter your own menu, recording topics, proper nouns and card scenes. Open the app, tap 設定 at the top right of the 今日 screen, edit each section and press 保存する in that section. Delete the sample topics and items, then add your own.
 
 10. On the iPhone, open the app in Safari and choose **Add to Home Screen** from the share menu. Allow the microphone when the 録音 screen first asks for it.
 
