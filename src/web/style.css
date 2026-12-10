@@ -19,6 +19,9 @@
   --font: "Fredoka", "Zen Maru Gothic", ui-rounded, sans-serif;
   --mono: "Geist Mono", ui-monospace, monospace;
 
+  /* 下のタブの帯の高さ。上の余白 6px、タブ 44px、下の余白、上の線 1px。帯の上に止めておくものが使う。 */
+  --tabs-height: calc(51px + max(12px, env(safe-area-inset-bottom)));
+
   color-scheme: light;
   -webkit-text-size-adjust: 100%;
 }
@@ -797,11 +800,21 @@ h1 {
   outline-offset: 2px;
 }
 
+/*
+ * 答えのボタン。裏の欄が長くて画面に収まらないときも、下のタブの帯のすぐ上に止めておき、カードはその下を流れる。
+ * 止めている間に下を流れるカードが透けないよう、地を塗る。
+ */
 .answers {
+  position: sticky;
+  bottom: var(--tabs-height);
+  z-index: 1;
   margin-top: auto;
+  margin-bottom: -20px;
+  padding: 12px 0 20px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  background: var(--paper);
 }
 
 .answers .next,
@@ -1572,7 +1585,7 @@ h1 {
   position: fixed;
   left: 16px;
   right: 16px;
-  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 51px + 81px + 12px);
+  bottom: calc(var(--tabs-height) + 81px + 12px);
   pointer-events: none;
   display: flex;
   align-items: center;
