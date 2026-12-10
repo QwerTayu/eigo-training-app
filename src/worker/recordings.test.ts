@@ -384,6 +384,7 @@ describe("/api/history", () => {
     // 偽の添削には、時制の間違いと冠詞の間違いが 2 つずつある。
     expect(view.mistakes).toEqual({
       recordings: { recent: 2, before: 0 },
+      checks: { recent: 0, before: 0 },
       rows: [
         { category: "tense", recent: 4, before: 0 },
         { category: "article", recent: 4, before: 0 },

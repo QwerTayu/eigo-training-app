@@ -703,6 +703,14 @@ export class Notebook extends DurableObject<Env> {
       minutes: new Map(minutes.map(({ day, minutes }) => [day as Day, minutes])),
       measured,
       corrected: this.#correctedSince(addDays(today, 1 - 2 * MISTAKE_WINDOW_DAYS)),
+      // 間違いを数えるのに要るのは日と判定だけ。文字にした語は読まない。
+      checks: this.#sql
+        .exec<{ day: string; verdicts: string }>(
+          "SELECT day, verdicts FROM card_checks WHERE verdicts IS NOT NULL AND day >= ?",
+          addDays(today, 1 - 2 * MISTAKE_WINDOW_DAYS),
+        )
+        .toArray()
+        .map(({ day, verdicts }) => ({ day: day as Day, verdicts: JSON.parse(verdicts) })),
     });
   }
 

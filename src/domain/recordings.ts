@@ -1,3 +1,4 @@
+import type { CardCheck } from "./card-checks.ts";
 import { addDays, type Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
 import type { Job } from "./jobs.ts";
@@ -192,7 +193,7 @@ export interface HistoryView {
   readonly days: readonly { readonly day: Day; readonly minutes: number }[];
   /** 今の設定の測るお題と、設定から外したが測る録音のあるお題。 */
   readonly topics: readonly TopicHistory[];
-  /** 録音の添削の間違いの、種類ごとの数。測る録音も練習の録音も数える。 */
+  /** 録音の添削とカードの確かめの間違いの、種類ごとの数。測る録音も練習の録音も数える。 */
   readonly mistakes: MistakeTable;
 }
 
@@ -212,7 +213,7 @@ export interface MeasuredPoint {
 
 /**
  * `minutes` は日ごとの分数で、ほかの日のものが混ざっていてよい。`measured` は測る録音で、順は問わない。
- * `corrected` は添削した録音で、間違いを数える期間の外のものが混ざっていてよい。
+ * `corrected` は添削した録音、`checks` は確かめたカードの録音で、間違いを数える期間の外のものが混ざっていてよい。
  */
 export function historyView(input: {
   readonly today: Day;
@@ -221,6 +222,7 @@ export function historyView(input: {
   readonly minutes: ReadonlyMap<Day, number>;
   readonly measured: readonly Recording[];
   readonly corrected: readonly Recording[];
+  readonly checks: readonly Pick<CardCheck, "day" | "verdicts">[];
 }): HistoryView {
   const { today, topics, minutes } = input;
   const days = Array.from({ length: HISTORY_DAYS }, (_, i) => {
@@ -249,6 +251,6 @@ export function historyView(input: {
           : [],
       ),
     })),
-    mistakes: mistakeTable(input.corrected, today),
+    mistakes: mistakeTable(input.corrected, input.checks, today),
   };
 }

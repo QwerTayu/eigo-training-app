@@ -5,6 +5,7 @@ import type { TestHarness } from "wrangler";
 import type { CardAttempt, CardCheckView } from "../domain/card-checks.ts";
 import type { Card, CardSession } from "../domain/cards.ts";
 import type { Job } from "../domain/jobs.ts";
+import type { HistoryView } from "../domain/recordings.ts";
 import { recordingOf } from "./testing/audio.ts";
 import { FAKE_JUDGE_REASON, FAKE_SPEECH, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
 import { startApp } from "./testing/local.ts";
@@ -226,6 +227,17 @@ describe("通して録ったカードの録音", () => {
     expect((await session()).check).toMatchObject({ id: queued.id, stage: "transcribing", cards: 2, returned: null });
     await settled(queued.id);
     expect((await session()).check).toEqual({ id: queued.id, day: queued.day, stage: "done", cards: 2, returned: 1 });
+  });
+
+  test("記録の画面の間違いの表に、確かめで文法の間違いとしたカードを、その種類で数える", async () => {
+    const [first, second] = await makeCards();
+    if (!first || !second) return expect.unreachable();
+    await settled((await json<CardCheckView>(await upload(timeline(first, second)), 202)).check.id);
+    expect((await json<HistoryView>(await send("/api/history"))).mistakes).toEqual({
+      recordings: { recent: 0, before: 0 },
+      checks: { recent: 1, before: 0 },
+      rows: [{ category: "tense", recent: 1, before: 0 }],
+    });
   });
 
   test("帳面にないカードは飛ばし、1 枚もなければ 400 の unknownCard で断る", async () => {

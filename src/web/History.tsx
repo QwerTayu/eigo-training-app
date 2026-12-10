@@ -60,7 +60,7 @@ export function History() {
               </a>
             </div>
           )}
-          {view.mistakes.recordings.recent + view.mistakes.recordings.before > 0 && <Mistakes table={view.mistakes} />}
+          {hasMistakeTable(view.mistakes) && <Mistakes table={view.mistakes} />}
           <Minutes view={view} />
           {load.kind === "ready" && load.sources.entries.length > 0 && <Sources entries={load.sources.entries} />}
         </>
@@ -157,15 +157,18 @@ function Measured({ topic }: { topic: TopicHistory }) {
   );
 }
 
-/** 録音の添削の間違いを、種類ごとに数えた表。直近 4 週の多い順に、その前の 4 週と並べる。 */
-function Mistakes({ table: { recordings, rows } }: { table: MistakeTable }) {
+/** 添削した録音か、確かめたカードの録音があれば、間違いの表を出す。 */
+const hasMistakeTable = ({ recordings, checks }: MistakeTable) => recordings.recent + recordings.before + checks.recent + checks.before > 0;
+
+/** 録音の添削とカードの確かめの間違いを、種類ごとに数えた表。直近 4 週の多い順に、その前の 4 週と並べる。 */
+function Mistakes({ table: { recordings, checks, rows } }: { table: MistakeTable }) {
   return (
     <section class="chart-card kinds">
       <header>
         <h2>文法の間違い</h2>
-        <span>録音の添削から、種類ごとに</span>
+        <span>添削と確かめから、種類ごとに</span>
       </header>
-      {rows.length === 0 && <p class="chart-empty">直近 8 週の添削に、文法の間違いはなかった。</p>}
+      {rows.length === 0 && <p class="chart-empty">直近 8 週の添削と確かめに、文法の間違いはなかった。</p>}
       <table class="numbers">
         <thead>
           <tr>
@@ -188,6 +191,11 @@ function Mistakes({ table: { recordings, rows } }: { table: MistakeTable }) {
             <th scope="row">添削した録音</th>
             <td>{recordings.recent}</td>
             <td>{recordings.before}</td>
+          </tr>
+          <tr>
+            <th scope="row">カードの確かめ</th>
+            <td>{checks.recent}</td>
+            <td>{checks.before}</td>
           </tr>
         </tfoot>
       </table>

@@ -1,3 +1,4 @@
+import type { CardCheck } from "./card-checks.ts";
 import type { CardDraft } from "./cards.ts";
 import { addDays, type Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
@@ -68,28 +69,42 @@ export interface MistakeCount {
 export interface MistakeTable {
   /** 添削した録音の数。 */
   readonly recordings: MistakeCount;
+  /** 確かめた、通して録ったカードの録音の数。 */
+  readonly checks: MistakeCount;
   /**
-   * 種類ごとの間違いの数。直近の多い順で、同じならその前の多い順、それも同じなら MISTAKE_CATEGORIES の順。
+   * 種類ごとの間違いの数。録音の添削の間違いと、カードの確かめで文法の間違いとしたカードを数える。
+   * 直近の多い順で、同じならその前の多い順、それも同じなら MISTAKE_CATEGORIES の順。
    * どちらの期間にもない種類は入れない。種類を足す前に添削した間違いは `category` が null で、いちばん後ろに置く。
    */
   readonly rows: readonly ({ readonly category: MistakeCategory | null } & MistakeCount)[];
 }
 
-/** `recordings` は添削した録音で、期間の外のものが混ざっていてよい。今日の分は直近に入れる。 */
-export function mistakeTable(recordings: readonly Pick<Recording, "day" | "feedback">[], today: Day): MistakeTable {
+/**
+ * `recordings` は添削した録音、`checks` はカードの確かめで、どちらも確かめる前のものや期間の外のものが混ざっていてよい。
+ * 今日の分は直近に入れる。
+ */
+export function mistakeTable(
+  recordings: readonly Pick<Recording, "day" | "feedback">[],
+  checks: readonly Pick<CardCheck, "day" | "verdicts">[],
+  today: Day,
+): MistakeTable {
   const recentFrom = addDays(today, 1 - MISTAKE_WINDOW_DAYS);
   const beforeFrom = addDays(recentFrom, -MISTAKE_WINDOW_DAYS);
   const counted = new Map<MistakeCategory | null, { recent: number; before: number }>();
-  const total = { recent: 0, before: 0 };
-  for (const { day, feedback } of recordings) {
-    if (!feedback || day > today || day < beforeFrom) continue;
+  const totals = { recordings: { recent: 0, before: 0 }, checks: { recent: 0, before: 0 } };
+  const count = (source: keyof typeof totals, day: Day, categories: readonly (MistakeCategory | null)[]) => {
+    if (day > today || day < beforeFrom) return;
     const period = day >= recentFrom ? "recent" : "before";
-    total[period]++;
-    for (const { category } of feedback.mistakes) {
-      const count = counted.get(category) ?? { recent: 0, before: 0 };
-      count[period]++;
-      counted.set(category, count);
+    totals[source][period]++;
+    for (const category of categories) {
+      const row = counted.get(category) ?? { recent: 0, before: 0 };
+      row[period]++;
+      counted.set(category, row);
     }
+  };
+  for (const { day, feedback } of recordings) if (feedback) count("recordings", day, feedback.mistakes.map(({ category }) => category));
+  for (const { day, verdicts } of checks) {
+    if (verdicts) count("checks", day, verdicts.flatMap((verdict) => (verdict.verdict === "grammar-mistake" ? [verdict.category] : [])));
   }
   const order = (category: MistakeCategory | null) =>
     category === null ? MISTAKE_CATEGORIES.length : MISTAKE_CATEGORIES.findIndex(({ id }) => id === category);
@@ -102,7 +117,7 @@ export function mistakeTable(recordings: readonly Pick<Recording, "day" | "feedb
         b.before - a.before ||
         order(a.category) - order(b.category),
     );
-  return { recordings: total, rows };
+  return { ...totals, rows };
 }
 
 /** 録音の間違いから先に練習する文法を決めるのに要る、直近の間違いの数。1 度だけの言い間違いでは変えない。 */

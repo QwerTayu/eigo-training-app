@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { CardVerdict } from "./card-checks.ts";
 import type { Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
 import { type MistakeCategory, mistakeDrafts, mistakeTable, weakGrammar } from "./mistakes.ts";
@@ -66,10 +67,12 @@ describe("mistakeTable", () => {
         corrected("2026-10-15", "tense"),
         corrected("2026-12-11", "tense"),
       ],
+      [],
       today,
     );
     expect(table).toEqual({
       recordings: { recent: 2, before: 2 },
+      checks: { recent: 0, before: 0 },
       rows: [
         { category: "tense", recent: 2, before: 1 },
         { category: "article", recent: 1, before: 1 },
@@ -84,15 +87,42 @@ describe("mistakeTable", () => {
         corrected("2026-12-01", null, null, null, "other", "word-choice", "agreement"),
         corrected("2026-11-01", "agreement"),
       ],
+      [],
       today,
     );
     expect(table.rows.map(({ category }) => category)).toEqual(["agreement", "word-choice", "other", null]);
   });
 
   test("添削していない録音は数えない。間違いのない添削は、録音の数にだけ入る", () => {
-    expect(mistakeTable([{ day: today, feedback: null }, corrected("2026-12-09")], today)).toEqual({
+    expect(mistakeTable([{ day: today, feedback: null }, corrected("2026-12-09")], [], today)).toEqual({
       recordings: { recent: 1, before: 0 },
+      checks: { recent: 0, before: 0 },
       rows: [],
+    });
+  });
+
+  test("カードの確かめで文法の間違いとしたカードも、その種類で数える。意味のずれと、確かめる前の回は数えない", () => {
+    const mistaken = (category: MistakeCategory): CardVerdict => ({
+      verdict: "grammar-mistake",
+      said: "I go",
+      corrected: "I went",
+      reason: null,
+      category,
+      returned: true,
+    });
+    const checks = [
+      { day: "2026-12-09" as Day, verdicts: [mistaken("tense"), { verdict: "ok", said: "Fine", returned: false } as const] },
+      { day: "2026-11-01" as Day, verdicts: [mistaken("article"), { verdict: "meaning-off", said: "No", corrected: "Yes", reason: null, returned: true } as const] },
+      { day: "2026-12-10" as Day, verdicts: null },
+      { day: "2026-10-01" as Day, verdicts: [mistaken("tense")] },
+    ];
+    expect(mistakeTable([corrected("2026-12-01", "tense")], checks, today)).toEqual({
+      recordings: { recent: 1, before: 0 },
+      checks: { recent: 1, before: 1 },
+      rows: [
+        { category: "tense", recent: 2, before: 0 },
+        { category: "article", recent: 0, before: 1 },
+      ],
     });
   });
 });
