@@ -21,7 +21,7 @@ import { takeSource } from "./handoff.ts";
 import { CheckIcon } from "./icons.tsx";
 import { useMinutesLog, useVisible } from "./practice-time.ts";
 import { closeMic, MicError, type MicProblem, openMic, startTake, type Take, toWav } from "./recorder.ts";
-import { type Better, clock, improved, markChanges, shortDate } from "./recording-screen.ts";
+import { type Better, clock, diffRewrite, improved, shortDate } from "./recording-screen.ts";
 
 type Load<T> = { readonly kind: "loading" } | { readonly kind: "ready"; readonly value: T } | { readonly kind: "failed"; readonly failure: Failure };
 
@@ -571,9 +571,12 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
             <>
               <div class="review-block">
                 <h3>自然な言い直し</h3>
+                <p class="rewrite-key">
+                  <del>取り消し線</del>は話した言い方、<ins>印</ins>は直した言い方
+                </p>
                 <p lang="en" class="rewrite">
-                  {markChanges(speech.transcript, feedback.rewrite).map(({ text, changed }, i) =>
-                    changed ? <mark key={i}>{text}</mark> : text,
+                  {diffRewrite(speech.transcript, feedback.rewrite).map(({ kind, text }, i) =>
+                    kind === "said" ? <del key={i}>{text}</del> : kind === "better" ? <ins key={i}>{text}</ins> : text,
                   )}
                 </p>
               </div>

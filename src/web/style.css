@@ -1298,13 +1298,27 @@ h1 {
   line-height: 1.7;
 }
 
-/* 言い直しで変わったところ。ペアは次にすることだけに使うので、紙の地と下線で示す。 */
-.rewrite mark {
+/* 言い直しで直した語。ペアは次にすることだけに使うので、紙の地と下線で示す。話した語は、その前に取り消し線で置く。 */
+.rewrite ins,
+.rewrite-key ins {
   padding: 1px 2px;
   border-radius: 4px;
   background: var(--paper2);
   box-shadow: inset 0 -2px 0 var(--edge);
   color: inherit;
+  text-decoration: none;
+}
+
+.rewrite del,
+.rewrite-key del {
+  color: var(--muted);
+  text-decoration-color: var(--muted);
+}
+
+.review-block .rewrite-key {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .mistakes,
