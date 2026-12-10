@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { ITEM_ID, itemFor, parseMenu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
-import { DEFAULT_SETTINGS, parseSettings } from "../domain/settings.ts";
+import { DEFAULT_SETTINGS, MAX_CHANNEL, MAX_CHANNELS, parseSettings } from "../domain/settings.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import {
   type MenuDraft,
@@ -15,7 +15,8 @@ import {
   removeItem,
   sceneProblems,
   setCadence,
-  termsOf,
+  linesOf,
+  linesProblem,
   termsProblem,
   topicProblems,
 } from "./settings-form.ts";
@@ -141,13 +142,13 @@ describe("お題と場面", () => {
 
 describe("よく使う固有名詞", () => {
   test("1 行に 1 つ読む。全角の英数字は半角に、続いた空白は 1 つにし、空の行と同じ名前の 2 つ目は捨てる", () => {
-    expect(termsOf(" Example Kit \n\nＦｏｏ　Ｂａｒ\nfoo-bar.js\nExample Kit\nexample kit\n")).toEqual([
+    expect(linesOf(" Example Kit \n\nＦｏｏ　Ｂａｒ\nfoo-bar.js\nExample Kit\nexample kit\n")).toEqual([
       "Example Kit",
       "Foo Bar",
       "foo-bar.js",
       "example kit",
     ]);
-    expect(termsOf("")).toEqual([]);
+    expect(linesOf("")).toEqual([]);
   });
 
   test("多すぎる名前、長すぎる名前、かなと漢字、合わせて長すぎる名前に一言を付ける。帳面が受けるものには付けない", () => {
@@ -158,5 +159,22 @@ describe("よく使う固有名詞", () => {
     expect(termsProblem(["a".repeat(31)])).toBe("1 つを 30 文字までにする");
     expect(termsProblem(["エグザンプル"])).toBe("かなと漢字を使わず、英語の書き方で書く");
     expect(termsProblem(Array.from({ length: 7 }, (_, i) => String(i).repeat(30)))).toBe("合わせて 200 文字までにする");
+  });
+});
+
+describe("教材の候補の好み", () => {
+  test("好きなチャンネルも 1 行に 1 つ読み、かなと漢字はそのまま残す", () => {
+    expect(linesOf("Example English (@example)\n\n例のチャンネル\nExample English (@example)\n")).toEqual([
+      "Example English (@example)",
+      "例のチャンネル",
+    ]);
+  });
+
+  test("多すぎる行と長すぎる行に一言を付ける。帳面が受けるものには付けない", () => {
+    const ok = Array.from({ length: MAX_CHANNELS }, (_, i) => `Channel ${i}`);
+    expect(linesProblem(ok, MAX_CHANNELS, MAX_CHANNEL)).toBeUndefined();
+    expect(parseSettings({ ...DEFAULT_SETTINGS, channels: ok }).channels).toEqual(ok);
+    expect(linesProblem([...ok, "Channel extra"], MAX_CHANNELS, MAX_CHANNEL)).toBe(`${MAX_CHANNELS} 行までにする`);
+    expect(linesProblem(["x".repeat(MAX_CHANNEL + 1)], MAX_CHANNELS, MAX_CHANNEL)).toBe(`1 行を ${MAX_CHANNEL} 文字までにする`);
   });
 });

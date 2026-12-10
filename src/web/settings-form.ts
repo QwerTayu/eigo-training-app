@@ -41,10 +41,10 @@ export function sceneProblems(scenes: readonly string[]): RowProblems<"text"> {
 }
 
 /**
- * 固有名詞の入力欄の文字を、名前の並びにする。1 行に 1 つで、全角の英数字は半角に、続いた空白は 1 つにする。
- * 空の行と、同じ名前の 2 つ目は捨てる。
+ * 1 行に 1 つ書く入力欄（固有名詞、好きなチャンネル、興味）の文字を、並びにする。全角の英数字は半角に、続いた空白は 1 つにする。
+ * 空の行と、同じ行の 2 つ目は捨てる。
  */
-export function termsOf(text: string): string[] {
+export function linesOf(text: string): string[] {
   const lines = text.split("\n").map((line) => line.normalize("NFKC").replace(/\s+/g, " ").trim());
   return [...new Set(lines.filter((line) => line !== ""))];
 }
@@ -58,6 +58,13 @@ export function termsProblem(terms: readonly string[]): string | undefined {
   if (terms.some((term) => term.length > MAX_TERM)) return `1 つを ${MAX_TERM} 文字までにする`;
   if (terms.some((term) => JAPANESE.test(term))) return "かなと漢字を使わず、英語の書き方で書く";
   if (termsLength(terms) > MAX_TERMS_LENGTH) return `合わせて ${MAX_TERMS_LENGTH} 文字までにする`;
+  return undefined;
+}
+
+/** 1 行に 1 つ書く欄の、直すところの一言。なければ undefined。 */
+export function linesProblem(lines: readonly string[], maxCount: number, maxLength: number): string | undefined {
+  if (lines.length > maxCount) return `${maxCount} 行までにする`;
+  if (lines.some((line) => line.length > maxLength)) return `1 行を ${maxLength} 文字までにする`;
   return undefined;
 }
 

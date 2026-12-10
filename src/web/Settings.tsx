@@ -4,6 +4,10 @@ import { LEVEL_INFO } from "../domain/level.ts";
 import { type Activity, MAX_ITEMS, MAX_LABEL, MAX_STEPS, type Menu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
 import {
+  MAX_CHANNEL,
+  MAX_CHANNELS,
+  MAX_INTEREST,
+  MAX_INTERESTS,
   MAX_SCENE,
   MAX_SCENES,
   MAX_TERMS,
@@ -19,6 +23,8 @@ import { ArrowIcon, ChevronIcon } from "./icons.tsx";
 import {
   type ItemDraft,
   type ItemField,
+  linesOf,
+  linesProblem,
   link,
   type MenuDraft,
   menuDraft,
@@ -32,7 +38,6 @@ import {
   sceneProblems,
   setCadence,
   termsLength,
-  termsOf,
   termsProblem,
   topicProblems,
 } from "./settings-form.ts";
@@ -90,6 +95,7 @@ export function SettingsScreen() {
             <TopicsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <TermsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <MenuSection menu={load.menu} onSaved={onMenu} notify={setNotice} />
+            <MaterialsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <CardsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <ProviderSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <RecordsSection notify={setNotice} />
@@ -169,12 +175,17 @@ function useForm<T>(name: string, saved: T, notify: Notify): Form<T> {
   return { draft, setDraft, dirty, checked, saving, reset, save: (...args) => void save(...args) };
 }
 
-/** 設定のうち 1 つの欄を送る。`PUT /api/settings` は丸ごと入れ替えるので、送る直前に帳面の設定を読み、ほかの欄はそのまま送る。 */
-async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
+/** 設定のうちいくつかの欄を送る。`PUT /api/settings` は丸ごと入れ替えるので、送る直前に帳面の設定を読み、ほかの欄はそのまま送る。 */
+async function saveSlices(part: Partial<Settings>, onSaved: (settings: Settings) => void): Promise<Settings> {
   const latest = await fetchSettings();
-  const next = await saveSettings(parseSettings({ ...latest, [key]: value }));
+  const next = await saveSettings(parseSettings({ ...latest, ...part }));
   onSaved(next);
-  return next[key];
+  return next;
+}
+
+/** 設定のうち 1 つの欄を送る。 */
+async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
+  return (await saveSlices({ [key]: value }, onSaved))[key];
 }
 
 /** 直すところのうち、画面でいちばん上の入力欄の id。id は `<prefix>-<行>-<欄>`。 */
@@ -269,7 +280,7 @@ function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
 /** よく使う固有名詞の欄。1 行に 1 つ書く。書きかけは入力欄の文字のまま持ち、送るときに名前の並びにする。 */
 function TermsSection({ settings, onSaved, notify }: SettingsProps) {
   const form = useForm("terms", settings.terms.join("\n"), notify);
-  const terms = termsOf(form.draft);
+  const terms = linesOf(form.draft);
   const problem = termsProblem(terms);
   const persist = async () => (await saveSlice("terms", terms, onSaved)).join("\n");
   return (
@@ -292,6 +303,55 @@ function TermsSection({ settings, onSaved, notify }: SettingsProps) {
         {terms.length} / {MAX_TERMS} 個、{termsLength(terms)} / {MAX_TERMS_LENGTH} 文字。文字にする whisper が一度に読める長さに収める。
       </p>
       <SaveBar form={form} onSave={() => form.save(problem === undefined ? null : "terms-text", persist, "固有名詞")} />
+    </section>
+  );
+}
+
+/** 教材の候補を探すときの好み。好きなチャンネルと興味を、それぞれ 1 行に 1 つ書き、一緒に保存する。 */
+function MaterialsSection({ settings, onSaved, notify }: SettingsProps) {
+  const saved = { channels: settings.channels.join("\n"), interests: settings.interests.join("\n") };
+  const form = useForm("materials", saved, notify);
+  const channels = linesOf(form.draft.channels);
+  const interests = linesOf(form.draft.interests);
+  const channelsProblem = linesProblem(channels, MAX_CHANNELS, MAX_CHANNEL);
+  const interestsProblem = linesProblem(interests, MAX_INTERESTS, MAX_INTEREST);
+  const problemAt = channelsProblem !== undefined ? "channels-text" : interestsProblem !== undefined ? "interests-text" : null;
+  const persist = async () => {
+    const next = await saveSlices({ channels, interests }, onSaved);
+    return { channels: next.channels.join("\n"), interests: next.interests.join("\n") };
+  };
+  return (
+    <section class="settings-group" aria-labelledby="materials-title">
+      <h2 id="materials-title">教材の候補</h2>
+      <p class="hint">
+        教材の URL を付ける練習のシートに、Claude が Web で探した教材の候補を週に 1 回出す。好きなチャンネルと興味を書くと、そこから先に探す。
+      </p>
+      <TextField
+        id="channels-text"
+        label="好きなチャンネル（1 行に 1 つ）"
+        value={form.draft.channels}
+        multiline
+        rows={6}
+        verbatim
+        problem={form.checked ? channelsProblem : undefined}
+        onInput={(text) => form.setDraft({ ...form.draft, channels: text })}
+      />
+      <p class="hint">
+        {channels.length} / {MAX_CHANNELS} 行。vlog のチャンネルなら、座って話す回や Q&A の回を探す。
+      </p>
+      <TextField
+        id="interests-text"
+        label="興味のある話題（1 行に 1 つ）"
+        value={form.draft.interests}
+        multiline
+        rows={4}
+        problem={form.checked ? interestsProblem : undefined}
+        onInput={(text) => form.setDraft({ ...form.draft, interests: text })}
+      />
+      <p class="hint">
+        {interests.length} / {MAX_INTERESTS} 行。外してほしいチャンネルや話題も書ける。
+      </p>
+      <SaveBar form={form} onSave={() => form.save(problemAt, persist, "教材の候補の好み")} />
     </section>
   );
 }
@@ -569,7 +629,11 @@ const RESET_DELETES = [
   "録音の間違いから作ったカード",
   "通して録ったカードの録音と、その確かめ",
 ];
-const RESET_KEEPS = ["練習のメニュー", "録音のお題、よく使う固有名詞、カードの場面・難しさ・文法の単元、LLM の設定", "場面から作ったカードの文"];
+const RESET_KEEPS = [
+  "練習のメニュー",
+  "録音のお題、よく使う固有名詞、教材の候補の好み、カードの場面・難しさ・文法の単元、LLM の設定",
+  "場面から作ったカードの文",
+];
 
 /** 試しに付けた記録を消して、始め直す。消す前に、消えるものと残るものをシートで見せて確かめる。 */
 function RecordsSection({ notify }: { notify: Notify }) {

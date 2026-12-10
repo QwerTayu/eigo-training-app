@@ -33,6 +33,13 @@ export interface Settings {
    * 録音を文字にする whisper には聞き取りの手がかりとして、添削する LLM には直さない名前として渡す。
    */
   readonly terms: readonly string[];
+  /**
+   * 教材の候補を探すときに、先に見る好きなチャンネル。1 行に 1 つ、書いたとおりに LLM に渡す。
+   * vlog の人も書いてよく、そのときは座って話す回や Q&A の回を探してもらう。
+   */
+  readonly channels: readonly string[];
+  /** 教材の候補を探すときの、興味のある話題。外してほしいチャンネルや話題も、ここに書ける。 */
+  readonly interests: readonly string[];
 }
 
 /** 誰のものでもない見本。自分の場面とお題は `PUT /api/settings` で入れる。 */
@@ -56,6 +63,8 @@ export const DEFAULT_SETTINGS: Settings = {
   level: DEFAULT_LEVEL,
   unit: null,
   terms: [],
+  channels: [],
+  interests: [],
 };
 
 export const MAX_SCENES = 20;
@@ -70,6 +79,12 @@ export const MAX_TERMS = 40;
 export const MAX_TERM = 30;
 /** 名前の文字を合わせた長さの上限。区切りは数えない。 */
 export const MAX_TERMS_LENGTH = 200;
+/** 好きなチャンネルの数と、1 つの長さ。`English Channel (@handle)` の形で 50 ほど書ける。 */
+export const MAX_CHANNELS = 80;
+export const MAX_CHANNEL = 80;
+/** 興味のある話題の数と、1 つの長さ。 */
+export const MAX_INTERESTS = 20;
+export const MAX_INTEREST = 100;
 /** 固有名詞に使えない、かなと漢字。 */
 export const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 const CONTROL = /\p{Cc}/u;
@@ -77,10 +92,19 @@ const CONTROL = /\p{Cc}/u;
 /**
  * 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。
  * level と unit がなければ、はじめの値（やさしい、単元なし）にする。難しさを足す前の帳面の設定も、そのまま読める。
- * terms がなければ空にする。固有名詞を足す前の帳面の設定も、そのまま読める。
+ * terms・channels・interests がなければ空にする。それぞれを足す前の帳面の設定も、そのまま読める。
  */
 export function parseSettings(value: unknown): Settings {
-  const { provider, scenes, topics, level = DEFAULT_LEVEL, unit = null, terms = [] } = readRecord(value, "the settings");
+  const {
+    provider,
+    scenes,
+    topics,
+    level = DEFAULT_LEVEL,
+    unit = null,
+    terms = [],
+    channels = [],
+    interests = [],
+  } = readRecord(value, "the settings");
   if (!PROVIDERS.has(provider)) throw new InvalidInput('Set provider to "claude" or "qwen"');
   if (!Array.isArray(scenes) || scenes.length === 0 || scenes.length > MAX_SCENES) {
     throw new InvalidInput(`Write scenes as a list of 1 to ${MAX_SCENES} names`);
@@ -94,7 +118,28 @@ export function parseSettings(value: unknown): Settings {
   if (new Set(list.map(({ id }) => id)).size !== list.length) throw new InvalidInput("Give each topic its own id");
   if (!isLevel(level)) throw new InvalidInput('Set level to "easy", "normal" or "hard"');
   if (unit !== null && !isGrammarId(unit)) throw new InvalidInput("Set unit to null or a grammar id");
-  return { provider: provider as ProviderName, scenes: names, topics: list, level, unit, terms: readTerms(terms) };
+  return {
+    provider: provider as ProviderName,
+    scenes: names,
+    topics: list,
+    level,
+    unit,
+    terms: readTerms(terms),
+    channels: readLines(channels, "channels", MAX_CHANNELS, MAX_CHANNEL),
+    interests: readLines(interests, "interests", MAX_INTERESTS, MAX_INTEREST),
+  };
+}
+
+/** 1 行に 1 つ書く並び。空の行と、同じ行の 2 つ目は断る。 */
+function readLines(value: unknown, path: string, maxCount: number, maxLength: number): string[] {
+  if (!Array.isArray(value) || value.length > maxCount) throw new InvalidInput(`Write ${path} as a list of up to ${maxCount} lines`);
+  const lines = value.map((line: unknown, i) => {
+    const text = readText(line, `${path}[${i}]`, maxLength);
+    if (CONTROL.test(text)) throw new InvalidInput(`Write ${path}[${i}] on one line`);
+    return text;
+  });
+  if (new Set(lines).size !== lines.length) throw new InvalidInput(`Give each line of ${path} its own text`);
+  return lines;
 }
 
 function readTerms(value: unknown): string[] {

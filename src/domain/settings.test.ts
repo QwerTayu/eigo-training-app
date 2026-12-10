@@ -1,6 +1,16 @@
 import { describe, expect, test } from "vitest";
 import { InvalidInput } from "./parse.ts";
-import { DEFAULT_SETTINGS, MAX_TERM, MAX_TERMS, MAX_TERMS_LENGTH, parseSettings } from "./settings.ts";
+import {
+  DEFAULT_SETTINGS,
+  MAX_CHANNEL,
+  MAX_CHANNELS,
+  MAX_INTEREST,
+  MAX_INTERESTS,
+  MAX_TERM,
+  MAX_TERMS,
+  MAX_TERMS_LENGTH,
+  parseSettings,
+} from "./settings.ts";
 
 const TOPICS = [{ id: "town", title: "住んでいる町を紹介する", measured: true }];
 
@@ -23,13 +33,61 @@ describe("parseSettings", () => {
       level: "easy",
       unit: null,
       terms: [],
+      channels: [],
+      interests: [],
     });
   });
 
   test("難しさと単元を読む", () => {
-    const mine = { provider: "claude", scenes: ["店で頼む"], topics: TOPICS, level: "hard", unit: "present-perfect", terms: [] };
+    const mine = {
+      provider: "claude",
+      scenes: ["店で頼む"],
+      topics: TOPICS,
+      level: "hard",
+      unit: "present-perfect",
+      terms: [],
+      channels: [],
+      interests: [],
+    };
     expect(parseSettings(mine)).toEqual(mine);
     expect(parseSettings({ ...mine, unit: null })).toEqual({ ...mine, unit: null });
+  });
+
+  test("見本の好きなチャンネルと興味は空。前後の空白は落とし、かなと漢字も書ける", () => {
+    expect(DEFAULT_SETTINGS).toMatchObject({ channels: [], interests: [] });
+    const settings = {
+      provider: "claude",
+      scenes: ["店で頼む"],
+      topics: TOPICS,
+      channels: [" Example English (@example) ", "例のチャンネル"],
+      interests: ["海外で働くエンジニアの話", "Avoid music-heavy videos"],
+    };
+    expect(parseSettings(settings)).toMatchObject({
+      channels: ["Example English (@example)", "例のチャンネル"],
+      interests: ["海外で働くエンジニアの話", "Avoid music-heavy videos"],
+    });
+  });
+
+  test("好きなチャンネルと興味は、数と長さの上限まで。同じ行、空の行、改行を含む行、文字でないものは断る", () => {
+    const base = { provider: "claude", scenes: ["店で頼む"], topics: TOPICS };
+    const many = (count: number, prefix: string) => Array.from({ length: count }, (_, i) => `${prefix} ${i}`);
+    expect(parseSettings({ ...base, channels: many(MAX_CHANNELS, "Channel"), interests: many(MAX_INTERESTS, "Topic") }).channels).toHaveLength(
+      MAX_CHANNELS,
+    );
+    expect(parseSettings({ ...base, channels: ["x".repeat(MAX_CHANNEL)], interests: ["y".repeat(MAX_INTEREST)] }).interests).toHaveLength(1);
+    for (const wrong of [
+      { channels: many(MAX_CHANNELS + 1, "Channel") },
+      { channels: ["x".repeat(MAX_CHANNEL + 1)] },
+      { interests: many(MAX_INTERESTS + 1, "Topic") },
+      { interests: ["y".repeat(MAX_INTEREST + 1)] },
+      { channels: ["Same", "Same"] },
+      { channels: [""] },
+      { interests: ["two\nlines"] },
+      { interests: [3] },
+      { channels: "Example English" },
+    ]) {
+      expect(() => parseSettings({ ...base, ...wrong }), JSON.stringify(wrong).slice(0, 40)).toThrow(InvalidInput);
+    }
   });
 
   test("見本の固有名詞は空。名前の前後の空白は落とす", () => {
