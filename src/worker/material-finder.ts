@@ -1,5 +1,5 @@
 // 教材の候補を Claude に Web で探してもらう文面と、答えを候補に直し、リンクが本当にあるかを確かめる関数。
-// LLM の答えは外から来たものとして扱う。題とチャンネルは、YouTube なら oEmbed の答えを使い、LLM の書いたものは使わない。
+// LLM の答えは外から来たものとして扱う。題は、YouTube と Spotify なら oEmbed の答えを使い、LLM の書いたものは使わない。
 import { CANDIDATES, type Candidate, type FindMaterialsInput, MATERIAL_LEVELS, type MaterialLevel } from "../domain/materials.ts";
 import type { SourceUrl } from "../domain/sources.ts";
 import { JobFailure } from "./job-failure.ts";
@@ -15,6 +15,11 @@ const MAX_DRAFTS = 6;
 export const LINK_TIMEOUT_MS = 5000;
 /** YouTube の公式の oEmbed。動画があれば題とチャンネルを返し、なければ 4xx を返す。 */
 export const YOUTUBE_OEMBED = "https://www.youtube.com/oembed";
+/**
+ * Spotify の公式の oEmbed。回があれば題を返し、なければ 4xx を返す。番組の名前は返さない。
+ * https://developer.spotify.com/documentation/embeds/reference/oembed
+ */
+export const SPOTIFY_OEMBED = "https://open.spotify.com/oembed";
 
 const MAX_TITLE = 200;
 const MAX_CHANNEL = 100;
@@ -164,15 +169,38 @@ export function youtubeVideo(text: string): YoutubeVideo | null {
   return id !== null && VIDEO_ID.test(id) ? { id, short: first === "shorts" } : null;
 }
 
-/** 同じ教材かを比べる名前。YouTube は動画の id、ほかは # より前の URL。 */
+const SPOTIFY_ID = /^[A-Za-z0-9]{22}$/;
+const SPOTIFY_LOCALE = /^intl-[A-Za-z-]+$/;
+
+/** Spotify の URL か。回のほか、番組・曲などのページも含む。 */
+function isSpotify(text: string): boolean {
+  return URL.canParse(text) && new URL(text).hostname.toLowerCase() === "open.spotify.com";
+}
+
+/** Spotify の回（episode）の URL なら、その id。`/intl-ja/` のような言語の段と、? 以下は読み飛ばす。 */
+export function spotifyEpisode(text: string): string | null {
+  if (!isSpotify(text)) return null;
+  const parts = new URL(text).pathname.split("/").filter((part) => part !== "");
+  const [kind = "", id = ""] = SPOTIFY_LOCALE.test(parts[0] ?? "") ? parts.slice(1) : parts;
+  return kind === "episode" && SPOTIFY_ID.test(id) ? id : null;
+}
+
+/** 1 本の教材として使えないと、聞かずにわかる URL。YouTube の Shorts と、Spotify の回でないページ（番組・曲など）。 */
+function unusable(url: string): boolean {
+  return youtubeVideo(url)?.short === true || (isSpotify(url) && spotifyEpisode(url) === null);
+}
+
+/** 同じ教材かを比べる名前。YouTube は動画の id、Spotify は回の id、ほかは # より前の URL。 */
 export function sourceKey(url: string): string {
   const video = youtubeVideo(url);
   if (video) return `youtube:${video.id}`;
+  const episode = spotifyEpisode(url);
+  if (episode) return `spotify:${episode}`;
   return url.split("#")[0] ?? url;
 }
 
 /**
- * 候補のリンクを確かめる。もう使った教材と、同じ教材の 2 つ目と、Shorts は確かめずに捨てる。
+ * 候補のリンクを確かめる。もう使った教材と、同じ教材の 2 つ目と、Shorts と Spotify の回でないページは確かめずに捨てる。
  * 確かめられた候補を、挙げた順に CANDIDATES まで返す。`dropped` は捨てた数で、確かめて見せなかった余りは数えない。
  */
 export async function checkCandidates(
@@ -183,7 +211,7 @@ export async function checkCandidates(
   const seen = new Set(used.map(sourceKey));
   const fresh = drafts.filter(({ url }) => {
     const key = sourceKey(url);
-    if (seen.has(key) || youtubeVideo(url)?.short) return false;
+    if (seen.has(key) || unusable(url)) return false;
     seen.add(key);
     return true;
   });
@@ -195,21 +223,28 @@ export async function checkCandidates(
 /**
  * 候補のリンクが本当にあるかを確かめる。なければ null。
  * YouTube は公式の oEmbed に聞き、答えた題とチャンネルを使う。URL は https://www.youtube.com/watch?v=<id> にそろえる。
+ * Spotify の回も公式の oEmbed に聞き、答えた題を使う。oEmbed は番組の名前を返さないので、チャンネルは LLM の書いたもののまま。
+ * URL は https://open.spotify.com/episode/<id> にそろえる。Shorts と、Spotify の回でないページは聞かずに捨てる。
  * ほかは HEAD で聞き（断られたら GET）、2xx なら LLM の題とチャンネルのまま使う。手元の名前や IP の URL は聞かない。
  */
 export async function checkLink(draft: CandidateDraft, fetcher: Send): Promise<Candidate | null> {
   const { reason, level } = draft;
+  if (unusable(draft.url)) return null;
   const video = youtubeVideo(draft.url);
   if (video) {
-    if (video.short) return null;
     const url = `https://www.youtube.com/watch?v=${video.id}`;
-    const query = new URLSearchParams({ url, format: "json" });
-    const json = await fetchWithin(fetcher, `${YOUTUBE_OEMBED}?${query}`, { method: "GET" }, async (response) =>
-      response.ok ? ((await response.json()) as unknown) : null,
-    );
+    const json = await oembed(fetcher, YOUTUBE_OEMBED, { url, format: "json" });
     const title = isRecord(json) ? textOf(json.title, MAX_TITLE) : null;
     if (!isRecord(json) || title === null) return null;
     return { url: url as SourceUrl, title, channel: textOf(json.author_name, MAX_CHANNEL), reason, level };
+  }
+  const episode = spotifyEpisode(draft.url);
+  if (episode) {
+    const url = `https://open.spotify.com/episode/${episode}`;
+    const json = await oembed(fetcher, SPOTIFY_OEMBED, { url });
+    const title = isRecord(json) ? textOf(json.title, MAX_TITLE) : null;
+    if (title === null) return null;
+    return { url: url as SourceUrl, title, channel: draft.channel, reason, level };
   }
   if (!isPublicHost(draft.url)) return null;
   const status = (method: string) =>
@@ -221,6 +256,13 @@ export async function checkLink(draft: CandidateDraft, fetcher: Send): Promise<C
   if (answered === 403 || answered === 405 || answered === 501) answered = await status("GET");
   if (answered === null || answered < 200 || answered > 299) return null;
   return { url: draft.url as SourceUrl, title: draft.title, channel: draft.channel, reason, level };
+}
+
+/** oEmbed に聞き、2xx なら答えの JSON。なければ null。 */
+function oembed(fetcher: Send, endpoint: string, params: Record<string, string>): Promise<unknown> {
+  return fetchWithin(fetcher, `${endpoint}?${new URLSearchParams(params)}`, { method: "GET" }, async (response) =>
+    response.ok ? ((await response.json()) as unknown) : null,
+  );
 }
 
 /** `LINK_TIMEOUT_MS` のうちに答えを読む。つながらないか、時間内に読めなければ null。 */

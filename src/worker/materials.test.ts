@@ -6,7 +6,7 @@ import type { TestHarness } from "wrangler";
 import { addDays, dayAt } from "../domain/day.ts";
 import type { MaterialsView } from "../domain/materials.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
-import { FAKE_CANDIDATES, FAKE_SEARCHES, FAKE_VIDEOS, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
+import { FAKE_CANDIDATES, FAKE_EPISODES, FAKE_SEARCHES, FAKE_VIDEOS, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
 import { example, startApp } from "./testing/local.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
@@ -115,10 +115,11 @@ describe("/api/materials", () => {
       [["web_search_20250305", 5]],
       undefined,
     ]);
-    // YouTube は公式の oEmbed の URL を、ほかのサイトはそのページを確かめる。どれも偽物に届き、外には出ない。
+    // YouTube と Spotify は公式の oEmbed の URL を、ほかのサイトはそのページを確かめる。どれも偽物に届き、外には出ない。
     const oembed = (id: string) => `https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D${id}&format=json`;
+    const spotify = "https://open.spotify.com/oembed?url=https%3A%2F%2Fopen.spotify.com%2Fepisode%2FfakeEpisode00000000001";
     expect(checkedLinks().sort()).toEqual(
-      [oembed("fakeTalk001"), oembed("fakeTalk002"), oembed("fakeGone999"), "https://example.com/podcast/episode-12"].sort(),
+      [oembed("fakeTalk001"), oembed("fakeTalk002"), oembed("fakeGone999"), "https://example.com/podcast/episode-12", spotify].sort(),
     );
   });
 
@@ -134,11 +135,27 @@ describe("/api/materials", () => {
       current: { url: "https://youtu.be/fakeTalk002", memo: "前の教材", days: 1 },
       used: ["https://youtu.be/fakeTalk002"],
     });
-    expect(done.found?.candidates.map(({ url }) => url)).toEqual(["https://www.youtube.com/watch?v=fakeTalk001", "https://example.com/podcast/episode-12"]);
+    // Spotify の回は、oEmbed の題と、LLM の書いた番組の名前で、形をそろえた URL にする。
+    const episode = FAKE_CANDIDATES[4];
+    expect(done.found?.candidates).toEqual([
+      expect.objectContaining({ url: "https://www.youtube.com/watch?v=fakeTalk001" }),
+      expect.objectContaining({ url: "https://example.com/podcast/episode-12" }),
+      {
+        url: "https://open.spotify.com/episode/fakeEpisode00000000001",
+        title: FAKE_EPISODES.fakeEpisode00000000001?.title,
+        channel: episode.channel,
+        reason: episode.reason,
+        level: "learner",
+      },
+    ]);
     expect(done.found?.dropped).toBe(2);
 
     await log({ itemId: "shadowing", amount: 10, source: { url: "https://www.youtube.com/watch?v=fakeTalk001" } });
-    expect((await materials()).found).toMatchObject({ candidates: [{ url: "https://example.com/podcast/episode-12" }], dropped: 2, taken: 1 });
+    expect((await materials()).found).toMatchObject({
+      candidates: [{ url: "https://example.com/podcast/episode-12" }, { url: "https://open.spotify.com/episode/fakeEpisode00000000001" }],
+      dropped: 2,
+      taken: 1,
+    });
   });
 
   test("前に探してから易しいを 3 回付けると、1 つ上の段階を探す。感想の数を頼みに渡す", async () => {

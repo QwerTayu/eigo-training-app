@@ -186,6 +186,7 @@ export function judgeAnswer(cards: readonly { readonly index: number; readonly m
 /**
  * 偽の LLM が挙げる教材の候補。どれも作りもので、本物のチャンネルや動画ではない。
  * 3 本目の動画は FAKE_VIDEOS にないので、確かめで落ちる。題は oEmbed の答えと違えておき、どちらを使ったかを見分ける。
+ * 5 本目は Spotify の回で、言語の段と ? 以下の付いた URL で挙げ、確かめで形をそろえる。
  */
 export const FAKE_CANDIDATES = [
   {
@@ -212,12 +213,23 @@ export const FAKE_CANDIDATES = [
     channel: "Example Podcast",
     reason: "2 人の会話で、速さがちょうどよい",
   },
+  {
+    url: "https://open.spotify.com/intl-ja/episode/fakeEpisode00000000001?si=fake",
+    title: "Example Chat episode 7 (title from the LLM)",
+    channel: "Example Chat",
+    reason: "2 人の雑談で、聞き取りやすい",
+  },
 ] as const;
 
 /** 偽の oEmbed が、あるものとして答える動画。 */
 export const FAKE_VIDEOS: Readonly<Record<string, { readonly title: string; readonly author_name: string }>> = {
   fakeTalk001: { title: "Sit-down Q&A: my first year as an engineer abroad", author_name: "Example Dev Stories" },
   fakeTalk002: { title: "How I prepare a tech talk", author_name: "Example Talks" },
+};
+
+/** 偽の Spotify の oEmbed が、あるものとして答える回。本物と同じく、番組の名前は返さない。 */
+export const FAKE_EPISODES: Readonly<Record<string, { readonly title: string }>> = {
+  fakeEpisode00000000001: { title: "Episode 7: small talk at work" },
 };
 
 /** 偽の web search が数える、検索の回数。 */
@@ -244,7 +256,7 @@ function candidatesAnswer(body: Readonly<Record<string, unknown>>): unknown {
   return { candidates: FAKE_CANDIDATES.map((candidate) => ({ ...candidate, level })) };
 }
 
-/** リンクの確かめへの答え。YouTube の oEmbed は FAKE_VIDEOS の動画、ほかは example.com だけ、あるものとする。 */
+/** リンクの確かめへの答え。YouTube の oEmbed は FAKE_VIDEOS の動画、Spotify の oEmbed は FAKE_EPISODES の回、ほかは example.com だけ、あるものとする。 */
 function linkAnswer(target: string): { status: number; body: unknown } {
   if (!URL.canParse(target)) return { status: 400, body: { error: "Not a URL" } };
   const url = new URL(target);
@@ -253,6 +265,14 @@ function linkAnswer(target: string): { status: number; body: unknown } {
     const id = URL.canParse(asked) ? (new URL(asked).searchParams.get("v") ?? "") : "";
     const video = FAKE_VIDEOS[id];
     return video ? { status: 200, body: { type: "video", version: "1.0", ...video } } : { status: 404, body: "Not Found" };
+  }
+  if (url.hostname === "open.spotify.com" && url.pathname === "/oembed") {
+    const asked = url.searchParams.get("url") ?? "";
+    const id = /^https:\/\/open\.spotify\.com\/episode\/(\w+)$/.exec(asked)?.[1] ?? "";
+    const episode = FAKE_EPISODES[id];
+    return episode
+      ? { status: 200, body: { type: "rich", version: "1.0", provider_name: "Spotify", provider_url: "https://spotify.com", ...episode } }
+      : { status: 404, body: "Not Found" };
   }
   return url.hostname === "example.com" ? { status: 200, body: "ok" } : { status: 404, body: "Not Found" };
 }

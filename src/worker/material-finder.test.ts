@@ -1,5 +1,5 @@
-// 教材の候補を探す頼みと、答えを候補に直す関数と、リンクの確かめを、偽の HTTP の口で確かめる。本物の YouTube には送らない。
-import { describe, expect, test } from "vitest";
+// 教材の候補を探す頼みと、答えを候補に直す関数と、リンクの確かめを、偽の HTTP の口で確かめる。本物の YouTube と Spotify には送らない。
+import { describe, expect, test, vi } from "vitest";
 import { parseDay } from "../domain/day.ts";
 import type { FindMaterialsInput } from "../domain/materials.ts";
 import { parseSourceUrl } from "../domain/sources.ts";
@@ -10,10 +10,13 @@ import {
   checkCandidates,
   checkLink,
   extractRequest,
+  LINK_TIMEOUT_MS,
   MAX_SEARCHES,
   parseCandidateDrafts,
   searchRequest,
+  SPOTIFY_OEMBED,
   sourceKey,
+  spotifyEpisode,
   YOUTUBE_OEMBED,
   youtubeVideo,
 } from "./material-finder.ts";
@@ -54,9 +57,17 @@ function fakeFetch(answer: (url: string, method: string) => Response): { fetcher
   return { fetcher, asked };
 }
 
-/** oEmbed に、id が known の動画だけを答える偽物。ほかのサイトは example.com だけ 200。 */
+const EPISODE = "4rOoJ6Egrf8K2IrywzwOMk";
+
+/** oEmbed に、id が known の動画と回だけを答える偽物。Spotify は番組の名前を返さない。ほかのサイトは example.com だけ 200。 */
 const web = (known: readonly string[]) =>
   fakeFetch((url) => {
+    if (url.startsWith(SPOTIFY_OEMBED)) {
+      const asked = (new URL(new URL(url).searchParams.get("url") ?? "").pathname.split("/").at(-1)) ?? "";
+      return known.includes(asked)
+        ? Response.json({ type: "rich", version: "1.0", provider_name: "Spotify", title: `Real episode ${asked}` })
+        : new Response("Not Found", { status: 404 });
+    }
     if (url.startsWith(YOUTUBE_OEMBED)) {
       const asked = new URL(new URL(url).searchParams.get("url") ?? "").searchParams.get("v") ?? "";
       return known.includes(asked)
@@ -169,6 +180,27 @@ describe("youtubeVideo と sourceKey", () => {
   });
 });
 
+describe("spotifyEpisode と sourceKey", () => {
+  test("Spotify の回の URL から id を読む。言語の段と ? 以下は読み飛ばし、番組や曲のページは回ではない", () => {
+    expect(spotifyEpisode(`https://open.spotify.com/episode/${EPISODE}`)).toBe(EPISODE);
+    expect(spotifyEpisode(`https://open.spotify.com/episode/${EPISODE}?si=abc123`)).toBe(EPISODE);
+    expect(spotifyEpisode(`https://open.spotify.com/intl-ja/episode/${EPISODE}?si=abc123`)).toBe(EPISODE);
+    for (const url of [
+      `https://open.spotify.com/show/${EPISODE}`,
+      `https://open.spotify.com/track/${EPISODE}`,
+      "https://open.spotify.com/episode/tooShort",
+      `https://example.com/episode/${EPISODE}`,
+      `https://podcasts.apple.com/us/podcast/example/id1?i=1`,
+    ]) {
+      expect(spotifyEpisode(url), url).toBeNull();
+    }
+  });
+
+  test("同じ回は、言語の段や ? 以下が違っても同じ名前", () => {
+    expect(sourceKey(`https://open.spotify.com/intl-ja/episode/${EPISODE}?si=x`)).toBe(sourceKey(`https://open.spotify.com/episode/${EPISODE}`));
+  });
+});
+
 describe("checkLink", () => {
   test("YouTube は oEmbed に聞き、LLM の題ではなく oEmbed の題とチャンネルを使い、URL をそろえる", async () => {
     const { fetcher, asked } = web(["abcdefghijk"]);
@@ -191,6 +223,41 @@ describe("checkLink", () => {
     const { fetcher, asked } = web(["abcdefghijk"]);
     expect(await checkLink(draft("https://www.youtube.com/shorts/abcdefghijk"), fetcher)).toBeNull();
     expect(asked).toEqual([]);
+  });
+
+  test("Spotify の回は oEmbed に聞き、oEmbed の題と LLM の番組の名前を使い、URL をそろえる", async () => {
+    const { fetcher, asked } = web([EPISODE]);
+    expect(await checkLink(draft(`https://open.spotify.com/intl-ja/episode/${EPISODE}?si=abc`), fetcher)).toEqual({
+      url: `https://open.spotify.com/episode/${EPISODE}`,
+      title: `Real episode ${EPISODE}`,
+      channel: "Channel from the LLM",
+      reason: "ゆっくり話す",
+      level: "talk",
+    });
+    expect(asked).toEqual([{ url: `${SPOTIFY_OEMBED}?url=https%3A%2F%2Fopen.spotify.com%2Fepisode%2F${EPISODE}`, method: "GET" }]);
+  });
+
+  test("oEmbed が答えない回と、題のない答えは捨てる。番組や曲のページは聞かずに捨てる", async () => {
+    expect(await checkLink(draft(`https://open.spotify.com/episode/${EPISODE}`), web([]).fetcher)).toBeNull();
+    const untitled = fakeFetch(() => Response.json({ type: "rich", provider_name: "Spotify" })).fetcher;
+    expect(await checkLink(draft(`https://open.spotify.com/episode/${EPISODE}`), untitled)).toBeNull();
+    const { fetcher, asked } = web([EPISODE]);
+    expect(await checkLink(draft(`https://open.spotify.com/show/${EPISODE}`), fetcher)).toBeNull();
+    expect(await checkLink(draft(`https://open.spotify.com/intl-ja/track/${EPISODE}`), fetcher)).toBeNull();
+    expect(asked).toEqual([]);
+  });
+
+  test("Spotify の oEmbed が時間内に答えなければ捨てる", async () => {
+    vi.useFakeTimers();
+    try {
+      const silent: Send = (_, init) =>
+        new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+      const checking = checkLink(draft(`https://open.spotify.com/episode/${EPISODE}`), silent);
+      await vi.advanceTimersByTimeAsync(LINK_TIMEOUT_MS);
+      expect(await checking).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("ほかのサイトは HEAD で聞き、2xx なら LLM の題のまま使う。HEAD を断られたら GET で聞き直す", async () => {
@@ -218,6 +285,22 @@ describe("checkLink", () => {
 });
 
 describe("checkCandidates", () => {
+  test("Spotify の番組のページと、同じ回の 2 つ目は聞かずに捨てる", async () => {
+    const { fetcher, asked } = web([EPISODE]);
+    const { candidates, dropped } = await checkCandidates(
+      [
+        draft(`https://open.spotify.com/show/${EPISODE}`),
+        draft(`https://open.spotify.com/episode/${EPISODE}`),
+        draft(`https://open.spotify.com/intl-ja/episode/${EPISODE}?si=x`),
+      ],
+      [],
+      fetcher,
+    );
+    expect(candidates.map(({ url }) => url)).toEqual([`https://open.spotify.com/episode/${EPISODE}`]);
+    expect(dropped).toBe(2);
+    expect(asked).toHaveLength(1);
+  });
+
   test("使った教材・同じ動画の 2 つ目・確かめられない候補を捨て、挙げた順に 3 本まで返す", async () => {
     const { fetcher } = web(["aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]);
     const { candidates, dropped } = await checkCandidates(

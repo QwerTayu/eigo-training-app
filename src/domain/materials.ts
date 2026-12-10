@@ -12,7 +12,7 @@ export const MATERIAL_LEVELS: readonly MaterialLevel[] = ["learner", "talk", "sh
 /** はじめて探すときの段階。 */
 export const FIRST_LEVEL: MaterialLevel = "learner";
 
-/** 候補 1 本。題とチャンネルは、Worker がリンクを確かめたときに取ったもの（YouTube は oEmbed の答え）。 */
+/** 候補 1 本。題とチャンネルは、Worker がリンクを確かめたときに取ったもの（YouTube は oEmbed の答え。Spotify は題だけが oEmbed の答え）。 */
 export interface Candidate {
   readonly url: SourceUrl;
   readonly title: string;
