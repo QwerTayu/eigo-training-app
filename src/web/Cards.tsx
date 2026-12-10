@@ -1,13 +1,14 @@
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { summaryOfCheck } from "../domain/card-checks.ts";
+import { type CardCheckSummary, checkStageOf, summaryOfCheck } from "../domain/card-checks.ts";
 import { type Card, type CardId, CARDS_PER_BATCH, type CardSession, type ReviewResult } from "../domain/cards.ts";
 import { grammarOf } from "../domain/grammar.ts";
 import { isOpen, type JobErrorReason } from "../domain/jobs.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchCards, fetchJob, generateCards, reviewCard } from "./api.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchCardCheck, fetchCards, fetchJob, generateCards, reviewCard } from "./api.ts";
+import { CheckLink, CheckView, firstNotice } from "./CardCheck.tsx";
 import { type CheckRecorderState, useCardCheck } from "./card-check-recorder.ts";
 import { CardSettings } from "./CardSettings.tsx";
-import { afterAnswer, batchText, type CardScreen, levelChangeText, screenOf } from "./card-screen.ts";
+import { afterAnswer, batchText, type CardScreen, checkInHash, checkNotice, isWorking, levelChangeText, screenOf } from "./card-screen.ts";
 import { CheckIcon } from "./icons.tsx";
 import { useMinutesLog, useVisible } from "./practice-time.ts";
 
@@ -43,6 +44,8 @@ export function Cards() {
   const [turn, setTurn] = useState(0);
   // 設定の画面の「カードの画面の設定で変える」は、`#cards/settings` で開く。
   const [settingsOpen, setSettingsOpen] = useState(() => location.hash === CARD_SETTINGS_HASH);
+  // 確かめの結果は `#cards/check/<id>` で開く。
+  const [checkId, setCheckId] = useState(() => checkInHash(location.hash));
   const visible = useVisible();
   const flipButton = useRef<HTMLButtonElement>(null);
   const english = useRef<HTMLParagraphElement>(null);
@@ -61,7 +64,7 @@ export function Cards() {
   );
   const recorder = useCardCheck({
     on: recordOn,
-    live: visible && !settingsOpen,
+    live: visible && !settingsOpen && checkId === null,
     shown: card === null ? null : { cardId: card.id, turn },
     onSent: (view) =>
       setLoad((current) => (current.kind === "ready" ? { kind: "ready", session: { ...current.session, check: summaryOfCheck(view) } } : current)),
@@ -78,6 +81,29 @@ export function Cards() {
   useEffect(() => {
     if (visible) void refresh();
   }, [visible]);
+
+  useEffect(() => {
+    const follow = () => setCheckId(checkInHash(location.hash));
+    addEventListener("hashchange", follow);
+    return () => removeEventListener("hashchange", follow);
+  }, []);
+
+  // 確かめている間は、見えているときだけ様子を見に行き、済んだら、戻したカードの入った今日のカードを読み直す。
+  const latestCheck = load.kind === "ready" ? load.session.check : null;
+  const checking = latestCheck !== null && isWorking(latestCheck.stage) ? latestCheck.id : null;
+  useEffect(() => {
+    if (checking === null || !visible) return;
+    const timer = setInterval(async () => {
+      const view = await fetchCardCheck(checking).catch(() => null);
+      if (view && !isWorking(checkStageOf(view.check, view.job))) void refresh();
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [checking, visible]);
+
+  // 済んだか、できなかった確かめを、この端末で 1 度だけ知らせる。
+  useEffect(() => {
+    if (latestCheck && !isWorking(latestCheck.stage) && firstNotice(latestCheck.id)) setNotice(checkNotice(latestCheck));
+  }, [latestCheck?.id, latestCheck?.stage]);
 
   // 文を作っている間は、見えているときだけ仕事の様子を見に行く。
   const generating = screen?.kind === "generating" ? screen.job.id : null;
@@ -176,51 +202,56 @@ export function Cards() {
 
   return (
     <>
-      <main class="screen" aria-busy={load.kind === "loading"}>
-        {settingsOpen && load.kind === "ready" && (
-          <CardSettings
-            replaceable={load.session.replaceable}
-            generating={load.session.job !== null && isOpen(load.session.job)}
-            busy={busy}
-            judgeShown={judgeShown}
-            onJudgeShown={setJudgeShown}
-            recordOn={recordOn}
-            onRecordOn={(on) => {
-              setRecordOn(on);
-              setNotice(on ? "通して録る。カードを出すと録り始める" : "通して録るのをやめた");
-            }}
-            onReplace={() => void replaceUnseen()}
-            onClose={closeSettings}
-            onNotice={setNotice}
-          />
-        )}
-        {!settingsOpen && screen && (
-          <Screen
-            screen={screen}
-            flipped={card !== null && flipped === card.id}
-            judgeShown={judgeShown}
-            recording={recorder.state}
-            busy={busy}
-            refs={{ flipButton, english, settings: settingsButton }}
-            onFlip={flip}
-            onAnswer={answer}
-            onGenerate={() => void generate()}
-            onSettings={() => setSettingsOpen(true)}
-            onHideJudge={() => {
-              setJudgeShown(false);
-              english.current?.focus({ preventScroll: true });
-            }}
-          />
-        )}
-        {load.kind === "failed" && (
-          <div class="message">
-            <p>{FAILURE_TEXT[load.failure]}</p>
-            <button type="button" class="plain stock" onClick={() => location.reload()}>
-              読み込み直す
-            </button>
-          </div>
-        )}
-      </main>
+      {checkId !== null ? (
+        <CheckView id={checkId} key={checkId} onNotice={setNotice} />
+      ) : (
+        <main class="screen" aria-busy={load.kind === "loading"}>
+          {settingsOpen && load.kind === "ready" && (
+            <CardSettings
+              replaceable={load.session.replaceable}
+              generating={load.session.job !== null && isOpen(load.session.job)}
+              busy={busy}
+              judgeShown={judgeShown}
+              onJudgeShown={setJudgeShown}
+              recordOn={recordOn}
+              onRecordOn={(on) => {
+                setRecordOn(on);
+                setNotice(on ? "通して録る。カードを出すと録り始める" : "通して録るのをやめた");
+              }}
+              onReplace={() => void replaceUnseen()}
+              onClose={closeSettings}
+              onNotice={setNotice}
+            />
+          )}
+          {!settingsOpen && screen && (
+            <Screen
+              screen={screen}
+              flipped={card !== null && flipped === card.id}
+              judgeShown={judgeShown}
+              recording={recorder.state}
+              check={load.kind === "ready" ? load.session.check : null}
+              busy={busy}
+              refs={{ flipButton, english, settings: settingsButton }}
+              onFlip={flip}
+              onAnswer={answer}
+              onGenerate={() => void generate()}
+              onSettings={() => setSettingsOpen(true)}
+              onHideJudge={() => {
+                setJudgeShown(false);
+                english.current?.focus({ preventScroll: true });
+              }}
+            />
+          )}
+          {load.kind === "failed" && (
+            <div class="message">
+              <p>{FAILURE_TEXT[load.failure]}</p>
+              <button type="button" class="plain stock" onClick={() => location.reload()}>
+                読み込み直す
+              </button>
+            </div>
+          )}
+        </main>
+      )}
       <div role="status">
         {notice && (
           <div class="toast" key={notice}>
@@ -239,6 +270,8 @@ interface ScreenProps {
   readonly judgeShown: boolean;
   /** 通して録っている様子。 */
   readonly recording: CheckRecorderState;
+  /** いちばん新しい確かめ。 */
+  readonly check: CardCheckSummary | null;
   readonly busy: boolean;
   readonly refs: {
     readonly flipButton: Ref<HTMLButtonElement>;
@@ -252,7 +285,9 @@ interface ScreenProps {
   readonly onHideJudge: () => void;
 }
 
-function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, onAnswer, onGenerate, onSettings, onHideJudge }: ScreenProps) {
+function Screen(props: ScreenProps) {
+  const { screen, flipped, judgeShown, recording, check, busy, refs, onFlip, onAnswer, onGenerate, onSettings, onHideJudge } = props;
+  const line = <CheckLine state={recording} check={check} />;
   switch (screen.kind) {
     case "card": {
       const { card, cleared, total } = screen;
@@ -280,7 +315,7 @@ function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, on
               設定
             </button>
           </header>
-          <RecorderLine state={recording} />
+          {line}
 
           <article class="flash" key={card.id}>
             <div class="flash-front graph" onClick={() => onFlip(card)}>
@@ -319,7 +354,7 @@ function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, on
     case "generating": {
       const { job } = screen;
       return (
-        <Status settings={{ ref: refs.settings, onClick: onSettings }} title="文を作っている">
+        <Status settings={{ ref: refs.settings, onClick: onSettings }} line={line} title="文を作っている">
           <p>
             {batchText(job.input)}
             {job.provider === "qwen" ? "数分かかることがある。" : "1 分ほどかかることがある。"}
@@ -336,7 +371,7 @@ function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, on
     case "failed":
       return (
         <>
-          <Status settings={{ ref: refs.settings, onClick: onSettings }} title="文を作れなかった">
+          <Status settings={{ ref: refs.settings, onClick: onSettings }} line={line} title="文を作れなかった">
             <p>{JOB_ERROR_TEXT[screen.error.reason]}</p>
             <p class="detail" lang="en">
               {screen.error.detail}
@@ -350,7 +385,7 @@ function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, on
     case "empty":
       return (
         <>
-          <Status settings={{ ref: refs.settings, onClick: onSettings }} title="まだカードがない">
+          <Status settings={{ ref: refs.settings, onClick: onSettings }} line={line} title="まだカードがない">
             <p>設定の場面に合わせて、日本語と英語の文を {CARDS_PER_BATCH} 組作る。1 分ほどかかることがある。</p>
           </Status>
           <button type="button" class="next stock" aria-disabled={busy} onClick={onGenerate}>
@@ -361,7 +396,7 @@ function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, on
     case "done":
       return (
         <>
-          <Status settings={{ ref: refs.settings, onClick: onSettings }} title="今日のカードは終わり">
+          <Status settings={{ ref: refs.settings, onClick: onSettings }} line={line} title="今日のカードは終わり">
             <p class="done-line">
               <CheckIcon />
               今日言えたカード {screen.cleared} 枚
@@ -433,15 +468,18 @@ const RECORDER_TEXT: Readonly<Record<Exclude<CheckRecorderState, "off">, string>
   blocked: "マイクなしで続けている",
 };
 
-/** 通して録っている様子。録らない設定なら出さない。 */
-function RecorderLine({ state }: { state: CheckRecorderState }) {
-  if (state === "off") return null;
+/** 通して録っている様子と、前回の確かめへのリンク。どちらもなければ出さない。 */
+function CheckLine({ state, check }: { state: CheckRecorderState; check: CardCheckSummary | null }) {
+  if (state === "off" && check === null) return null;
   return (
     <div class="check-line">
-      <p class="recorder-state">
-        {state === "recording" && <span class="live" aria-hidden="true" />}
-        {RECORDER_TEXT[state]}
-      </p>
+      {state !== "off" && (
+        <p class="recorder-state">
+          {state === "recording" && <span class="live" aria-hidden="true" />}
+          {RECORDER_TEXT[state]}
+        </p>
+      )}
+      {check && <CheckLink check={check} />}
     </div>
   );
 }
@@ -473,10 +511,12 @@ function Judge({ onHide }: { onHide: () => void }) {
 interface StatusProps {
   readonly title: string;
   readonly children: ComponentChildren;
+  /** 見出しの下に置く、通して録っている様子と、前回の確かめへのリンク。 */
+  readonly line: ComponentChildren;
   readonly settings: { readonly ref: Ref<HTMLButtonElement>; readonly onClick: () => void };
 }
 
-function Status({ title, children, settings }: StatusProps) {
+function Status({ title, children, line, settings }: StatusProps) {
   return (
     <>
       <div class="masthead">
@@ -485,6 +525,7 @@ function Status({ title, children, settings }: StatusProps) {
           設定
         </button>
       </div>
+      {line}
       <section class="status">
         <h2>{title}</h2>
         {children}

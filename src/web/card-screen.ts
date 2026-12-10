@@ -1,3 +1,4 @@
+import type { CardCheckId, CardCheckSummary, CardVerdict, CheckedCard, CheckStage } from "../domain/card-checks.ts";
 import { type Card, type CardId, type CardSession, DAILY_NEW_CARDS, type GenerateCardsInput, type ReviewResult } from "../domain/cards.ts";
 import { grammarOf } from "../domain/grammar.ts";
 import type { JobError, JobOf } from "../domain/jobs.ts";
@@ -60,3 +61,36 @@ export function levelChangeText({ level, levelChange }: GenerateCardsInput): str
 }
 
 const tenths = (ratio: number) => Math.round(ratio * 10);
+
+/** `#cards/check/12` なら 12。 */
+export function checkInHash(hash: string): CardCheckId | null {
+  const match = /^#cards\/check\/(\d{1,15})$/.exec(hash);
+  return match ? (Number(match[1]) as CardCheckId) : null;
+}
+
+/** 文字にしているか、確かめている途中か。 */
+export function isWorking(stage: CheckStage): boolean {
+  return stage === "transcribing" || stage === "judging";
+}
+
+/** 確かめが済んだか、できなかったときの知らせ。 */
+export function checkNotice({ stage, returned }: CardCheckSummary): string {
+  if (stage !== "done") return "前回の確かめができなかった";
+  return returned ? `前回の確かめが済んだ。${returned} 枚を、もう一度に戻した` : "前回の確かめが済んだ。戻したカードはない";
+}
+
+/** 前回の確かめへのリンクに添える、いまの様子。済んで、戻したカードがなければ null。 */
+export function checkLinkState({ stage, returned }: CardCheckSummary): string | null {
+  if (isWorking(stage)) return "確かめている";
+  if (stage !== "done") return "できなかった";
+  return returned ? `${returned} 枚を戻した` : null;
+}
+
+/** 確かめた結果の一言。言えたにしたカードのうち、いくつを戻したか。 */
+export function checkSummaryText(cards: readonly CheckedCard[], verdicts: readonly CardVerdict[]): string {
+  const said = cards.filter(({ result }) => result === "said").length;
+  const returned = verdicts.filter(({ returned }) => returned).length;
+  if (returned > 0) return `言えたにした ${said} 枚のうち ${returned} 枚に直すところがあったので、もう一度に戻した。`;
+  if (said > 0) return `言えたにした ${said} 枚に、戻すカードはなかった。`;
+  return "どのカードも、もう一度にしていた。";
+}

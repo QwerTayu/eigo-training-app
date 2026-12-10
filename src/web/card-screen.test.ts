@@ -1,8 +1,18 @@
 import { describe, expect, test } from "vitest";
+import type { CardCheckId, CardCheckSummary, CardVerdict, CheckedCard } from "../domain/card-checks.ts";
 import type { Card, CardId, CardSession } from "../domain/cards.ts";
-import { parseDay } from "../domain/day.ts";
+import { type Day, parseDay } from "../domain/day.ts";
 import type { JobId, JobOf } from "../domain/jobs.ts";
-import { afterAnswer, batchText, levelChangeText, screenOf } from "./card-screen.ts";
+import {
+  afterAnswer,
+  batchText,
+  checkInHash,
+  checkLinkState,
+  checkNotice,
+  checkSummaryText,
+  levelChangeText,
+  screenOf,
+} from "./card-screen.ts";
 
 const card = (id: number): Card => ({
   id: id as CardId,
@@ -113,5 +123,56 @@ describe("batchText と levelChangeText", () => {
     expect(levelChangeText({ ...input, level: "easy", levelChange: "easier" })).toBe(
       "もう一度が 4 割以上だったので、難しさを「やさしい」に下げた",
     );
+  });
+});
+
+describe("カードの確かめ", () => {
+  const summary = (fields: Partial<CardCheckSummary>): CardCheckSummary => ({
+    id: 3 as CardCheckId,
+    day: "2026-12-10" as Day,
+    stage: "done",
+    cards: 4,
+    returned: 0,
+    ...fields,
+  });
+
+  test("#cards/check/<番号> だけを、確かめの結果の画面にする", () => {
+    expect(checkInHash("#cards/check/12")).toBe(12);
+    for (const hash of ["#cards", "#cards/check/", "#cards/check/1x", "#cards/settings", "#recording/12"]) expect(checkInHash(hash)).toBeNull();
+  });
+
+  test("リンクには、確かめている間・できなかった・戻した数を添え、戻したカードがなければ何も添えない", () => {
+    expect(checkLinkState(summary({ stage: "transcribing", returned: null }))).toBe("確かめている");
+    expect(checkLinkState(summary({ stage: "judging", returned: null }))).toBe("確かめている");
+    expect(checkLinkState(summary({ stage: "judgeFailed", returned: null }))).toBe("できなかった");
+    expect(checkLinkState(summary({ returned: 2 }))).toBe("2 枚を戻した");
+    expect(checkLinkState(summary({ returned: 0 }))).toBeNull();
+  });
+
+  test("済んだら戻した数を知らせ、できなかったらそう知らせる", () => {
+    expect(checkNotice(summary({ returned: 1 }))).toBe("前回の確かめが済んだ。1 枚を、もう一度に戻した");
+    expect(checkNotice(summary({ returned: 0 }))).toBe("前回の確かめが済んだ。戻したカードはない");
+    expect(checkNotice(summary({ stage: "transcribeFailed", returned: null }))).toBe("前回の確かめができなかった");
+  });
+
+  test("結果の一言は、言えたにしたカードの数と、戻した数から作る", () => {
+    const card = (result: "said" | "again"): CheckedCard => ({
+      cardId: 1 as CardId,
+      shownMs: 0,
+      flippedMs: 1000,
+      answeredMs: 1500,
+      result,
+      ja: "あ",
+      en: "A.",
+      alt: null,
+      grammar: null,
+    });
+    const ok: CardVerdict = { verdict: "ok", said: "A", returned: false };
+    const back: CardVerdict = { verdict: "meaning-off", said: "B", corrected: "A.", reason: null, returned: true };
+    expect(checkSummaryText([card("said"), card("said"), card("again")], [back, ok, ok])).toBe(
+      "言えたにした 2 枚のうち 1 枚に直すところがあったので、もう一度に戻した。",
+    );
+    expect(checkSummaryText([card("said"), card("again")], [ok, ok])).toBe("言えたにした 1 枚に、戻すカードはなかった。");
+    expect(checkSummaryText([card("again")], [ok])).toBe("どのカードも、もう一度にしていた。");
   });
 });

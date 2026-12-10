@@ -474,6 +474,18 @@ h1 {
   height: 10px;
 }
 
+/* 前回の確かめへのリンク。右の端に寄せ、文字の右の端を画面の余白にそろえる。 */
+.check-link {
+  min-height: 44px;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--blue);
+  text-decoration: none;
+}
+
 /* 英文カード。厚紙の厚みは付けるが、押すものではないので沈まない。 */
 .flash {
   margin-top: 6px;
@@ -1338,6 +1350,108 @@ h1 {
   font-size: 14px;
   font-weight: 700;
   color: var(--muted);
+}
+
+/* カードの確かめ。カードごとに、日本語・言った英語・判定・見本を、縁だけのカードに並べる。 */
+.check-meta,
+.check-summary {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.check-meta {
+  margin-top: -8px;
+}
+
+.check-summary {
+  font-weight: 700;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.check-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px 16px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: var(--card);
+}
+
+.check-item p {
+  margin: 0;
+}
+
+.check-ja {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.check-said {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.check-said del {
+  font-weight: 500;
+  color: var(--muted);
+  text-decoration-color: var(--muted);
+}
+
+.check-said ins {
+  text-decoration: none;
+}
+
+.check-said.check-none {
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.check-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.check-returned {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.check-model {
+  padding-top: 6px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.check-model span {
+  margin-left: 6px;
+  color: var(--ink);
 }
 
 /* 間違いの種類。理由の頭に、場面の札と同じ紙の地の札で置く。 */
