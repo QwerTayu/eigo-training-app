@@ -798,6 +798,7 @@ export class Notebook extends DurableObject<Env> {
         )
         .toArray()
         .map(({ day, verdicts }) => ({ day: day as Day, verdicts: JSON.parse(verdicts) })),
+      reasoned: this.#reasonedSince(addDays(today, 1 - MISTAKE_WINDOW_DAYS)),
     });
   }
 

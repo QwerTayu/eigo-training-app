@@ -125,7 +125,7 @@ describe("historyView", () => {
       ["2026-11-13" as Day, 30],
       ["2026-11-12" as Day, 99],
     ]);
-    const view = historyView({ today, menu, topics, minutes, measured: [], corrected: [], checks: [] });
+    const view = historyView({ today, menu, topics, minutes, measured: [], corrected: [], checks: [], reasoned: [] });
     expect(view.goal).toBe(20);
     expect(view.days).toHaveLength(HISTORY_DAYS);
     expect(view.days[0]).toEqual({ day: "2026-11-13", minutes: 30 });
@@ -141,7 +141,7 @@ describe("historyView", () => {
       recording({ id: 4, mode: "practice" }),
       recording({ id: 5, topicId: "tool" }),
     ];
-    const view = historyView({ today, menu, topics, minutes: new Map(), measured, corrected: [], checks: [] });
+    const view = historyView({ today, menu, topics, minutes: new Map(), measured, corrected: [], checks: [], reasoned: [] });
     expect(view.topics.map(({ topicId, title, points }) => [topicId, title, points.map(({ recordingId }) => recordingId)])).toEqual([
       ["town", "町を紹介する", [1, 3]],
       ["tool", "道具を説明する", [5]],
@@ -154,7 +154,7 @@ describe("historyView", () => {
 
   test("まだ測っていない測るお題も出す。設定から外したお題は、測る録音があれば録ったときの名前で後ろに出す", () => {
     const measured = [recording({ id: 1, topicId: "old", topicTitle: "前のお題" })];
-    const view = historyView({ today, menu, topics, minutes: new Map(), measured, corrected: [], checks: [] });
+    const view = historyView({ today, menu, topics, minutes: new Map(), measured, corrected: [], checks: [], reasoned: [] });
     expect(view.topics.map(({ topicId, title, points }) => [topicId, title, points.length])).toEqual([
       ["town", "町を紹介する", 0],
       ["tool", "道具を説明する", 0],

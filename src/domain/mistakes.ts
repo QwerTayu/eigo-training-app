@@ -1,3 +1,4 @@
+import type { ReasonedAnswer } from "./again-reasons.ts";
 import type { CardCheck } from "./card-checks.ts";
 import type { CardDraft } from "./cards.ts";
 import { addDays, type Day } from "./day.ts";
@@ -71,40 +72,56 @@ export interface MistakeTable {
   readonly recordings: MistakeCount;
   /** 確かめた、通して録ったカードの録音の数。 */
   readonly checks: MistakeCount;
+  /** カードのもう一度に、自分で「文法を間違えた」とわけを付けた数。直近だけを数える。 */
+  readonly own: number;
   /**
-   * 種類ごとの間違いの数。録音の添削の間違いと、カードの確かめで文法の間違いとしたカードを数える。
-   * 直近の多い順で、同じならその前の多い順、それも同じなら MISTAKE_CATEGORIES の順。
-   * どちらの期間にもない種類は入れない。種類を足す前に添削した間違いは `category` が null で、いちばん後ろに置く。
+   * 種類ごとの間違いの数。`recent` と `before` は、録音の添削の間違いと、カードの確かめで文法の間違いとしたカード。
+   * `own` は、自分で付けたわけ。同じ答えを確かめも数えることがあるので、足さずに分けておく。
+   * 直近の多い順で、同じならその前の多い順、自分で付けた多い順、それも同じなら MISTAKE_CATEGORIES の順。
+   * どの数もない種類は入れない。種類を足す前に添削した間違いは `category` が null で、いちばん後ろに置く。
    */
-  readonly rows: readonly ({ readonly category: MistakeCategory | null } & MistakeCount)[];
+  readonly rows: readonly MistakeRow[];
+}
+
+export interface MistakeRow extends MistakeCount {
+  readonly category: MistakeCategory | null;
+  readonly own: number;
 }
 
 /**
- * `recordings` は添削した録音、`checks` はカードの確かめで、どちらも確かめる前のものや期間の外のものが混ざっていてよい。
- * 今日の分は直近に入れる。
+ * `recordings` は添削した録音、`checks` はカードの確かめ、`reasoned` はわけを付けたもう一度で、どれも確かめる前のものや
+ * 期間の外のものが混ざっていてよい。今日の分は直近に入れる。
  */
 export function mistakeTable(
   recordings: readonly Pick<Recording, "day" | "feedback">[],
   checks: readonly Pick<CardCheck, "day" | "verdicts">[],
+  reasoned: readonly ReasonedAnswer[],
   today: Day,
 ): MistakeTable {
   const recentFrom = addDays(today, 1 - MISTAKE_WINDOW_DAYS);
   const beforeFrom = addDays(recentFrom, -MISTAKE_WINDOW_DAYS);
-  const counted = new Map<MistakeCategory | null, { recent: number; before: number }>();
+  const counted = new Map<MistakeCategory | null, { recent: number; before: number; own: number }>();
+  const row = (category: MistakeCategory | null) => {
+    const found = counted.get(category) ?? { recent: 0, before: 0, own: 0 };
+    counted.set(category, found);
+    return found;
+  };
   const totals = { recordings: { recent: 0, before: 0 }, checks: { recent: 0, before: 0 } };
   const count = (source: keyof typeof totals, day: Day, categories: readonly (MistakeCategory | null)[]) => {
     if (day > today || day < beforeFrom) return;
     const period = day >= recentFrom ? "recent" : "before";
     totals[source][period]++;
-    for (const category of categories) {
-      const row = counted.get(category) ?? { recent: 0, before: 0 };
-      row[period]++;
-      counted.set(category, row);
-    }
+    for (const category of categories) row(category)[period]++;
   };
   for (const { day, feedback } of recordings) if (feedback) count("recordings", day, feedback.mistakes.map(({ category }) => category));
   for (const { day, verdicts } of checks) {
     if (verdicts) count("checks", day, verdicts.flatMap((verdict) => (verdict.verdict === "grammar-mistake" ? [verdict.category] : [])));
+  }
+  let own = 0;
+  for (const { day, reason } of reasoned) {
+    if (reason.kind !== "grammar" || day > today || day < recentFrom) continue;
+    own++;
+    row(reason.category).own++;
   }
   const order = (category: MistakeCategory | null) =>
     category === null ? MISTAKE_CATEGORIES.length : MISTAKE_CATEGORIES.findIndex(({ id }) => id === category);
@@ -115,9 +132,10 @@ export function mistakeTable(
         Number(a.category === null) - Number(b.category === null) ||
         b.recent - a.recent ||
         b.before - a.before ||
+        b.own - a.own ||
         order(a.category) - order(b.category),
     );
-  return { ...totals, rows };
+  return { ...totals, own, rows };
 }
 
 /** 録音の間違いから先に練習する文法を決めるのに要る、直近の間違いの数。1 度だけの言い間違いでは変えない。 */

@@ -146,6 +146,7 @@ describe("POST /api/records/reset", () => {
     const history = await json<HistoryView>(await send("/api/history"));
     expect(history.days.filter(({ minutes }) => minutes > 0)).toEqual([]);
     expect(history.topics.flatMap(({ points }) => points)).toEqual([]);
+    expect(history.again).toEqual({ missed: [], slow: 0 });
     expect((await json<SourcesView>(await send("/api/sources"))).entries).toEqual([]);
     expect((await json<RecordingsView>(await send("/api/recordings"))).recent).toEqual([]);
     for (const { recording } of [spoken, silent]) expect((await send(`/api/recordings/${recording.id}`)).status).toBe(404);

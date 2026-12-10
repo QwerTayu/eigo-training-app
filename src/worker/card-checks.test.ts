@@ -237,7 +237,8 @@ describe("通して録ったカードの録音", () => {
     expect((await json<HistoryView>(await send("/api/history"))).mistakes).toEqual({
       recordings: { recent: 0, before: 0 },
       checks: { recent: 1, before: 0 },
-      rows: [{ category: "tense", recent: 1, before: 0 }],
+      own: 0,
+      rows: [{ category: "tense", recent: 1, before: 0, own: 0 }],
     });
   });
 

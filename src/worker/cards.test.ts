@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
 import type { CardSession } from "../domain/cards.ts";
+import type { HistoryView } from "../domain/recordings.ts";
 import { type JobOf, RUNNING_TIMEOUT_MS } from "../domain/jobs.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import type { TodayView } from "../domain/today.ts";
@@ -393,6 +394,25 @@ describe("カードに答える", () => {
       { card_id: slow.id, result: "again", reason: JSON.stringify({ kind: "slow" }) },
       { card_id: skipped.id, result: "again", reason: null },
     ]);
+  });
+
+  test("記録の画面に、言えなかった言い回しと詰まった数と、自分で付けた文法の間違いを出す", async () => {
+    const [a, b, c, d, e, f] = (await generated()).queue;
+    if (!a || !b || !c || !d || !e || !f) return expect.unreachable();
+    await reply(a.id, { result: "again", reason: { kind: "words", missed: ["push back", "the"] } });
+    await reply(b.id, { result: "again", reason: { kind: "words", missed: ["The"] } });
+    await reply(c.id, { result: "again", reason: { kind: "grammar", category: "article" } });
+    await reply(d.id, { result: "again", reason: { kind: "slow" } });
+    await reply(e.id, { result: "again", reason: null });
+    await answer(f.id, "said");
+    const history = await json<HistoryView>(await send("/api/history"));
+    expect(history.again).toEqual({ missed: [{ phrase: "The", count: 2 }, { phrase: "push back", count: 1 }], slow: 1 });
+    expect(history.mistakes).toEqual({
+      recordings: { recent: 0, before: 0 },
+      checks: { recent: 0, before: 0 },
+      own: 1,
+      rows: [{ category: "article", recent: 0, before: 0, own: 1 }],
+    });
   });
 
   test("今日もう言えたカードに、わけを付けたもう一度を送っても、何も残さない", async () => {

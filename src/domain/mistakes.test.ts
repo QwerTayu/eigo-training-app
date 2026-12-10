@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import type { ReasonedAnswer } from "./again-reasons.ts";
 import type { CardVerdict } from "./card-checks.ts";
 import type { Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
@@ -68,15 +69,17 @@ describe("mistakeTable", () => {
         corrected("2026-12-11", "tense"),
       ],
       [],
+      [],
       today,
     );
     expect(table).toEqual({
       recordings: { recent: 2, before: 2 },
       checks: { recent: 0, before: 0 },
+      own: 0,
       rows: [
-        { category: "tense", recent: 2, before: 1 },
-        { category: "article", recent: 1, before: 1 },
-        { category: "preposition", recent: 0, before: 1 },
+        { category: "tense", recent: 2, before: 1, own: 0 },
+        { category: "article", recent: 1, before: 1, own: 0 },
+        { category: "preposition", recent: 0, before: 1, own: 0 },
       ],
     });
   });
@@ -88,15 +91,17 @@ describe("mistakeTable", () => {
         corrected("2026-11-01", "agreement"),
       ],
       [],
+      [],
       today,
     );
     expect(table.rows.map(({ category }) => category)).toEqual(["agreement", "word-choice", "other", null]);
   });
 
   test("添削していない録音は数えない。間違いのない添削は、録音の数にだけ入る", () => {
-    expect(mistakeTable([{ day: today, feedback: null }, corrected("2026-12-09")], [], today)).toEqual({
+    expect(mistakeTable([{ day: today, feedback: null }, corrected("2026-12-09")], [], [], today)).toEqual({
       recordings: { recent: 1, before: 0 },
       checks: { recent: 0, before: 0 },
+      own: 0,
       rows: [],
     });
   });
@@ -116,13 +121,54 @@ describe("mistakeTable", () => {
       { day: "2026-12-10" as Day, verdicts: null },
       { day: "2026-10-01" as Day, verdicts: [mistaken("tense")] },
     ];
-    expect(mistakeTable([corrected("2026-12-01", "tense")], checks, today)).toEqual({
+    expect(mistakeTable([corrected("2026-12-01", "tense")], checks, [], today)).toEqual({
       recordings: { recent: 1, before: 0 },
       checks: { recent: 1, before: 1 },
+      own: 0,
       rows: [
-        { category: "tense", recent: 2, before: 0 },
-        { category: "article", recent: 0, before: 1 },
+        { category: "tense", recent: 2, before: 0, own: 0 },
+        { category: "article", recent: 0, before: 1, own: 0 },
       ],
+    });
+  });
+});
+
+describe("mistakeTable の、自分で付けたわけ", () => {
+  const today = "2026-12-10" as Day;
+  const grammar = (day: string, category: MistakeCategory): ReasonedAnswer => ({ day: day as Day, reason: { kind: "grammar", category } });
+
+  test("直近 28 日に文法を間違えたとしたもう一度を、種類ごとに録音と確かめとは別に数える。ほかのわけと期間の外は数えない", () => {
+    const reasoned: ReasonedAnswer[] = [
+      grammar("2026-12-10", "article"),
+      grammar("2026-12-01", "article"),
+      grammar("2026-11-13", "preposition"),
+      grammar("2026-11-12", "tense"),
+      grammar("2026-12-11", "tense"),
+      { day: "2026-12-09" as Day, reason: { kind: "slow" } },
+      { day: "2026-12-09" as Day, reason: { kind: "words", missed: ["the"] } },
+    ];
+    const recording = {
+      day: "2026-12-09" as Day,
+      feedback: { rewrite: "Fine.", mistakes: [mistake({ category: "tense" }), mistake({ category: "article" })], phrases: [] },
+    };
+    expect(mistakeTable([recording], [], reasoned, today)).toEqual({
+      recordings: { recent: 1, before: 0 },
+      checks: { recent: 0, before: 0 },
+      own: 3,
+      rows: [
+        { category: "article", recent: 1, before: 0, own: 2 },
+        { category: "tense", recent: 1, before: 0, own: 0 },
+        { category: "preposition", recent: 0, before: 0, own: 1 },
+      ],
+    });
+  });
+
+  test("自分で付けたわけだけでも、表に出る", () => {
+    expect(mistakeTable([], [], [grammar("2026-12-10", "word-order")], today)).toEqual({
+      recordings: { recent: 0, before: 0 },
+      checks: { recent: 0, before: 0 },
+      own: 1,
+      rows: [{ category: "word-order", recent: 0, before: 0, own: 1 }],
     });
   });
 });

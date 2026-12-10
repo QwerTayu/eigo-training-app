@@ -1790,6 +1790,18 @@ h1 {
   color: var(--muted);
 }
 
+/* 「自分で」の列の書き添え。表の幅いっぱいに書き、折り返す。 */
+.kinds tfoot th[colspan] {
+  white-space: normal;
+}
+
+/* 言えなかった言い回し。英語は、ほかの表の見出しの列より大きく太くする。 */
+.missed tbody th {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .days {
   display: flex;
   flex-direction: column;

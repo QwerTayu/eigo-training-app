@@ -1,5 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { type AgainReason, englishWords, missedPhrases, missedRanking, parseCardReply, type ReasonedAnswer } from "./again-reasons.ts";
+import {
+  type AgainReason,
+  againHistory,
+  englishWords,
+  MISSED_SHOWN,
+  missedPhrases,
+  missedRanking,
+  parseCardReply,
+  type ReasonedAnswer,
+} from "./again-reasons.ts";
 import { addDays, type Day } from "./day.ts";
 import { InvalidInput } from "./parse.ts";
 
@@ -115,5 +124,20 @@ describe("missedRanking", () => {
   test("27 日前までを数え、28 日前と、今日より後の日は数えない", () => {
     const answers = [words(addDays(TODAY, -28), "too old"), words(addDays(TODAY, -27), "kept"), words(addDays(TODAY, 1), "tomorrow")];
     expect(missedRanking(answers, TODAY)).toEqual([{ phrase: "kept", count: 1 }]);
+  });
+});
+
+describe("againHistory", () => {
+  test("言えなかった言い回しは多い順に 8 つまで。詰まったは直近 4 週の数", () => {
+    const many = Array.from({ length: MISSED_SHOWN + 2 }, (_, i) => words(TODAY, `phrase ${i}`));
+    const slow = (day: Day) => other(day, { kind: "slow" });
+    const view = againHistory([...many, slow(TODAY), slow(addDays(TODAY, -27)), slow(addDays(TODAY, -28)), words(TODAY, "phrase 0")], TODAY);
+    expect(view.missed).toHaveLength(MISSED_SHOWN);
+    expect(view.missed[0]).toEqual({ phrase: "phrase 0", count: 2 });
+    expect(view.slow).toBe(2);
+  });
+
+  test("わけがなければ空", () => {
+    expect(againHistory([], TODAY)).toEqual({ missed: [], slow: 0 });
   });
 });

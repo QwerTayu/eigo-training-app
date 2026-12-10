@@ -1,4 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
+import type { AgainHistory } from "../domain/again-reasons.ts";
 import { categoryName, type MistakeTable } from "../domain/mistakes.ts";
 import type { HistoryView, TopicHistory } from "../domain/recordings.ts";
 import type { SourceEntry, SourcesView } from "../domain/sources.ts";
@@ -13,7 +14,10 @@ type Load =
   | { readonly kind: "ready"; readonly view: HistoryView; readonly sources: SourcesView }
   | { readonly kind: "failed"; readonly failure: Failure };
 
-/** 記録の画面。測るお題ごとの回ごとの数と、間違いの種類ごとの数と、直近 28 日の分数と、記録に付けた教材。 */
+/**
+ * 記録の画面。測るお題ごとの回ごとの数と、間違いの種類ごとの数と、カードで言えなかった言い回しと、直近 28 日の分数と、
+ * 記録に付けた教材。
+ */
 export function History() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [chosen, setChosen] = useState<string | null>(null);
@@ -61,6 +65,7 @@ export function History() {
             </div>
           )}
           {hasMistakeTable(view.mistakes) && <Mistakes table={view.mistakes} />}
+          {(view.again.missed.length > 0 || view.again.slow > 0) && <Missed again={view.again} />}
           <Minutes view={view} />
           {load.kind === "ready" && load.sources.entries.length > 0 && <Sources entries={load.sources.entries} />}
         </>
@@ -157,11 +162,16 @@ function Measured({ topic }: { topic: TopicHistory }) {
   );
 }
 
-/** 添削した録音か、確かめたカードの録音があれば、間違いの表を出す。 */
-const hasMistakeTable = ({ recordings, checks }: MistakeTable) => recordings.recent + recordings.before + checks.recent + checks.before > 0;
+/** 添削した録音か、確かめたカードの録音か、自分で文法の間違いとしたもう一度があれば、間違いの表を出す。 */
+const hasMistakeTable = ({ recordings, checks, own }: MistakeTable) =>
+  recordings.recent + recordings.before + checks.recent + checks.before + own > 0;
 
-/** 録音の添削とカードの確かめの間違いを、種類ごとに数えた表。直近 4 週の多い順に、その前の 4 週と並べる。 */
-function Mistakes({ table: { recordings, checks, rows } }: { table: MistakeTable }) {
+/**
+ * 録音の添削とカードの確かめの間違いを、種類ごとに数えた表。直近 4 週の多い順に、その前の 4 週と並べる。
+ * カードのもう一度に自分で文法の間違いとしたものがあれば、確かめと同じ答えを数えることがあるので、足さずに「自分で」の列に分ける。
+ */
+function Mistakes({ table: { recordings, checks, own, rows } }: { table: MistakeTable }) {
+  const owned = own > 0;
   return (
     <section class="chart-card kinds">
       <header>
@@ -175,14 +185,16 @@ function Mistakes({ table: { recordings, checks, rows } }: { table: MistakeTable
             <th scope="col">種類</th>
             <th scope="col">直近 4 週</th>
             <th scope="col">その前 4 週</th>
+            {owned && <th scope="col">自分で</th>}
           </tr>
         </thead>
         <tbody>
-          {rows.map(({ category, recent, before }) => (
-            <tr key={category ?? "none"}>
-              <th scope="row">{category === null ? "分類する前" : categoryName(category)}</th>
-              <td>{recent}</td>
-              <td>{before}</td>
+          {rows.map((row) => (
+            <tr key={row.category ?? "none"}>
+              <th scope="row">{row.category === null ? "分類する前" : categoryName(row.category)}</th>
+              <td>{row.recent}</td>
+              <td>{row.before}</td>
+              {owned && <td>{row.own}</td>}
             </tr>
           ))}
         </tbody>
@@ -191,11 +203,57 @@ function Mistakes({ table: { recordings, checks, rows } }: { table: MistakeTable
             <th scope="row">添削した録音</th>
             <td>{recordings.recent}</td>
             <td>{recordings.before}</td>
+            {owned && <td />}
           </tr>
           <tr>
             <th scope="row">カードの確かめ</th>
             <td>{checks.recent}</td>
             <td>{checks.before}</td>
+            {owned && <td />}
+          </tr>
+          {owned && (
+            <tr>
+              <th scope="row" colSpan={4}>
+                「自分で」は、直近 4 週にもう一度で選んだ数
+              </th>
+            </tr>
+          )}
+        </tfoot>
+      </table>
+    </section>
+  );
+}
+
+/** カードのもう一度で選んだ、言えなかった言い回しを多い順に並べ、詰まったにした数を添える。どちらも直近 4 週。 */
+function Missed({ again: { missed, slow } }: { again: AgainHistory }) {
+  return (
+    <section class="chart-card kinds missed">
+      <header>
+        <h2>言えなかった言い回し</h2>
+        <span>カードから</span>
+      </header>
+      {missed.length === 0 && <p class="chart-empty">直近 4 週に、言えなかった言い回しはない。</p>}
+      <table class="numbers">
+        <thead>
+          <tr>
+            <th scope="col">言い回し</th>
+            <th scope="col">直近 4 週</th>
+          </tr>
+        </thead>
+        <tbody>
+          {missed.map(({ phrase, count }) => (
+            <tr key={phrase}>
+              <th scope="row" lang="en">
+                {phrase}
+              </th>
+              <td>{count}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">詰まった</th>
+            <td>{slow}</td>
           </tr>
         </tfoot>
       </table>

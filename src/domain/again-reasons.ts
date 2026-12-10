@@ -90,6 +90,16 @@ export interface MissedPhrase {
 
 /** 次に作る文に混ぜてもらう、言えなかった言い回しの数。1 回に作る 10 組の半分まで。 */
 export const MISSED_TO_REUSE = 5;
+/** 記録の画面に並べる、言えなかった言い回しの数。 */
+export const MISSED_SHOWN = 8;
+
+/** 記録の画面の、もう一度のわけ。直近 MISTAKE_WINDOW_DAYS 日の分。文法の間違いは、間違いの表で数える。 */
+export interface AgainHistory {
+  /** 言えなかった言い回し。多い順に MISSED_SHOWN まで。 */
+  readonly missed: readonly MissedPhrase[];
+  /** 詰まったにした数。 */
+  readonly slow: number;
+}
 
 /** 直近 MISTAKE_WINDOW_DAYS 日に入る日か。今日の分も入れる。 */
 function isRecent(day: Day, today: Day): boolean {
@@ -112,4 +122,12 @@ export function missedRanking(answers: readonly ReasonedAnswer[], today: Day): M
     for (const [key, phrase] of once) counted.set(key, { phrase, count: (counted.get(key)?.count ?? 0) + 1, last: at });
   });
   return [...counted.values()].sort((a, b) => b.count - a.count || b.last - a.last).map(({ phrase, count }) => ({ phrase, count }));
+}
+
+/** `answers` は古い順で、期間の外のものが混ざっていてよい。 */
+export function againHistory(answers: readonly ReasonedAnswer[], today: Day): AgainHistory {
+  return {
+    missed: missedRanking(answers, today).slice(0, MISSED_SHOWN),
+    slow: answers.filter(({ day, reason }) => reason.kind === "slow" && isRecent(day, today)).length,
+  };
 }
