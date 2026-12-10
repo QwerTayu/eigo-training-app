@@ -89,6 +89,8 @@ describe("searchRequest", () => {
     expect(user).toContain('"words or content too hard" 2');
     expect(user).toContain('"speech too slow" 4');
     expect(user).toContain("used on 5 days: Example talk (https://example.com/clip)");
+    expect(system).toContain("https://open.spotify.com/episode/");
+    expect(system).toContain("Apple Podcasts");
     expect(JSON.parse(user.split("\n\n").at(-1) ?? "")).toEqual({
       channels: INPUT.channels,
       interests: INPUT.interests,

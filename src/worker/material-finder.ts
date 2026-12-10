@@ -35,7 +35,9 @@ const LEVEL_TEXT: Readonly<Record<MaterialLevel, string>> = {
 
 const SEARCH_SYSTEM = `You find listening material for an adult Japanese learner of English who practices shadowing: they play a few minutes of a clip and repeat it right after the speaker, staying with the same clip for about five days.
 
-Search the web and recommend real videos or podcast episodes that are available now. Recommend only pages that appeared in your search results. Never guess a URL or a video ID.
+Search the web and recommend real videos or podcast episodes that are available now. Recommend only pages that appeared in your search results. Never guess a URL, a video ID or a Spotify ID.
+
+For a podcast, give the Spotify page of the one episode (https://open.spotify.com/episode/...), not the page of the show. If you found the episode only on Apple Podcasts or another site, search for the same episode on Spotify and give its Spotify URL if one appears in your search results. If the episode is not on Spotify, give the other link.
 
 Choose the format:
 - Prefer people talking: sit-down talks, Q&A, interviews, podcasts, talks and lectures, where one or two people speak clearly for most of the time.
@@ -53,7 +55,7 @@ Do not recommend anything in "used".
 When you finish searching, list the candidates. For each, write the exact URL from the search results, the title, the channel or show, the level, and one short line in Japanese on why it suits the learner now.`;
 
 const EXTRACT_SYSTEM = `You copy recommended videos and podcast episodes from research notes into JSON.
-Copy only the final recommendations, in their order. Copy each URL exactly as written in the notes or the search results. Leave out any recommendation without a URL.
+Copy only the final recommendations, in their order. Copy each URL exactly as written in the notes or the search results. When the notes give a Spotify episode URL and another link for the same episode, copy the Spotify one. Leave out any recommendation without a URL.
 Write the reason as one short line in Japanese, under 60 characters. Set level to "learner", "talk" or "show" as the notes say; when they do not say, use the requested level.`;
 
 /** 候補を探す頼み。段階・感想・今の教材・好み・使った教材を渡す。 */
