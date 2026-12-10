@@ -1,6 +1,9 @@
 // 手元とテストで使う、偽の LLM と偽の whisper。本物の LLM と Workers AI には、どこにも送らない。127.0.0.1 だけで待つ。
 // - Anthropic の POST /v1/messages と Ollama の POST /api/chat に、決まったカードか、決まった添削か、決まった確かめで答える。
 // - POST /whisper に、Workers AI の whisper と同じ形で答える。音の大きいところに、決まった文の語を並べる。
+// - web search の道具を付けた POST /v1/messages に、決まった検索の答えで答え、候補を抜き出す頼みに、決まった候補で答える。
+// - GET・HEAD /link?url=<URL> に、教材の候補のリンクの確かめの答えをする。YouTube の oEmbed には FAKE_VIDEOS の動画だけ、
+//   ほかのサイトには example.com だけを、あるものとして答える。
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -180,6 +183,80 @@ export function judgeAnswer(cards: readonly { readonly index: number; readonly m
   };
 }
 
+/**
+ * 偽の LLM が挙げる教材の候補。どれも作りもので、本物のチャンネルや動画ではない。
+ * 3 本目の動画は FAKE_VIDEOS にないので、確かめで落ちる。題は oEmbed の答えと違えておき、どちらを使ったかを見分ける。
+ */
+export const FAKE_CANDIDATES = [
+  {
+    url: "https://www.youtube.com/watch?v=fakeTalk001",
+    title: "Engineer abroad Q&A (title from the LLM)",
+    channel: "Example Dev Stories",
+    reason: "座って質問に答える回で、話す時間が長い",
+  },
+  {
+    url: "https://youtu.be/fakeTalk002",
+    title: "Giving a tech talk (title from the LLM)",
+    channel: "Example Talks",
+    reason: "準備した講演で、はっきり話す",
+  },
+  {
+    url: "https://www.youtube.com/watch?v=fakeGone999",
+    title: "A video that does not exist",
+    channel: "Example Missing",
+    reason: "確かめで落ちる見本",
+  },
+  {
+    url: "https://example.com/podcast/episode-12",
+    title: "Example Podcast #12: working remotely",
+    channel: "Example Podcast",
+    reason: "2 人の会話で、速さがちょうどよい",
+  },
+] as const;
+
+/** 偽の oEmbed が、あるものとして答える動画。 */
+export const FAKE_VIDEOS: Readonly<Record<string, { readonly title: string; readonly author_name: string }>> = {
+  fakeTalk001: { title: "Sit-down Q&A: my first year as an engineer abroad", author_name: "Example Dev Stories" },
+  fakeTalk002: { title: "How I prepare a tech talk", author_name: "Example Talks" },
+};
+
+/** 偽の web search が数える、検索の回数。 */
+export const FAKE_SEARCHES = 2;
+
+/** web search の道具を付けた頼みへの答え。検索 1 回分の結果と、候補を挙げた文。 */
+function searchAnswer(): unknown[] {
+  const toolUse = { type: "server_tool_use", id: "srvtoolu_fake", name: "web_search", input: { query: "sit-down English talks" } };
+  const results = FAKE_CANDIDATES.map(({ url, title }) => ({ type: "web_search_result", url, title, encrypted_content: "fake", page_age: null }));
+  const notes = FAKE_CANDIDATES.map(({ url, title, channel, reason }, i) => `${i + 1}. ${title} — ${channel} — ${url} — ${reason}`);
+  return [
+    { type: "text", text: "Let me search for sit-down talks." },
+    toolUse,
+    { type: "web_search_tool_result", tool_use_id: "srvtoolu_fake", content: results },
+    { type: "text", text: `Here are the candidates:\n${notes.join("\n")}` },
+  ];
+}
+
+/** 候補を抜き出す頼みへの答え。段階は、頼みの「Requested level」のもの。 */
+function candidatesAnswer(body: Readonly<Record<string, unknown>>): unknown {
+  const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
+  const user = String(messages.findLast(({ role }) => role === "user")?.content ?? "");
+  const level = /^Requested level: (\w+)/.exec(user)?.[1] ?? "learner";
+  return { candidates: FAKE_CANDIDATES.map((candidate) => ({ ...candidate, level })) };
+}
+
+/** リンクの確かめへの答え。YouTube の oEmbed は FAKE_VIDEOS の動画、ほかは example.com だけ、あるものとする。 */
+function linkAnswer(target: string): { status: number; body: unknown } {
+  if (!URL.canParse(target)) return { status: 400, body: { error: "Not a URL" } };
+  const url = new URL(target);
+  if (url.hostname === "www.youtube.com" && url.pathname === "/oembed") {
+    const asked = url.searchParams.get("url") ?? "";
+    const id = URL.canParse(asked) ? (new URL(asked).searchParams.get("v") ?? "") : "";
+    const video = FAKE_VIDEOS[id];
+    return video ? { status: 200, body: { type: "video", version: "1.0", ...video } } : { status: 404, body: "Not Found" };
+  }
+  return url.hostname === "example.com" ? { status: 200, body: "ok" } : { status: 404, body: "Not Found" };
+}
+
 /** 場面を順に回して並べる。1 回分の CARDS_PER_BATCH 枚で、どの場面も出る。 */
 const ROUND_ROBIN: readonly FakeCard[] = [0, 1, 2, 3].flatMap((i) =>
   DEFAULT_SETTINGS.scenes.flatMap((scene) => {
@@ -218,6 +295,10 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
       outgoing.writeHead(status, { "content-type": "application/json" });
       outgoing.end(JSON.stringify(value));
     };
+    if (path.startsWith("/link?")) {
+      const { status, body: linked } = linkAnswer(new URLSearchParams(path.slice("/link?".length)).get("url") ?? "");
+      return reply(status, linked);
+    }
     const answer = (path === "/whisper" ? forWhisper : forLlm).shift();
     if (answer?.kind === "hold") await answer.until;
     if (answer?.kind === "status") return reply(answer.status, answer.body);
@@ -234,12 +315,17 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
       if (answer?.kind === "text") return answer.text;
       if (isCorrection(body)) return JSON.stringify(correctionAnswer(FAKE_FEEDBACK));
       if (isJudging(body)) return JSON.stringify(judgeAnswer(judgedCards(body)));
+      if (isExtracting(body)) return JSON.stringify(candidatesAnswer(body));
       return JSON.stringify({ cards: nextCards(enumOf(body, "scene"), enumOf(body, "grammar")) });
     };
     const model = typeof body.model === "string" ? body.model : "fake";
     if (incoming.method === "POST" && path === "/v1/messages") {
       if (answer?.kind === "refusal") {
         return reply(200, { type: "message", role: "assistant", model, content: [], stop_reason: "refusal", stop_details: { type: "refusal", category: null } });
+      }
+      if (isSearching(body) && answer?.kind !== "text") {
+        const usage = { input_tokens: 0, output_tokens: 0, server_tool_use: { web_search_requests: FAKE_SEARCHES } };
+        return reply(200, { type: "message", role: "assistant", model, content: searchAnswer(), stop_reason: "end_turn", usage });
       }
       return reply(200, { type: "message", role: "assistant", model, content: [{ type: "text", text: text() }], stop_reason: "end_turn" });
     }
@@ -275,6 +361,17 @@ function schemaOf(body: Readonly<Record<string, unknown>>): unknown {
 /** 添削を頼まれたか。添削の Schema には rewrite がある。 */
 function isCorrection(body: Readonly<Record<string, unknown>>): boolean {
   return (schemaOf(body) as { properties?: { rewrite?: unknown } } | undefined)?.properties?.rewrite !== undefined;
+}
+
+/** Web で調べるよう頼まれたか。web search の道具が付いている。 */
+function isSearching(body: Readonly<Record<string, unknown>>): boolean {
+  return Array.isArray(body.tools) && body.tools.some((tool: unknown) => String((tool as { type?: unknown } | null)?.type).startsWith("web_search"));
+}
+
+/** 教材の候補を抜き出すよう頼まれたか。候補の Schema の候補には reason がある。 */
+function isExtracting(body: Readonly<Record<string, unknown>>): boolean {
+  const schema = schemaOf(body) as { properties?: { candidates?: { items?: { properties?: { reason?: unknown } } } } } | undefined;
+  return schema?.properties?.candidates?.items?.properties?.reason !== undefined;
 }
 
 /** カードの確かめを頼まれたか。確かめの Schema のカードには verdict がある。 */

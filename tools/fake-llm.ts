@@ -9,7 +9,7 @@ const { values } = parseArgs({
   options: { port: { type: "string", default: "8788" }, delay: { type: "string", default: "0" } },
 });
 const fake = await startFakeLlm({ port: Number(values.port), delayMs: Number(values.delay) });
-console.log(`The fake LLM answers on ${fake.url} (POST /v1/messages, POST /api/chat and POST /whisper).`);
+console.log(`The fake LLM answers on ${fake.url} (POST /v1/messages, POST /api/chat, POST /whisper and the link checks on /link).`);
 console.log(`Start the app in another terminal: npm run dev -- --var ANTHROPIC_BASE_URL:${fake.url} --var WHISPER_URL:${fake.url}`);
 
 /** カードを頼んだ文の最後の JSON にある、もう一度言ってもらう言い回し。なければ空。 */
@@ -29,8 +29,9 @@ setInterval(() => {
   for (const { path, body } of fake.requests.slice(seen)) {
     const whisper = `audio=${String(body.audio).length} chars${body.initial_prompt === undefined ? "" : ` initial_prompt=${JSON.stringify(body.initial_prompt)}`}`;
     const reuse = path === "/whisper" ? [] : reuseOf(body);
-    const what = path === "/whisper" ? whisper : `model=${String(body.model)}`;
-    console.log(`${new Date().toISOString()} ${path} ${what}${reuse.length === 0 ? "" : ` reuse=${JSON.stringify(reuse)}`}`);
+    const link = new URLSearchParams(path.split("?")[1] ?? "").get("url");
+    const what = path === "/whisper" ? whisper : path.startsWith("/link?") ? `url=${link}` : `model=${String(body.model)}`;
+    console.log(`${new Date().toISOString()} ${path.split("?")[0]} ${what}${reuse.length === 0 ? "" : ` reuse=${JSON.stringify(reuse)}`}`);
   }
   seen = fake.requests.length;
 }, 500);

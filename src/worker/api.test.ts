@@ -290,6 +290,15 @@ describe("教材", () => {
   });
 });
 
+describe("/api/materials", () => {
+  test("Claude の鍵がなければ、探す仕事を並べずに 500 の misconfigured で断る", async () => {
+    const response = await send("/api/materials/shadowing/find", { method: "POST", body: { asked: true } });
+    expect([response.status, await response.json()]).toMatchObject([500, { reason: "misconfigured", problem: expect.stringContaining("ANTHROPIC_API_KEY") }]);
+    const view = await send("/api/materials/shadowing");
+    expect(await view.json()).toEqual({ job: null, found: null, due: true, canAsk: true });
+  });
+});
+
 describe("/api/menu", () => {
   const menu = [
     { id: "reading", label: "音読", cadence: "daily", target: { kind: "minutes", min: 15 } },

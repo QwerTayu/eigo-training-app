@@ -44,6 +44,16 @@ import {
   nextWake,
 } from "../domain/jobs.ts";
 import { type Level, nextLevel } from "../domain/level.ts";
+import {
+  type CurrentSource,
+  FIRST_LEVEL,
+  type FindMaterialsInput,
+  type MaterialsView,
+  nextMaterialLevel,
+  type PastSearch,
+  type SearchPlan,
+  searchPlan,
+} from "../domain/materials.ts";
 import { itemFor, type Menu, parseMenu } from "../domain/menu.ts";
 import { CARDS_PER_RECORDING, MISTAKE_WINDOW_DAYS, mistakeDrafts, weakGrammar } from "../domain/mistakes.ts";
 import {
@@ -73,9 +83,10 @@ import type { Env } from "./app.ts";
 import { type JudgeItem, judgeRequest, parseJudgments } from "./card-judge.ts";
 import { cardRequest, parseCardDrafts } from "./card-writer.ts";
 import { correctionRequest, parseFeedback } from "./coach.ts";
-import { ConfigError } from "./config.ts";
+import { ConfigError, readClaudeConfig } from "./config.ts";
 import { JobFailure } from "./job-failure.ts";
-import { connect, type Llm } from "./llm.ts";
+import { claudeSearch, connect, type Llm, type Send, type WebSearch } from "./llm.ts";
+import { checkCandidates, extractRequest, parseCandidateDrafts, searchRequest, sourceKey } from "./material-finder.ts";
 import { connectTranscriber, type Transcriber } from "./transcriber.ts";
 
 /** 記録を変えたときの答え。断ったときは、わけだけを返す。 */
@@ -86,6 +97,15 @@ export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigu
 
 /** 録音を置いたときの答え。設定にないお題なら断る。 */
 export type RecordingOutcome = { readonly view: RecordingView } | { readonly refused: "unknownTopic" };
+
+/**
+ * 教材の候補を探すよう頼んだときの答え。`queued` は、新しく探し始めたか。
+ * 教材を付けない練習とメニューにない練習、押して探すのが今日はもうできないとき、Claude の設定が足りないときは断る。
+ */
+export type MaterialsOutcome =
+  | { readonly view: MaterialsView; readonly queued: boolean }
+  | { readonly refused: "unknownItem" | "searchedToday" }
+  | { readonly refused: "misconfigured"; readonly problem: string };
 
 /** 通して録ったカードの録音を置いたときの答え。帳面にあるカードが 1 枚もなければ断る。 */
 export type CardCheckOutcome = { readonly view: CardCheckView } | { readonly refused: "unknownCard" };
@@ -211,6 +231,11 @@ const AUDIO_TABLES = {
   check: { table: "card_check_audio", owner: "check_id" },
 } as const;
 type AudioTable = (typeof AUDIO_TABLES)[keyof typeof AUDIO_TABLES];
+
+/** 教材の候補を探すときに LLM に見せ、候補から外す、記録に付けた教材の数。 */
+const USED_SOURCES = 60;
+/** 探すときかを決めるのに読む、その練習の前の探しの数。1 日 3 回までなので、7 日より前まで届く。 */
+const PAST_SEARCHES = 30;
 
 /** 難しさを決めるのに読む、最近の答えの数。nextLevel が見る最初の答え 20 回より十分多くする。 */
 const LEVEL_ANSWERS = 200;
@@ -446,8 +471,9 @@ export class Notebook extends DurableObject<Env> {
    * 通して録ったカードの録音と音・文字にしたもの・確かめ、終わった仕事。録音の間違いから作ったカードは、消した録音から
    * 出たもので、その録音を指すので、録音と一緒に消す。確かめで戻したカードは、答えと復習の状態と一緒に、まだ出していないカードに戻る。
    *
-   * 録音と確かめの仕事は、並んでいても動いていても、録音・確かめと一緒に消す。動いている仕事は、終わったときに #settle が
-   * 仕事のないことを見て、何も書かず、カードも戻さない。文を作る仕事は、終わっていなければ残し、作ったカードは帳面に入る。
+   * 録音と確かめの仕事と、教材の候補を探す仕事は、並んでいても動いていても消す。教材の候補は、その仕事の結果にしかないので、
+   * 一緒に消える。動いている仕事は、終わったときに #settle が仕事のないことを見て、何も書かず、カードも戻さない。
+   * 文を作る仕事は、終わっていなければ残し、作ったカードは帳面に入る。
    * 送り直しても同じ帳面になる。
    */
   async resetRecords(today: Day): Promise<TodayView> {
@@ -458,7 +484,7 @@ export class Notebook extends DurableObject<Env> {
       this.#sql.exec("DELETE FROM cards WHERE recording_id IS NOT NULL");
       this.#sql.exec(
         `DELETE FROM jobs WHERE status IN ('done', 'failed')
-           OR kind IN ('transcribeRecording', 'correctRecording', 'transcribeCardCheck', 'judgeCardCheck')`,
+           OR kind IN ('transcribeRecording', 'correctRecording', 'transcribeCardCheck', 'judgeCardCheck', 'findMaterials')`,
       );
     });
     await this.#wake();
@@ -576,6 +602,83 @@ export class Notebook extends DurableObject<Env> {
 
   job(id: JobId): Job | null {
     return this.#jobs("SELECT * FROM jobs WHERE id = ?", id)[0] ?? null;
+  }
+
+  /** その練習の教材の候補。教材を付けない練習とメニューにない練習には null。 */
+  materials(itemId: string, today: Day): MaterialsView | null {
+    if (!this.menu().some(({ id, takesSource }) => id === itemId && takesSource)) return null;
+    const searches = this.#searches(itemId);
+    const done = searches.find(({ status }) => status === "done");
+    const used = new Set(this.#usedSources().map(sourceKey));
+    const fresh = done?.status === "done" ? done.result.candidates.filter(({ url }) => !used.has(sourceKey(url))) : [];
+    return {
+      job: searches[0] ?? null,
+      found:
+        done?.status === "done"
+          ? {
+              day: done.input.day,
+              level: done.input.level,
+              candidates: fresh,
+              dropped: done.result.dropped,
+              taken: done.result.candidates.length - fresh.length,
+            }
+          : null,
+      ...this.#searchPlan(itemId, today, searches),
+    };
+  }
+
+  /**
+   * 教材の候補を探す仕事を並べて、すぐ返す。`asked` は押して頼んだか。
+   * 押したときは searchPlan の canAsk、決まりのときは due のときだけ並べる。決まりで探すときでなければ、並べずに今の候補を返す。
+   * 探している途中なら、どちらも並べずに返す。Claude につなぐ設定が足りなければ、並べずに断る。
+   *
+   * 段階は、前に探したときの段階から、そのあとに付けた感想で 1 段ずつ変える。今の教材は、その練習でいちばん新しく付けた教材。
+   */
+  async findMaterials(itemId: string, today: Day, now: number, asked: boolean): Promise<MaterialsOutcome> {
+    this.#reconcile(now);
+    const before = this.materials(itemId, today);
+    if (before === null) return { refused: "unknownItem" };
+    const open = before.job?.status === "queued" || before.job?.status === "running";
+    if (open || !(asked ? before.canAsk : before.due)) {
+      return asked && !open ? { refused: "searchedToday" } : { view: before, queued: false };
+    }
+    try {
+      this.webSearch();
+      this.llmFor("claude");
+    } catch (error) {
+      if (error instanceof ConfigError) return { refused: "misconfigured", problem: error.message };
+      throw error;
+    }
+    const last = before.job;
+    const feedback = { right: 0, fast: 0, easy: 0 };
+    for (const { difficulty, n } of this.#sql.exec<{ difficulty: string; n: number }>(
+      "SELECT difficulty, COUNT(*) AS n FROM logs WHERE item_id = ? AND difficulty IS NOT NULL AND created_at > ? GROUP BY difficulty",
+      itemId,
+      last?.createdAt ?? 0,
+    )) {
+      if (difficulty === "right" || difficulty === "fast" || difficulty === "easy") feedback[difficulty] = n;
+    }
+    const { level, change } = nextMaterialLevel(last?.input.level ?? FIRST_LEVEL, feedback);
+    const { channels, interests } = this.settings();
+    const input: FindMaterialsInput = {
+      itemId,
+      day: today,
+      asked,
+      level,
+      levelChange: change,
+      feedback,
+      current: this.#currentSource(itemId, today),
+      channels,
+      interests,
+      used: this.#usedSources(),
+    };
+    this.#jobs(
+      "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES ('findMaterials', 'queued', 'claude', ?, 0, ?)",
+      JSON.stringify(input),
+      now,
+    );
+    await this.#wake();
+    return { view: this.materials(itemId, today) ?? expectRow(), queued: true };
   }
 
   settings(): Settings {
@@ -828,6 +931,16 @@ export class Notebook extends DurableObject<Env> {
     return connect(provider, this.env);
   }
 
+  /** 教材の候補を Web で探す Claude。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の LLM に送る。 */
+  protected webSearch(): WebSearch {
+    return claudeSearch(readClaudeConfig(this.env), (url, init) => fetch(url, init));
+  }
+
+  /** 教材の候補のリンクを確かめる口。手元の入口（dev.ts）は、これを差し替えて偽の oEmbed とサイトに送る。 */
+  protected linkFetcher(): Send {
+    return (url, init) => fetch(url, init);
+  }
+
   /** 録音を文字にするもの。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の whisper に送る。 */
   protected transcriber(): Transcriber {
     return connectTranscriber(this.env);
@@ -880,6 +993,39 @@ export class Notebook extends DurableObject<Env> {
       .map(toRecording);
   }
 
+  /** その練習の、前の探し。新しい順に PAST_SEARCHES まで。 */
+  #searches(itemId: string): JobOf<"findMaterials">[] {
+    return this.#jobs(
+      "SELECT * FROM jobs WHERE kind = 'findMaterials' AND json_extract(input, '$.itemId') = ? ORDER BY id DESC LIMIT ?",
+      itemId,
+      PAST_SEARCHES,
+    ).filter(isKind("findMaterials"));
+  }
+
+  #searchPlan(itemId: string, today: Day, searches: readonly JobOf<"findMaterials">[]): SearchPlan {
+    const past = searches.map(
+      ({ status, input }): PastSearch => ({ day: input.day, status: status === "queued" || status === "running" ? "open" : status, current: input.current }),
+    );
+    return searchPlan(past, this.#currentSource(itemId, today), today);
+  }
+
+  /** その練習で、いちばん新しく記録に付けた教材と、付けた日の数。 */
+  #currentSource(itemId: string, today: Day): CurrentSource | null {
+    const [latest] = this.itemSources(itemId, today).sources;
+    return latest ? { url: latest.url, memo: latest.memo, days: latest.days } : null;
+  }
+
+  /** どの練習かによらず、記録に付けた教材。最後に付けたのが新しい順に USED_SOURCES まで。 */
+  #usedSources(): SourceUrl[] {
+    return this.#sql
+      .exec<{ source_url: string }>(
+        "SELECT source_url FROM logs WHERE source_url IS NOT NULL GROUP BY source_url ORDER BY MAX(id) DESC LIMIT ?",
+        USED_SOURCES,
+      )
+      .toArray()
+      .map(({ source_url }) => source_url as SourceUrl);
+  }
+
   /** 動かしたまま時間が過ぎた仕事を、並べ直すか失敗にする。 */
   #reconcile(now: number): void {
     for (const job of this.#openJobs()) if (isStale(job, now)) this.#save(advance(job, { type: "timeOut", at: now }));
@@ -906,6 +1052,28 @@ export class Notebook extends DurableObject<Env> {
         return this.#transcribeCheck(job);
       case "judgeCardCheck":
         return this.#judgeCheck(job);
+      case "findMaterials":
+        return this.#findMaterials(job);
+    }
+  }
+
+  /**
+   * 教材の候補を探す。Claude に Web で調べてもらい、調べた文から候補を JSON で抜き出してもらってから、リンクを確かめる。
+   * 候補から外す教材は、動かすときの帳面の記録から決める。確かめられた候補が 1 本もなくても、仕事は済んだことにする。
+   */
+  async #findMaterials(job: JobOf<"findMaterials">): Promise<void> {
+    const { level } = job.input;
+    try {
+      const notes = await this.webSearch().search(searchRequest(job.input));
+      const parsed = parseCandidateDrafts(await this.llmFor(job.provider).complete(extractRequest(notes, level)), level);
+      const { candidates, dropped } = await checkCandidates(parsed.drafts, this.#usedSources(), this.linkFetcher());
+      this.#settle(job, () => ({
+        type: "succeed",
+        at: Date.now(),
+        result: { candidates, dropped: parsed.dropped + dropped, searches: notes.searches },
+      }));
+    } catch (error) {
+      this.#settle(job, () => ({ type: "fail", at: Date.now(), error: jobErrorOf(error) }));
     }
   }
 

@@ -1,5 +1,6 @@
 import type { CardCheckJobInput, JudgeCardCheckResult } from "./card-checks.ts";
 import type { GenerateCardsInput, GenerateCardsResult } from "./cards.ts";
+import type { FindMaterialsInput, FindMaterialsResult } from "./materials.ts";
 import type { CorrectRecordingResult, RecordingJobInput, SpeechNumbers, TranscriberName } from "./recordings.ts";
 import type { ProviderName } from "./settings.ts";
 
@@ -25,6 +26,8 @@ export interface JobKinds {
   };
   /** 文字にしたものをカードごとに分け、LLM に確かめてもらう。 */
   readonly judgeCardCheck: { readonly input: CardCheckJobInput; readonly result: JudgeCardCheckResult; readonly provider: ProviderName };
+  /** 教材の候補を Claude に Web で探してもらい、リンクを確かめる。Web 検索は Claude だけができるので、設定の LLM によらない。 */
+  readonly findMaterials: { readonly input: FindMaterialsInput; readonly result: FindMaterialsResult; readonly provider: "claude" };
 }
 
 export type JobKind = keyof JobKinds;

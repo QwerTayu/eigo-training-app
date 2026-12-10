@@ -1,5 +1,6 @@
 // 教材の候補を探す決まり。いつ探すか、どの段階を探すか、候補の形。探すのと確かめるのは Worker（material-finder.ts）。
 import { addDays, type Day } from "./day.ts";
+import type { JobOf } from "./jobs.ts";
 import type { Difficulty, SourceUrl } from "./sources.ts";
 
 /**
@@ -57,6 +58,22 @@ export interface FindMaterialsResult {
   readonly dropped: number;
   /** Web 検索の回数。1 回ごとに料金がかかる。 */
   readonly searches: number;
+}
+
+/** 練習のシートに出す、教材の候補。 */
+export interface MaterialsView {
+  /** その練習の、いちばん新しい探し。探したことがなければ null。 */
+  readonly job: JobOf<"findMaterials"> | null;
+  /** 済んだ、いちばん新しい探し。もう記録に付けた教材は候補から除き、除いた数を `taken` に数える。 */
+  readonly found: {
+    readonly day: Day;
+    readonly level: MaterialLevel;
+    readonly candidates: readonly Candidate[];
+    readonly dropped: number;
+    readonly taken: number;
+  } | null;
+  readonly due: boolean;
+  readonly canAsk: boolean;
 }
 
 /** 見せる候補の数。 */

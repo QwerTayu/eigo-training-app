@@ -6,6 +6,7 @@ import type { CardAttempt, CardCheckView } from "../domain/card-checks.ts";
 import type { Card, CardSession } from "../domain/cards.ts";
 import { addDays } from "../domain/day.ts";
 import type { Job } from "../domain/jobs.ts";
+import type { MaterialsView } from "../domain/materials.ts";
 import type { HistoryView, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import type { ItemSourcesView, SourcesView } from "../domain/sources.ts";
@@ -159,6 +160,27 @@ describe("POST /api/records/reset", () => {
     expect(await session()).toMatchObject({ queue: cards, cardCount: cards.length, unseen: cards.length, cleared: 0, job: null });
     expect(await json(await send("/api/menu"))).toEqual(menu);
     expect(await json(await send("/api/settings"))).toEqual(settings);
+  });
+
+  test("教材の候補を探す仕事は、済んでいても探している途中でも消え、見つかった候補も消える。途中の仕事は、あとから何も書かない", async () => {
+    const materials = () => send("/api/materials/shadowing");
+    const find = () => send("/api/materials/shadowing/find", { method: "POST", body: { asked: true } });
+    await json(await find(), 202);
+    expect((await until<MaterialsView>("/api/materials/shadowing", ({ job }) => job?.status === "done")).found?.candidates).toHaveLength(3);
+    // 前の日に探したことにして、今日もう一度探せるようにする。
+    await (await storage()).exec("UPDATE jobs SET input = json_set(input, '$.day', '2000-01-01')");
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
+    await json(await find(), 202);
+    await until<MaterialsView>("/api/materials/shadowing", ({ job }) => job?.status === "running");
+
+    await json(await reset());
+    release();
+    // 仕事は alarm で 1 つずつ動く。あとに並べた文を作る仕事が終われば、止めていた探しも終わっている。
+    expect((await finished(await generate())).status).toBe("done");
+
+    expect(await json<MaterialsView>(await materials())).toEqual({ job: null, found: null, due: true, canAsk: true });
+    expect(await (await storage()).exec("SELECT kind FROM jobs")).toEqual([{ kind: "generateCards" }]);
   });
 
   test("もう一度送っても 200 で同じ答えを返す。消す前の記録の取り消しが遅れて届いても、あとの記録は消えない", async () => {

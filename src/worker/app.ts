@@ -11,7 +11,7 @@ import { parseSourceLog, parseSourceUrl } from "../domain/sources.ts";
 import { durationMs, parseWav, SAMPLE_RATE } from "../domain/wav.ts";
 import { ConfigError, readConfig } from "./config.ts";
 import type { LlmEnv } from "./llm.ts";
-import type { CardCheckOutcome, JobOutcome, Notebook, Outcome, RecordingOutcome } from "./notebook.ts";
+import type { CardCheckOutcome, JobOutcome, MaterialsOutcome, Notebook, Outcome, RecordingOutcome } from "./notebook.ts";
 import type { TranscriberEnv } from "./transcriber.ts";
 
 export interface Env extends LlmEnv, TranscriberEnv {
@@ -50,6 +50,8 @@ const STATUS = {
   unknownCard: 400,
   /** 今日のその練習の、最後の記録ではない。 */
   notUndoable: 409,
+  /** 教材の候補は、今日はもう探した。 */
+  searchedToday: 409,
   misconfigured: 500,
   /** 答えられなかった。Access の公開鍵を取れないときも、ここに入る。 */
   unavailable: 503,
@@ -114,6 +116,20 @@ const ROUTES: readonly Route[] = [
   route("/api/sources/:item", {
     GET: async ({ notebook, today, params }) =>
       Response.json(await notebook.itemSources(readMatching(params.item, "item", ITEM_ID, "a menu item id"), today)),
+  }),
+  route("/api/materials/:item", {
+    GET: async ({ notebook, today, params }) => {
+      const view = await notebook.materials(readMatching(params.item, "item", ITEM_ID, "a menu item id"), today);
+      return view ? Response.json(view) : refuse("unknownItem");
+    },
+  }),
+  route("/api/materials/:item/find", {
+    POST: async ({ request, notebook, today, params }) => {
+      const itemId = readMatching(params.item, "item", ITEM_ID, "a menu item id");
+      const { asked } = readRecord(await readBody(request), "the body");
+      if (typeof asked !== "boolean") throw new InvalidInput("Set asked to true or false");
+      return answerMaterials(await notebook.findMaterials(itemId, today, Date.now(), asked));
+    },
   }),
   route("/api/menu", {
     GET: async ({ notebook }) => Response.json(await notebook.menu()),
@@ -309,6 +325,12 @@ function answerCheck(outcome: CardCheckOutcome): Response {
 /** 並べた仕事は 202 で返す。終わるのを待たない。 */
 function answerJob(outcome: JobOutcome): Response {
   return "job" in outcome ? Response.json(outcome.job, { status: 202 }) : refuse(outcome.refused, outcome.problem);
+}
+
+/** 教材の候補を探し始めたら 202、探さなかったら今の候補を 200 で返す。 */
+function answerMaterials(outcome: MaterialsOutcome): Response {
+  if ("view" in outcome) return Response.json(outcome.view, { status: outcome.queued ? 202 : 200 });
+  return "problem" in outcome ? refuse(outcome.refused, outcome.problem) : refuse(outcome.refused);
 }
 
 function explainFailure(error: unknown): Response {

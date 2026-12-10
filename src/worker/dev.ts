@@ -3,7 +3,7 @@
 import type { ProviderName } from "../domain/settings.ts";
 import { type Admit, createApp, refuse } from "./app.ts";
 import { readClaudeModel, readQwenConfig } from "./config.ts";
-import { claude, type Llm, qwen, type Send } from "./llm.ts";
+import { claude, claudeSearch, type Llm, qwen, type Send, type WebSearch } from "./llm.ts";
 import { Notebook as DeployedNotebook } from "./notebook.ts";
 import { type RunWhisper, type Transcriber, whisper } from "./transcriber.ts";
 
@@ -34,6 +34,8 @@ const send: Send = (url, init) => fetch(url, init);
  * - vars の ANTHROPIC_BASE_URL が手元の http の URL なら、Claude への頼みをそこに送る。鍵は送らない。
  * - QWEN_URL が手元の URL なら、MESH を通さずに直に送る（手元では VPC のバインディングが動かない）。
  * - WHISPER_URL が手元の URL なら、録音の文字起こしを、その `/whisper` に送る（手元では AI のバインディングが動かない）。
+ * - ANTHROPIC_BASE_URL が手元の URL なら、教材の候補の Web 検索もそこに送り、候補のリンクの確かめ（YouTube の oEmbed とほかのサイト）も、
+ *   その `/link?url=<確かめる URL>` に送る。偽の LLM の作った候補のリンクを、本物の YouTube やサイトに聞きに行かない。
  * どれでもなければ、本番と同じにつなぐ。
  */
 export class Notebook extends DeployedNotebook {
@@ -43,6 +45,16 @@ export class Notebook extends DeployedNotebook {
     if (provider === "claude" && fakeClaude) return claude({ apiKey: "fake-llm", baseUrl: fakeClaude, model: readClaudeModel(env) }, send);
     if (provider === "qwen" && loopbackOrigin(env.QWEN_URL)) return qwen(readQwenConfig(env), send);
     return super.llmFor(provider);
+  }
+
+  protected override webSearch(): WebSearch {
+    const fake = loopbackOrigin(this.env.ANTHROPIC_BASE_URL);
+    return fake ? claudeSearch({ apiKey: "fake-llm", baseUrl: fake, model: readClaudeModel(this.env) }, send) : super.webSearch();
+  }
+
+  protected override linkFetcher(): Send {
+    const fake = loopbackOrigin(this.env.ANTHROPIC_BASE_URL);
+    return fake ? (url, init) => fetch(`${fake}/link?${new URLSearchParams({ url })}`, init) : super.linkFetcher();
   }
 
   protected override transcriber(): Transcriber {

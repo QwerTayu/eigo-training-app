@@ -34,6 +34,7 @@
     // Client Secret は日報の仕組みの側にだけ置き、ここにも secret にも入れない。
     // "ACCESS_REPORT_CLIENT_ID": "00000000000000000000000000000000.access",
     // カードの文を作る Claude のモデル。短い文を 10 組作るだけなので、速くて安い Haiku にしている。
+    // 教材の候補を Web で探す仕事も、設定の LLM によらず、このモデルを使う（web search の道具は Haiku 5.5 でも使える）。
     // 鍵は secret の ANTHROPIC_API_KEY に置き、ここには書かない。
     "CLAUDE_MODEL": "claude-haiku-5-5",
     // Qwen を動かす Ollama。Cloudflare Mesh の IPv4 で書く（Mesh は名前ではなく IP で届ける）。

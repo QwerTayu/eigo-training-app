@@ -153,7 +153,7 @@ describe("日報を読むサービストークン", () => {
     const token = await access.serviceToken(reportClient);
     const person = await access.token();
     const menuBefore = await (await send("/api/menu", person, { on: reporting })).json();
-    for (const path of ["/api/today", "/api/history", "/api/recordings", "/api/sources", "/api/sources/shadowing", "/api/menu"]) {
+    for (const path of ["/api/today", "/api/history", "/api/recordings", "/api/sources", "/api/sources/shadowing", "/api/materials/shadowing", "/api/menu"]) {
       await expectForbidden(await send(path, token, { on: reporting }), path);
     }
     for (const path of ["/api/settings", "/api/cards/session", "/api/jobs/1", "/api/nothing", "/api/report/", "/api/REPORT"]) {
@@ -164,6 +164,7 @@ describe("日報を読むサービストークン", () => {
       ["PUT", "/api/menu", []],
       ["POST", "/api/records/reset", {}],
       ["POST", "/api/cards/generate", {}],
+      ["POST", "/api/materials/shadowing/find", { asked: true }],
       ["POST", "/api/report", {}],
     ] as const;
     for (const [method, path, body] of writes) {
