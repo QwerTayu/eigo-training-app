@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Day } from "../domain/day.ts";
-import { dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
+import { DIFFICULTIES, type Difficulty, dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { FAILURE_TEXT, type Failure, fetchItemSources, logPractice, undoEntry } from "./api.ts";
 import { handOffSource } from "./handoff.ts";
-import { ACTIVITY, memoFor, minuteChoices, type Progress, picksOf, readSourceInput, sheetNote, unitOf } from "./practice-sheet.ts";
+import {
+  ACTIVITY,
+  DIFFICULTY_TEXT,
+  memoFor,
+  minuteChoices,
+  type Progress,
+  picksOf,
+  readSourceInput,
+  sheetNote,
+  unitOf,
+} from "./practice-sheet.ts";
 
 interface Props {
   readonly progress: Progress;
@@ -34,6 +44,8 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   const [minutes, setMinutes] = useState(item.target.min);
   const [url, setUrl] = useState("");
   const [memo, setMemo] = useState("");
+  /** 書いた教材の難しさの感想。押さなければ null で、教材と一緒に記録に付ける。 */
+  const [difficulty, setDifficulty] = useState<Difficulty | null>(null);
   /** 記録しようとしてからは、URL の直すところを出す。 */
   const [checked, setChecked] = useState(false);
   /** この練習に付けた教材。読めるまでと、読めなかったときは null。 */
@@ -80,7 +92,7 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
     if (busy) return;
     const source = sourceOrStop();
     if (source === undefined) return;
-    const failure = await apply(() => logPractice(item.id, amount, source));
+    const failure = await apply(() => logPractice(item.id, amount, source === null ? null : { source, difficulty }));
     if (failure) setStatus(FAILURE_TEXT[failure]);
     else onLogged(`${item.label} ${amount} ${unit}を記録した`);
   };
@@ -101,10 +113,11 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
     requestAnimationFrame(() => document.activeElement === document.body && closeButton.current?.focus());
   };
 
-  /** URL を丸ごと入れ替える。メモは、その教材に前に書いたメモにする。 */
+  /** URL を丸ごと入れ替える。メモは、その教材に前に書いたメモにする。感想は、押し直してもらう。 */
   const fill = (text: string) => {
     setUrl(text);
     setMemo(memoFor(sources, text));
+    setDifficulty(null);
     setStatus(null);
   };
 
@@ -185,9 +198,11 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 aria-invalid={urlProblem ? "true" : undefined}
                 aria-describedby={urlProblem ? "sheet-url-problem" : sourceDay !== null ? "sheet-url-day" : undefined}
                 onInput={(event) => {
-                  // メモはその URL の教材のもの。URL を消したら、メモも消す。
+                  // メモと感想はその URL の教材のもの。URL を消したら、どちらも消す。
                   setUrl(event.currentTarget.value);
-                  if (event.currentTarget.value.trim() === "") setMemo("");
+                  if (event.currentTarget.value.trim() !== "") return;
+                  setMemo("");
+                  setDifficulty(null);
                 }}
               />
               {canPaste && (
@@ -221,6 +236,22 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                   value={memo}
                   onInput={(event) => setMemo(event.currentTarget.value)}
                 />
+                <p class="field-label" id="sheet-feel-title">
+                  この教材の難しさ（なくてよい）
+                </p>
+                <div class="chips feel" role="group" aria-labelledby="sheet-feel-title">
+                  {DIFFICULTIES.map((value) => (
+                    <button
+                      type="button"
+                      key={value}
+                      class="chip"
+                      aria-pressed={difficulty === value}
+                      onClick={() => setDifficulty(difficulty === value ? null : value)}
+                    >
+                      {DIFFICULTY_TEXT[value]}
+                    </button>
+                  ))}
+                </div>
               </>
             )}
             {url.trim() === "" && sources !== null && sources.length > 0 && (

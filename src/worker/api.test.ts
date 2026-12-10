@@ -235,26 +235,58 @@ describe("教材", () => {
       return ((await response.json()) as ItemSourcesView).sources;
     };
     expect(await itemSources("shadowing")).toEqual([
-      { url: clip, memo: "TED の 1 分", days: 3, lastDay: today() },
-      { url: "https://example.com/other", memo: "別の音声", days: 1, lastDay: addDays(today(), -1) },
+      { url: clip, memo: "TED の 1 分", days: 3, lastDay: today(), difficulty: null },
+      { url: "https://example.com/other", memo: "別の音声", days: 1, lastDay: addDays(today(), -1), difficulty: null },
     ]);
-    expect(await itemSources("talk")).toEqual([{ url: clip, memo: null, days: 1, lastDay: addDays(today(), -2) }]);
+    expect(await itemSources("talk")).toEqual([{ url: clip, memo: null, days: 1, lastDay: addDays(today(), -2), difficulty: null }]);
     expect(await itemSources("reading")).toEqual([]);
     const wrong = await send("/api/sources/Not_An_Id");
     expect([wrong.status, await wrong.json()]).toMatchObject([400, { reason: "badRequest" }]);
   });
 
+  test("難しさの感想を教材と一緒に記録し、教材ごとに、いちばん新しい感想を返す。押さなかった記録は前の感想を消さない", async () => {
+    const clip = { url: "https://example.com/clip", memo: "会話" };
+    await view(await log({ itemId: "shadowing", amount: 10, source: clip, difficulty: "fast" }));
+    await view(await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/other" }, difficulty: null }));
+    await view(await log({ itemId: "talk", amount: 1, source: clip, difficulty: "easy" }));
+    await view(await log({ itemId: "shadowing", amount: 5, source: clip }));
+
+    const response = await send("/api/sources/shadowing");
+    const { sources: shadowing } = (await response.json()) as ItemSourcesView;
+    expect(shadowing.map(({ url, difficulty }) => [url, difficulty])).toEqual([
+      ["https://example.com/clip", "fast"],
+      ["https://example.com/other", null],
+    ]);
+    await view(await log({ itemId: "shadowing", amount: 5, source: clip, difficulty: "right" }));
+    const again = (await (await send("/api/sources/shadowing")).json()) as ItemSourcesView;
+    expect(again.sources[0]?.difficulty).toBe("right");
+  });
+
+  test("教材のない感想と、3 つのほかの感想は 400 で断り、記録しない", async () => {
+    for (const body of [
+      { itemId: "shadowing", amount: 10, difficulty: "fast" },
+      { itemId: "shadowing", amount: 10, source: { url: "https://example.com/a" }, difficulty: "hard" },
+    ]) {
+      const response = await log(body);
+      expect([response.status, await response.json()]).toMatchObject([400, { reason: "badRequest" }]);
+    }
+    expect((await view(await send("/api/today"))).minutes).toBe(0);
+  });
+
   test("教材の列を足す前の帳面も、前の記録のまま読め、教材を付けて記録できる", async () => {
     const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
     await storage.exec("DROP INDEX logs_by_source");
+    await storage.exec("ALTER TABLE logs DROP COLUMN difficulty");
     await storage.exec("ALTER TABLE logs DROP COLUMN source_memo");
     await storage.exec("ALTER TABLE logs DROP COLUMN source_url");
     await storage.exec("INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, 'shadowing', 'minutes', 10, 0)", today());
     await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
 
     expect((await view(await send("/api/today"))).minutes).toBe(10);
-    await view(await log({ itemId: "shadowing", amount: 5, source: { url: "https://example.com/a" } }));
+    await view(await log({ itemId: "shadowing", amount: 5, source: { url: "https://example.com/a" }, difficulty: "easy" }));
     expect((await sources()).map(({ url }) => url)).toEqual(["https://example.com/a"]);
+    const { sources: used } = (await (await send("/api/sources/shadowing")).json()) as ItemSourcesView;
+    expect(used.map(({ difficulty }) => difficulty)).toEqual(["easy"]);
   });
 });
 

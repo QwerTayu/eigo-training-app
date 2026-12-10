@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { parseDay } from "./day.ts";
 import { InvalidInput } from "./parse.ts";
-import { dayWith, type ItemSource, MAX_MEMO, MAX_URL, parseSource, parseSourceUrl } from "./sources.ts";
+import { dayWith, type ItemSource, MAX_MEMO, MAX_URL, parseSource, parseSourceLog, parseSourceUrl } from "./sources.ts";
 
 const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
 
@@ -48,11 +48,28 @@ describe("parseSource", () => {
   });
 });
 
+describe("parseSourceLog", () => {
+  test("教材と、押した難しさの感想を返す。感想を押さなければ null、どちらもなければ記録に何も付けない", () => {
+    const source = { url: "https://example.com/a", memo: "題" };
+    expect(parseSourceLog(source, "fast")).toEqual({ source: { url: "https://example.com/a", memo: "題" }, difficulty: "fast" });
+    for (const difficulty of [undefined, null]) expect(parseSourceLog(source, difficulty)?.difficulty).toBeNull();
+    expect(parseSourceLog(undefined, undefined)).toBeNull();
+    expect(parseSourceLog(undefined, null)).toBeNull();
+  });
+
+  test("教材のない感想と、3 つのほかの感想は断る", () => {
+    expect(() => parseSourceLog(undefined, "right")).toThrow(InvalidInput);
+    for (const difficulty of ["hard", "", 1, true]) {
+      expect(() => parseSourceLog({ url: "https://example.com/a" }, difficulty), String(difficulty)).toThrow(InvalidInput);
+    }
+  });
+});
+
 describe("dayWith", () => {
   const today = day("2026-12-10");
   const sources: ItemSource[] = [
-    { url: parseSourceUrl("https://example.com/clip", "url"), memo: null, days: 2, lastDay: day("2026-12-09") },
-    { url: parseSourceUrl("https://example.com/done-today", "url"), memo: null, days: 3, lastDay: today },
+    { url: parseSourceUrl("https://example.com/clip", "url"), memo: null, days: 2, lastDay: day("2026-12-09"), difficulty: null },
+    { url: parseSourceUrl("https://example.com/done-today", "url"), memo: null, days: 3, lastDay: today, difficulty: null },
   ];
 
   test("今日まだ記録していなければ、記録した日の数に今日を足す", () => {

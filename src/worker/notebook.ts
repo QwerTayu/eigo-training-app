@@ -66,7 +66,7 @@ import {
 import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
-import type { ItemSourcesView, Source, SourceUrl, SourcesView } from "../domain/sources.ts";
+import type { Difficulty, ItemSourcesView, SourceLog, SourceUrl, SourcesView } from "../domain/sources.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
@@ -94,7 +94,7 @@ type LogRow = { id: number; day: string; item_id: string; unit: string; amount: 
 
 type SourceRow = { id: number; day: string; item_id: string; source_url: string; source_memo: string | null };
 
-type ItemSourceRow = { source_url: string; source_memo: string | null; days: number; last_day: string };
+type ItemSourceRow = { source_url: string; source_memo: string | null; difficulty: string | null; days: number; last_day: string };
 
 type CardRow = {
   id: number;
@@ -181,8 +181,11 @@ const CARD_EXTRA_COLUMNS = {
   mistake_why: "TEXT",
 } as const;
 
-/** 記録に付けた教材。あとから足した列なので、前からある帳面にも足す。教材を付けない記録と、足す前の記録では NULL。 */
-const LOG_SOURCE_COLUMNS = ["source_url", "source_memo"] as const;
+/**
+ * 記録に付けた教材と、難しさの感想（Difficulty）。あとから足した列なので、前からある帳面にも足す。
+ * 教材を付けない記録、感想を押さなかった記録、足す前の記録では NULL。
+ */
+const LOG_SOURCE_COLUMNS = ["source_url", "source_memo", "difficulty"] as const;
 /** 記録の画面に並べる、教材を付けた記録の数。 */
 const RECENT_SOURCES = 100;
 
@@ -355,19 +358,20 @@ export class Notebook extends DurableObject<Env> {
     return todayView({ menu: this.menu(), today, entries, practiced });
   }
 
-  /** 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。教材は、どの練習の記録にも付けられる。 */
-  log(today: Day, itemId: string, amount: number, now: number, source: Source | null = null): Outcome {
+  /** 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。教材と感想は、どの練習の記録にも付けられる。 */
+  log(today: Day, itemId: string, amount: number, now: number, attached: SourceLog | null = null): Outcome {
     const item = this.menu().find(({ id }) => id === itemId);
     if (!item) return { refused: "unknownItem" };
     this.#sql.exec(
-      "INSERT INTO logs (day, item_id, unit, amount, created_at, source_url, source_memo) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO logs (day, item_id, unit, amount, created_at, source_url, source_memo, difficulty) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       today,
       itemId,
       item.target.kind,
       amount,
       now,
-      source?.url ?? null,
-      source?.memo ?? null,
+      attached?.source.url ?? null,
+      attached?.source.memo ?? null,
+      attached?.difficulty ?? null,
     );
     return { view: this.today(today) };
   }
@@ -392,25 +396,30 @@ export class Notebook extends DurableObject<Env> {
     };
   }
 
-  /** その練習の記録に付けた教材を、`through` の日までの記録で、URL ごとにまとめる。最後に付けたのが新しい順に、すべて。 */
+  /**
+   * その練習の記録に付けた教材を、`through` の日までの記録で、URL ごとにまとめる。最後に付けたのが新しい順に、すべて。
+   * メモと感想は、それぞれを付けた、いちばん新しい記録のもの。
+   */
   itemSources(itemId: string, through: Day): ItemSourcesView {
+    const latest = (column: string) => `(SELECT m.${column} FROM upto m
+          WHERE m.item_id = l.item_id AND m.source_url = l.source_url AND m.${column} IS NOT NULL
+          ORDER BY m.id DESC LIMIT 1)`;
     const rows = this.#sql.exec<ItemSourceRow>(
       `WITH upto AS (SELECT * FROM logs WHERE day <= ?)
       SELECT l.source_url, COUNT(DISTINCT l.day) AS days, MAX(l.day) AS last_day,
-        (SELECT m.source_memo FROM upto m
-          WHERE m.item_id = l.item_id AND m.source_url = l.source_url AND m.source_memo IS NOT NULL
-          ORDER BY m.id DESC LIMIT 1) AS source_memo
+        ${latest("source_memo")} AS source_memo, ${latest("difficulty")} AS difficulty
       FROM upto l WHERE l.item_id = ? AND l.source_url IS NOT NULL
       GROUP BY l.source_url ORDER BY MAX(l.id) DESC`,
       through,
       itemId,
     );
     return {
-      sources: rows.toArray().map(({ source_url, source_memo, days, last_day }) => ({
+      sources: rows.toArray().map(({ source_url, source_memo, difficulty, days, last_day }) => ({
         url: source_url as SourceUrl,
         memo: source_memo,
         days,
         lastDay: last_day as Day,
+        difficulty: difficulty as Difficulty | null,
       })),
     };
   }
@@ -432,7 +441,7 @@ export class Notebook extends DurableObject<Env> {
   }
 
   /**
-   * 記録を全部消して、メニュー・設定・場面から作ったカードの文だけを残す。消すのは、練習の記録と付けた教材、カードへの答えと
+   * 記録を全部消して、メニュー・設定・場面から作ったカードの文だけを残す。消すのは、練習の記録と付けた教材・感想、カードへの答えと
    * 復習の状態（どのカードもまだ出していないカードに戻る）、録音と音・文字にしたもの・添削、録音の間違いから作ったカード、
    * 通して録ったカードの録音と音・文字にしたもの・確かめ、終わった仕事。録音の間違いから作ったカードは、消した録音から
    * 出たもので、その録音を指すので、録音と一緒に消す。確かめで戻したカードは、答えと復習の状態と一緒に、まだ出していないカードに戻る。

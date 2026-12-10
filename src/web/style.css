@@ -2299,6 +2299,17 @@ html:has(.sheet[open]) {
   border-radius: 4px;
 }
 
+/* 教材の難しさの感想。押さなくてよく、押した札をもう一度押すと外れる。 */
+.source p.field-label {
+  margin: 4px 0 0;
+}
+
+.feel .chip {
+  flex: 0 0 auto;
+  min-width: 88px;
+  font-size: 16px;
+}
+
 /* 前に使った教材。記録の画面の教材と同じ並びで、押すと URL とメモを入れる。 */
 .picks h3 {
   margin: 0 0 6px;

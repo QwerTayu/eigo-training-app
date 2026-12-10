@@ -30,12 +30,24 @@ export interface SourcesView {
   readonly entries: readonly SourceEntry[];
 }
 
+/** 教材の難しさの感想。right は「ちょうど」、fast は「速すぎ」、easy は「易しい」。 */
+export type Difficulty = "right" | "fast" | "easy";
+export const DIFFICULTIES: readonly Difficulty[] = ["right", "fast", "easy"];
+
+/** 記録に付ける教材と、そのときの難しさの感想。感想は押さなければ null。教材のない記録に感想は付かない。 */
+export interface SourceLog {
+  readonly source: Source;
+  readonly difficulty: Difficulty | null;
+}
+
 /** 1 つの練習に付けた教材を、URL ごとにまとめたもの。メモは、メモを書いたいちばん新しい記録のもの。 */
 export interface ItemSource extends Source {
   /** この教材を付けた記録のある日の数。今日の記録も入る。 */
   readonly days: number;
   /** この教材を付けた、いちばん新しい記録の日。 */
   readonly lastDay: Day;
+  /** 感想を付けた、いちばん新しい記録の感想。付けたことがなければ null。 */
+  readonly difficulty: Difficulty | null;
 }
 
 /** 1 つの練習に付けた教材。最後に付けたのが新しい順。 */
@@ -73,4 +85,15 @@ export function parseSource(value: unknown, path: string): Source {
   const { url, memo } = readRecord(value, path);
   const blank = memo === undefined || memo === null || (typeof memo === "string" && memo.trim() === "");
   return { url: parseSourceUrl(url, `${path}.url`), memo: blank ? null : readText(memo, `${path}.memo`, MAX_MEMO) };
+}
+
+/** 記録に付けて届いた教材と感想を確かめる。どちらもなければ null。感想は、教材と一緒にだけ受ける。 */
+export function parseSourceLog(source: unknown, difficulty: unknown): SourceLog | null {
+  const felt = difficulty === undefined || difficulty === null ? null : difficulty;
+  if (source === undefined) {
+    if (felt !== null) throw new InvalidInput("Send difficulty only with a source");
+    return null;
+  }
+  if (felt !== null && !DIFFICULTIES.includes(felt as Difficulty)) throw new InvalidInput('Set difficulty to "right", "fast" or "easy"');
+  return { source: parseSource(source, "source"), difficulty: felt as Difficulty | null };
 }

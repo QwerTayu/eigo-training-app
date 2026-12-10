@@ -2,7 +2,7 @@
 import type { Day } from "../domain/day.ts";
 import { type Activity, MAX_AMOUNT, type MinutesTarget, type PracticeItem } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
-import { type ItemSource, parseSource, type Source } from "../domain/sources.ts";
+import { type Difficulty, type ItemSource, parseSource, type Source } from "../domain/sources.ts";
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
 import { range, shortUrl } from "./format.ts";
 import { shortDate } from "./recording-screen.ts";
@@ -52,7 +52,10 @@ export function memoFor(sources: readonly ItemSource[] | null, url: string): str
 /** シートに並べる、前に使った教材の数。 */
 const MAX_PICKS = 5;
 
-/** 前に使った教材の 1 行。題はメモか短くした URL、一言は `12月9日まで 2 日使った`。 */
+/** 難しさの感想の札。シートに、この順で並べる。 */
+export const DIFFICULTY_TEXT: Readonly<Record<Difficulty, string>> = { right: "ちょうど", fast: "速すぎ", easy: "易しい" };
+
+/** 前に使った教材の 1 行。題はメモか短くした URL、一言は `12月9日まで 2 日使った`。感想を付けていれば `・速すぎ` を足す。 */
 export interface Pick {
   readonly source: ItemSource;
   readonly title: string;
@@ -64,6 +67,6 @@ export function picksOf(sources: readonly ItemSource[], today: Day): Pick[] {
   return sources.slice(0, MAX_PICKS).map((source) => ({
     source,
     title: source.memo ?? shortUrl(source.url),
-    note: `${source.lastDay === today ? "今日" : shortDate(source.lastDay)}まで ${source.days} 日使った`,
+    note: `${source.lastDay === today ? "今日" : shortDate(source.lastDay)}まで ${source.days} 日使った${source.difficulty === null ? "" : `・${DIFFICULTY_TEXT[source.difficulty]}`}`,
   }));
 }

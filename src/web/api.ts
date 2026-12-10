@@ -5,7 +5,7 @@ import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { Menu } from "../domain/menu.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { Settings } from "../domain/settings.ts";
-import type { ItemSourcesView, Source, SourceUrl, SourcesView } from "../domain/sources.ts";
+import type { ItemSourcesView, Source, SourceLog, SourceUrl, SourcesView } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 
 /**
@@ -80,9 +80,14 @@ function send<T>(path: string, body: Body, keepalive: boolean, method: Method = 
 const read = <T>(path: string): Promise<T> => writes.then(() => call<T>(path));
 
 export const fetchToday = () => read<TodayView>("/api/today");
-/** 練習を記録する。`source` があれば、その教材を記録に付ける。 */
-export const logPractice = (itemId: string, amount: number, source: Source | null) =>
-  write<TodayView>("/api/log", source === null ? { itemId, amount } : { itemId, amount, source });
+/** 練習を記録する。`attached` があれば、その教材と難しさの感想を記録に付ける。 */
+export const logPractice = (itemId: string, amount: number, attached: SourceLog | null) =>
+  write<TodayView>(
+    "/api/log",
+    attached === null
+      ? { itemId, amount }
+      : { itemId, amount, source: attached.source, ...(attached.difficulty === null ? {} : { difficulty: attached.difficulty }) },
+  );
 export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", { entryId });
 /** 記録を全部消す。メニュー・設定・場面から作ったカードの文は残る。 */
 export const resetRecords = () => write<TodayView>("/api/records/reset", {});

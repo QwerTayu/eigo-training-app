@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { parseDay } from "../domain/day.ts";
 import { parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
-import { type ItemSource, parseSourceUrl } from "../domain/sources.ts";
+import { type Difficulty, type ItemSource, parseSourceUrl } from "../domain/sources.ts";
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
 import { memoFor, minuteChoices, picksOf, readSourceInput, sheetNote } from "./practice-sheet.ts";
 
@@ -56,11 +56,12 @@ describe("readSourceInput", () => {
 
 describe("picksOf", () => {
   const today = day("2026-12-10");
-  const source = (url: string, memo: string | null, days: number, lastDay: string): ItemSource => ({
+  const source = (url: string, memo: string | null, days: number, lastDay: string, difficulty: Difficulty | null = null): ItemSource => ({
     url: parseSourceUrl(url, "url"),
     memo,
     days,
     lastDay: day(lastDay),
+    difficulty,
   });
 
   test("最後に付けたのが新しい順に 5 つまで。題はメモか短くした URL、一言は最後の日と日の数", () => {
@@ -81,12 +82,25 @@ describe("picksOf", () => {
     ]);
     expect(picksOf([], today)).toEqual([]);
   });
+
+  test("難しさの感想を付けた教材は、いちばん新しい感想を一言の後ろに添える", () => {
+    const sources = [
+      source("https://example.com/clip/1", "速い会話", 2, "2026-12-10", "fast"),
+      source("https://example.com/clip/2", "ゆっくり", 5, "2026-12-08", "easy"),
+      source("https://example.com/clip/3", "講演", 4, "2026-12-03", "right"),
+    ];
+    expect(picksOf(sources, today).map(({ note }) => note)).toEqual([
+      "今日まで 2 日使った・速すぎ",
+      "12月8日まで 5 日使った・易しい",
+      "12月3日まで 4 日使った・ちょうど",
+    ]);
+  });
 });
 
 describe("memoFor", () => {
   const sources: ItemSource[] = [
-    { url: parseSourceUrl("https://example.com/clip", "url"), memo: "TED の 1 分", days: 2, lastDay: day("2026-12-09") },
-    { url: parseSourceUrl("https://example.com/no-memo", "url"), memo: null, days: 1, lastDay: day("2026-12-08") },
+    { url: parseSourceUrl("https://example.com/clip", "url"), memo: "TED の 1 分", days: 2, lastDay: day("2026-12-09"), difficulty: null },
+    { url: parseSourceUrl("https://example.com/no-memo", "url"), memo: null, days: 1, lastDay: day("2026-12-08"), difficulty: null },
   ];
 
   test("前に使った教材なら、そのメモ。大文字が混ざっていても同じ教材として見る", () => {

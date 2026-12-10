@@ -8,7 +8,7 @@ import { addDays } from "../domain/day.ts";
 import type { Job } from "../domain/jobs.ts";
 import type { HistoryView, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
-import type { SourcesView } from "../domain/sources.ts";
+import type { ItemSourcesView, SourcesView } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { recordingOf } from "./testing/audio.ts";
 import { type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
@@ -122,7 +122,8 @@ describe("POST /api/records/reset", () => {
     const settings = { ...DEFAULT_SETTINGS, level: "normal", unit: "past", terms: ["Example Kit"] };
     await json(await send("/api/settings", { method: "PUT", body: settings }));
     const menu = await json<unknown>(await send("/api/menu"));
-    await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/a", memo: "記事" } });
+    await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/a", memo: "記事" }, difficulty: "fast" });
+    expect(await count("SELECT COUNT(*) AS n FROM logs WHERE difficulty IS NOT NULL")).toBe(1);
     await log({ itemId: "talk", amount: 1 });
     const cardJob = await finished(await generate());
     const cards = (await session()).queue;
@@ -148,6 +149,7 @@ describe("POST /api/records/reset", () => {
     expect(history.topics.flatMap(({ points }) => points)).toEqual([]);
     expect(history.again).toEqual({ missed: [], slow: 0 });
     expect((await json<SourcesView>(await send("/api/sources"))).entries).toEqual([]);
+    expect((await json<ItemSourcesView>(await send("/api/sources/shadowing"))).sources).toEqual([]);
     expect((await json<RecordingsView>(await send("/api/recordings"))).recent).toEqual([]);
     for (const { recording } of [spoken, silent]) expect((await send(`/api/recordings/${recording.id}`)).status).toBe(404);
     for (const job of [cardJob, spoken.job, silent.job]) expect((await send(`/api/jobs/${job?.id}`)).status).toBe(404);

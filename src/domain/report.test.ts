@@ -51,7 +51,7 @@ function measured(id: number, speech: SpeechNumbers | null, mistakes: number | n
 }
 
 const url = (value: string) => value as SourceUrl;
-const used = (source: string, memo: string | null, days: number, lastDay = TODAY): ItemSource => ({ url: url(source), memo, days, lastDay });
+const used = (source: string, memo: string | null, days: number, lastDay = TODAY): ItemSource => ({ url: url(source), memo, days, lastDay, difficulty: null });
 
 const noCards = { answered: 0, said: 0 };
 
