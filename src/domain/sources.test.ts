@@ -1,6 +1,9 @@
 import { describe, expect, test } from "vitest";
+import { parseDay } from "./day.ts";
 import { InvalidInput } from "./parse.ts";
-import { MAX_MEMO, MAX_URL, parseSource, parseSourceUrl } from "./sources.ts";
+import { dayWith, type ItemSource, MAX_MEMO, MAX_URL, parseSource, parseSourceUrl } from "./sources.ts";
+
+const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
 
 describe("parseSourceUrl", () => {
   test("http と https の URL を、前後の空白を落として URL の形に直す", () => {
@@ -42,5 +45,27 @@ describe("parseSource", () => {
     expect(() => parseSource({ url: "https://example.com/a", memo: "x".repeat(MAX_MEMO + 1) }, "source")).toThrow(InvalidInput);
     expect(() => parseSource({ url: "https://example.com/a", memo: 3 }, "source")).toThrow(InvalidInput);
     expect(() => parseSource("https://example.com/a", "source")).toThrow(InvalidInput);
+  });
+});
+
+describe("dayWith", () => {
+  const today = day("2026-12-10");
+  const sources: ItemSource[] = [
+    { url: parseSourceUrl("https://example.com/clip", "url"), memo: null, days: 2, lastDay: day("2026-12-09") },
+    { url: parseSourceUrl("https://example.com/done-today", "url"), memo: null, days: 3, lastDay: today },
+  ];
+
+  test("今日まだ記録していなければ、記録した日の数に今日を足す", () => {
+    expect(dayWith(sources, parseSourceUrl("https://example.com/clip", "url"), today)).toBe(3);
+  });
+
+  test("今日もう記録していれば、今日を 2 度数えない", () => {
+    expect(dayWith(sources, parseSourceUrl("https://example.com/done-today", "url"), today)).toBe(3);
+  });
+
+  test("書いた URL は URL の形に直してから比べる。付けたことのない教材は 1 日目", () => {
+    expect(dayWith(sources, parseSourceUrl(" https://EXAMPLE.com/clip ", "url"), today)).toBe(3);
+    expect(dayWith(sources, parseSourceUrl("https://example.com/new", "url"), today)).toBe(1);
+    expect(dayWith([], parseSourceUrl("https://example.com/clip", "url"), today)).toBe(1);
   });
 });

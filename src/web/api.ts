@@ -4,7 +4,7 @@ import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { Menu } from "../domain/menu.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { Settings } from "../domain/settings.ts";
-import type { Source, SourceUrl, SourcesView } from "../domain/sources.ts";
+import type { ItemSourcesView, Source, SourceUrl, SourcesView } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 
 /**
@@ -117,8 +117,10 @@ export function sendRecording(topicId: string, wav: Uint8Array<ArrayBuffer>, sou
 export const retryRecording = (id: RecordingId) => write<RecordingView>(`/api/recordings/${id}/retry`, {});
 export const fetchHistory = () => read<HistoryView>("/api/history");
 export const fetchMenu = () => read<Menu>("/api/menu");
-/** 教材を付けた記録。`url` を渡すと、その教材の記録だけ。 */
-export const fetchSources = (url?: SourceUrl) => read<SourcesView>(url === undefined ? "/api/sources" : `/api/sources?url=${encodeURIComponent(url)}`);
+/** 教材を付けた記録。新しい順。 */
+export const fetchSources = () => read<SourcesView>("/api/sources");
+/** その練習に付けた教材を、URL ごとにまとめたもの。最後に付けたのが新しい順。 */
+export const fetchItemSources = (itemId: string) => read<ItemSourcesView>(`/api/sources/${encodeURIComponent(itemId)}`);
 /** メニューを丸ごと入れ替える。前の記録は消えない。 */
 export const saveMenu = (menu: Menu) => write<Menu>("/api/menu", menu, { method: "PUT" });
 

@@ -43,6 +43,13 @@ export interface ItemSourcesView {
   readonly sources: readonly ItemSource[];
 }
 
+/** 今日この教材で練習すると、何日目になるか。今日もう記録していれば、今日を 2 度数えない。付けたことがなければ 1。 */
+export function dayWith(sources: readonly ItemSource[], url: SourceUrl, today: Day): number {
+  const used = sources.find((source) => source.url === url);
+  if (used === undefined) return 1;
+  return used.lastDay === today ? used.days : used.days + 1;
+}
+
 /** 届いた URL を確かめて、URL の形に直す。http と https のほかは断る。 */
 export function parseSourceUrl(value: unknown, path: string): SourceUrl {
   const url = readUrl(readText(value, path, MAX_URL));

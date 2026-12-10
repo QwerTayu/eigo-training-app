@@ -1,12 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { parseDay } from "../domain/day.ts";
 import { parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
-import { minuteChoices, readSourceInput, seenNote, sheetNote } from "./practice-sheet.ts";
+import { minuteChoices, readSourceInput, sheetNote } from "./practice-sheet.ts";
 
 const [shadowing, , review, talk] = parseMenu(sample);
-const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
 
 describe("minuteChoices", () => {
   test("下の分数の 5 分前から 5 分ずつ 4 つ。1 分より少ない分は出さない", () => {
@@ -50,13 +48,5 @@ describe("readSourceInput", () => {
     for (const url of ["example.com/a", "javascript:alert(1)", "ftp://example.com/a"]) {
       expect(readSourceInput(url, "")).toEqual({ kind: "invalid" });
     }
-  });
-});
-
-describe("seenNote", () => {
-  test("前に記録した日を書く。今日なら今日と書く", () => {
-    const today = day("2026-12-10");
-    expect(seenNote(day("2026-11-28"), today)).toBe("前にも記録した（11月28日）");
-    expect(seenNote(today, today)).toBe("前にも記録した（今日）");
   });
 });

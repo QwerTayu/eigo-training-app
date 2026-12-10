@@ -1,13 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Day } from "../domain/day.ts";
-import { MAX_MEMO, type SourceUrl } from "../domain/sources.ts";
+import { dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
-import { FAILURE_TEXT, type Failure, fetchSources, logPractice, undoEntry } from "./api.ts";
+import { FAILURE_TEXT, type Failure, fetchItemSources, logPractice, undoEntry } from "./api.ts";
 import { handOffSource } from "./handoff.ts";
-import { ACTIVITY, minuteChoices, type Progress, readSourceInput, seenNote, sheetNote, unitOf } from "./practice-sheet.ts";
-
-/** 同じ教材を前に記録したかを、書き終えてから見に行くまでの間。 */
-const SEEN_DELAY_MS = 300;
+import { ACTIVITY, minuteChoices, type Progress, readSourceInput, sheetNote, unitOf } from "./practice-sheet.ts";
 
 interface Props {
   readonly progress: Progress;
@@ -38,12 +35,14 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   const [memo, setMemo] = useState("");
   /** 記録しようとしてからは、URL の直すところを出す。 */
   const [checked, setChecked] = useState(false);
-  const [seen, setSeen] = useState<{ readonly url: SourceUrl; readonly day: Day | null } | null>(null);
+  /** この練習に付けた教材。読めるまでと、読めなかったときは null。 */
+  const [sources, setSources] = useState<readonly ItemSource[] | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const input = readSourceInput(url, memo);
   const typedUrl = input.kind === "ready" ? input.source.url : null;
-  const seenDay = seen !== null && seen.url === typedUrl ? seen.day : null;
+  /** 書いた教材で、今日が何日目か。 */
+  const sourceDay = typedUrl !== null && sources !== null ? dayWith(sources, typedUrl, today) : null;
   const urlProblem = checked && input.kind === "invalid";
   const amount = daily ? minutes : 1;
 
@@ -54,22 +53,19 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
 
   const close = () => dialog.current?.close();
 
+  // 記録を 1 つ戻すと、教材の日の数も変わる。今日の最後の記録が変わるたびに読み直す。
+  const lastEntryId = lastEntry?.id ?? null;
   useEffect(() => {
-    if (typedUrl === null) return;
+    if (!item.takesSource) return;
     let current = true;
-    const timer = setTimeout(
-      () =>
-        fetchSources(typedUrl).then(
-          ({ entries }) => current && setSeen({ url: typedUrl, day: entries[0]?.day ?? null }),
-          () => undefined,
-        ),
-      SEEN_DELAY_MS,
+    fetchItemSources(item.id).then(
+      (view) => current && setSources(view.sources),
+      () => undefined,
     );
     return () => {
       current = false;
-      clearTimeout(timer);
     };
-  }, [typedUrl]);
+  }, [item.id, item.takesSource, lastEntryId]);
 
   /** URL の形が違えば、その欄へ移って止める。 */
   const sourceOrStop = () => {
@@ -174,7 +170,7 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 placeholder="https://"
                 value={url}
                 aria-invalid={urlProblem ? "true" : undefined}
-                aria-describedby={urlProblem ? "sheet-url-problem" : seenDay ? "sheet-url-seen" : undefined}
+                aria-describedby={urlProblem ? "sheet-url-problem" : sourceDay !== null ? "sheet-url-day" : undefined}
                 onInput={(event) => setUrl(event.currentTarget.value)}
               />
               {canPaste && (
@@ -188,9 +184,9 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 http:// か https:// で始まる URL を書く
               </p>
             )}
-            {seenDay && (
-              <p class="seen" id="sheet-url-seen">
-                {seenNote(seenDay, today)}
+            {sourceDay !== null && (
+              <p class="source-day" id="sheet-url-day">
+                この教材は今日で {sourceDay} 日目
               </p>
             )}
             {url.trim() !== "" && (

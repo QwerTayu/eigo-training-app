@@ -2172,7 +2172,7 @@ html:has(.sheet[open]) {
   font-size: 15px;
 }
 
-.seen {
+.source-day {
   margin: 0;
   font-size: 14px;
   font-weight: 700;

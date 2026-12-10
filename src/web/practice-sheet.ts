@@ -1,11 +1,9 @@
 // 今日の画面の、練習のシートに出す文と選び。画面の部品は PracticeSheet.tsx にある。
-import type { Day } from "../domain/day.ts";
 import { type Activity, MAX_AMOUNT, type MinutesTarget, type PracticeItem } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
 import { parseSource, type Source } from "../domain/sources.ts";
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
 import { range } from "./format.ts";
-import { shortDate } from "./recording-screen.ts";
 
 export type Progress = DailyProgress | WeeklyProgress;
 
@@ -40,9 +38,4 @@ export function readSourceInput(url: string, memo: string): SourceInput {
     if (error instanceof InvalidInput) return { kind: "invalid" };
     throw error;
   }
-}
-
-/** 同じ教材を前にも記録していたときの一言。`前にも記録した（11月28日）` */
-export function seenNote(day: Day, today: Day): string {
-  return `前にも記録した（${day === today ? "今日" : shortDate(day)}）`;
 }
