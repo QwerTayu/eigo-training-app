@@ -867,6 +867,94 @@ h1 {
   font-weight: 700;
 }
 
+/*
+ * もう一度のわけ。答えのボタンと同じく、下のタブの帯のすぐ上に止めておく。
+ * わけ・語の札・間違いの種類のどれも、カードが長くても押せるところに出る。
+ */
+.why {
+  position: sticky;
+  bottom: var(--tabs-height);
+  z-index: 1;
+  margin-top: auto;
+  margin-bottom: -20px;
+  padding: 4px 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--paper);
+}
+
+.why-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-right: -10px;
+}
+
+.why h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* わけは 3 つ。長い「単語・言い回しが出なかった」を 1 段目に、ほかの 2 つを 2 段目に並べる。 */
+.why-reasons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.why-reasons .answer {
+  min-height: 52px;
+  padding: 6px 12px;
+  font-size: 16px;
+  line-height: 1.3;
+}
+
+.why-reasons .answer:first-child {
+  grid-column: 1 / -1;
+}
+
+/* 見本の英文の語の札。文のように並べ、続けて選んだ札は、1 つの言い回しとしてつなげる。 */
+.why-words {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.word {
+  min-height: 44px;
+  margin-right: 6px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--rule);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.word[aria-pressed="true"] {
+  background: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+  color: var(--card);
+}
+
+.word[aria-pressed="true"]:has(+ .word[aria-pressed="true"]) {
+  margin-right: 0;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.word[aria-pressed="true"] + .word[aria-pressed="true"] {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.why .next {
+  margin-top: 2px;
+}
+
 /* カードを出していないときの様子 */
 .status {
   display: flex;

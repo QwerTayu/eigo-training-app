@@ -1,6 +1,38 @@
 import { describe, expect, test } from "vitest";
-import { parseCardReply } from "./again-reasons.ts";
+import { englishWords, missedPhrases, parseCardReply } from "./again-reasons.ts";
 import { InvalidInput } from "./parse.ts";
+
+describe("englishWords", () => {
+  test("空白で区切り、語の前後の記号を外す。語の中の ' と - は残し、記号だけのものは札にしない", () => {
+    expect(englishWords("Could we push the deadline back a little?")).toEqual(["Could", "we", "push", "the", "deadline", "back", "a", "little"]);
+    expect(englishWords("“I'm not sure,” she said — it's a well-known place.")).toEqual([
+      "I'm",
+      "not",
+      "sure",
+      "she",
+      "said",
+      "it's",
+      "a",
+      "well-known",
+      "place",
+    ]);
+    expect(englishWords("  ")).toEqual([]);
+  });
+});
+
+describe("missedPhrases", () => {
+  const words = englishWords("Could we push the deadline back a little?");
+
+  test("続けて選んだ語は 1 つの言い回しにし、英文の順に並べる", () => {
+    expect(missedPhrases(words, new Set([5, 2, 3, 4, 0]))).toEqual(["Could", "push the deadline back"]);
+    expect(missedPhrases(words, new Set([2, 5]))).toEqual(["push", "back"]);
+  });
+
+  test("選ばなければ空。札にない番号は使わない", () => {
+    expect(missedPhrases(words, new Set())).toEqual([]);
+    expect(missedPhrases(words, new Set([-1, 8, 99]))).toEqual([]);
+  });
+});
 
 describe("parseCardReply", () => {
   test("言えたはわけなし、もう一度はわけがあってもなくてもよい", () => {

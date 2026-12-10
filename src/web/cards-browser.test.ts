@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { type Card, type CardId, type CardSession, type ReviewResult, type ReviewState, review, todayQueue } from "../domain/cards.ts";
+import type { CardReply } from "../domain/again-reasons.ts";
+import { type Card, type CardId, type CardSession, type ReviewState, review, todayQueue } from "../domain/cards.ts";
 import type { Day } from "../domain/day.ts";
 import type { RecordingId } from "../domain/recordings.ts";
 import { CHROME } from "../../tools/chrome.ts";
@@ -33,9 +34,9 @@ const TALL: Card = {
 };
 const SHORT: Card = { ...TALL, id: 2 as CardId, ja: "カードで払えますか。", en: "Can I pay by card?", alt: null, grammar: null, phrase: null, origin: null };
 
-/** 偽の帳面。答えは送られた順に残す。 */
+/** 偽の帳面。答えは、送られた本文のまま、送られた順に残す。 */
 class FakeNotebook {
-  readonly answers: { cardId: CardId; result: ReviewResult }[] = [];
+  readonly answers: ({ cardId: CardId } & CardReply)[] = [];
   readonly cards: readonly Card[];
   readonly #states = new Map<CardId, ReviewState | null>();
   constructor(cards: readonly Card[]) {
@@ -46,11 +47,11 @@ class FakeNotebook {
     const cards = this.cards.map((card) => ({ card, state: this.#states.get(card.id) ?? null }));
     return { today: TODAY, ...todayQueue(cards, TODAY), cardCount: cards.length, job: null, logTo: null, check: null };
   }
-  review(cardId: CardId, result: ReviewResult): void {
-    const next = review(this.#states.get(cardId) ?? null, result, TODAY, Date.now());
+  review(cardId: CardId, reply: CardReply): void {
+    const next = review(this.#states.get(cardId) ?? null, reply.result, TODAY, Date.now());
     if (!next) return;
     this.#states.set(cardId, next);
-    this.answers.push({ cardId, result });
+    this.answers.push({ cardId, ...reply });
   }
 }
 
@@ -81,8 +82,7 @@ beforeAll(async () => {
     const reviewed = /^\/api\/cards\/(\d+)\/review$/.exec(pathname);
     if (pathname === "/api/cards/session") return reply(200, notebook.session());
     if (reviewed && request.method === "POST") {
-      const { result } = JSON.parse(await readBody(request)) as { result: ReviewResult };
-      notebook.review(Number(reviewed[1]) as CardId, result);
+      notebook.review(Number(reviewed[1]) as CardId, JSON.parse(await readBody(request)) as CardReply);
       return reply(200, notebook.session());
     }
     // Service Worker は入れない。テストごとに、組み立てた画面をそのまま読む。
@@ -121,6 +121,25 @@ async function openCards(cards: readonly Card[], viewport: { width: number; heig
   return page;
 }
 
+/** `selector` に当たるボタンごとに、名前と、真ん中を押せばそのボタンに届くかと、画面の中で下のタブより上にあるか。 */
+async function reachable(page: Page, selector: string): Promise<{ label: string | null; reaches: boolean; aboveTabs: boolean }[]> {
+  return JSON.parse(
+    String(
+      await page.evaluate(`(() => {
+        const tabs = document.querySelector(".tabs").getBoundingClientRect();
+        return JSON.stringify([...document.querySelectorAll(${JSON.stringify(selector)})].map((button) => {
+          const box = button.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          return { label: button.textContent, reaches: hit?.closest("button") === button, aboveTabs: box.top >= 0 && box.bottom <= tabs.top };
+        }));
+      })()`),
+    ),
+  );
+}
+
+/** 押せて見えている、という答え。 */
+const usable = (labels: readonly string[]) => labels.map((label) => ({ label, reaches: true, aboveTabs: true }));
+
 const VIEWPORTS = [
   { width: 390, height: 844 },
   { width: 375, height: 667 },
@@ -132,24 +151,80 @@ describe.skipIf(!existsSync(CHROME))("カードの画面", () => {
       const page = await openCards([TALL, SHORT], viewport);
       await page.click(".next");
       await page.waitForSelector(".flash-en");
-      const seen = JSON.parse(
-        String(
-          await page.evaluate(`(() => {
-            const tabs = document.querySelector(".tabs").getBoundingClientRect();
-            return JSON.stringify([...document.querySelectorAll(".answers button")].map((button) => {
-              const box = button.getBoundingClientRect();
-              const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-              return { label: button.textContent, reaches: hit?.closest("button") === button, aboveTabs: box.bottom <= tabs.top };
-            }));
-          })()`),
-        ),
-      );
-      expect(seen, `${viewport.width}x${viewport.height}`).toEqual([
-        { label: "もう一度", reaches: true, aboveTabs: true },
-        { label: "言えた", reaches: true, aboveTabs: true },
-      ]);
+      expect(await reachable(page, ".answers button"), `${viewport.width}x${viewport.height}`).toEqual(usable(["もう一度", "言えた"]));
       await page.browserContext().close();
     }
+  });
+
+  test("いちばん背の高いカードをもう一度にしても、わけ・語の札・間違いの種類は下のタブに隠れず、どれも押せる", { timeout: 60_000 }, async () => {
+    for (const viewport of VIEWPORTS) {
+      const size = `${viewport.width}x${viewport.height}`;
+      const page = await openCards([TALL, SHORT], viewport);
+      await page.click(".next");
+      await page.waitForSelector(".flash-en");
+      await page.click(".answers .answer");
+      await page.waitForSelector(".why");
+      expect(await reachable(page, ".why button"), size).toEqual(usable(["飛ばす", "単語・言い回しが出なかった", "文法を間違えた", "詰まった"]));
+
+      await page.click(".why-reasons .answer:nth-child(1)");
+      await page.waitForSelector(".why-words");
+      const words = ["Last", "weekend", "I", "went", "to", "the", "park", "with", "a", "friend", "and", "we", "had", "lunch", "under", "a", "big", "tree"];
+      expect(await reachable(page, ".why button"), size).toEqual(usable(["選び直す", ...words, "次へ"]));
+
+      await page.click(".why-head .text-button");
+      await page.click(".why-reasons .answer:nth-child(2)");
+      await page.waitForSelector(".why-kinds");
+      expect(await reachable(page, ".why button"), size).toEqual(usable(["選び直す", "時制", "冠詞", "前置詞", "語順", "数の一致", "語の選び方", "その他"]));
+      // まだ何も送っていない。
+      expect(notebook.answers).toEqual([]);
+      await page.browserContext().close();
+    }
+  });
+
+  test("もう一度のわけは、選んだものを答えと一緒に 1 回で送る。続けて選んだ語は 1 つの言い回しになる", { timeout: 60_000 }, async () => {
+    const page = await openCards([SHORT], VIEWPORTS[0] ?? { width: 390, height: 844 });
+    /** めくって、もう一度を押し、わけの欄を出す。 */
+    const again = async () => {
+      await page.click(".next");
+      await page.waitForSelector(".answers");
+      await page.click(".answers .answer");
+      await page.waitForSelector(".why-reasons");
+    };
+    const pressed = () => page.evaluate(`JSON.stringify([...document.querySelectorAll(".word[aria-pressed=true]")].map(({ textContent }) => textContent))`);
+
+    await again();
+    await page.click(".why-reasons .answer:nth-child(1)");
+    await page.waitForSelector(".why-words");
+    // Can I pay by card? の Can と I と card を選び、pay を選んでから外す。
+    for (const n of [1, 2, 3, 5, 3]) await page.click(`.why-words .word:nth-child(${n})`);
+    expect(await pressed()).toBe(JSON.stringify(["Can", "I", "card"]));
+    await page.click(".why .next");
+    await expect.poll(() => notebook.answers.length).toBe(1);
+
+    await page.waitForSelector(".flash:not(:has(.flash-en))");
+    await again();
+    await page.click(".why-reasons .answer:nth-child(2)");
+    await page.click(".why-kinds .chip:nth-child(2)");
+    await expect.poll(() => notebook.answers.length).toBe(2);
+
+    await page.waitForSelector(".flash:not(:has(.flash-en))");
+    await again();
+    await page.click(".why-reasons .answer:nth-child(3)");
+    await expect.poll(() => notebook.answers.length).toBe(3);
+
+    // 言えたは、わけを聞かずに 1 回で送る。
+    await page.waitForSelector(".flash:not(:has(.flash-en))");
+    await page.click(".next");
+    await page.waitForSelector(".answers");
+    await page.click(".answers .next");
+    await page.waitForSelector(".status");
+    expect(notebook.answers).toEqual([
+      { cardId: SHORT.id, result: "again", reason: { kind: "words", missed: ["Can I", "card"] } },
+      { cardId: SHORT.id, result: "again", reason: { kind: "grammar", category: "article" } },
+      { cardId: SHORT.id, result: "again", reason: { kind: "slow" } },
+      { cardId: SHORT.id, result: "said" },
+    ]);
+    await page.browserContext().close();
   });
 
   test("残りが 1 枚のカードをもう一度にすると、表に戻ってめくるへフォーカスが移り、答えは 1 回だけ残る", { timeout: 60_000 }, async () => {
@@ -171,15 +246,18 @@ describe.skipIf(!existsSync(CHROME))("カードの画面", () => {
     await page.click(".next");
     await page.waitForSelector(".flash-en");
     await page.click(".answers .answer");
+    await page.waitForSelector(".why");
+    await expect.poll(() => page.evaluate("document.activeElement?.textContent")).toBe("単語・言い回しが出なかった");
+    await page.click(".why-head .text-button");
     expect(await after(1)).toEqual({ english: false, buttons: ["めくる"], focused: "めくる" });
-    expect(notebook.answers).toEqual([{ cardId: SHORT.id, result: "again" }]);
+    expect(notebook.answers).toEqual([{ cardId: SHORT.id, result: "again", reason: null }]);
 
     await page.click(".next");
     await page.waitForSelector(".flash-en");
     await page.click(".answers .next");
     await page.waitForSelector(".status");
     expect(notebook.answers).toEqual([
-      { cardId: SHORT.id, result: "again" },
+      { cardId: SHORT.id, result: "again", reason: null },
       { cardId: SHORT.id, result: "said" },
     ]);
     await page.browserContext().close();

@@ -23,6 +23,29 @@ const MAX_MISSED = 20;
 /** 言い回し 1 つの長さの上限。カードの英文の長さの上限と同じ。 */
 const MAX_PHRASE_LENGTH = 160;
 
+/** 語の前と後ろの、文字でも数字でもないもの。 */
+const EDGE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+
+/** 見本の英文を、語の札に分ける。空白で区切り、語の前後の記号（, . ? ! " など）を外す。記号だけのものは札にしない。 */
+export function englishWords(en: string): string[] {
+  return en
+    .split(/\s+/)
+    .map((word) => word.replace(EDGE, ""))
+    .filter((word) => word !== "");
+}
+
+/** 選んだ札の番号から、言えなかった言い回し。続いた番号の語は、空白でつないで 1 つにする。英文の順に並べる。 */
+export function missedPhrases(words: readonly string[], chosen: ReadonlySet<number>): string[] {
+  const phrases: string[][] = [];
+  words.forEach((word, i) => {
+    if (!chosen.has(i)) return;
+    const last = phrases.at(-1);
+    if (last && chosen.has(i - 1)) last.push(word);
+    else phrases.push([word]);
+  });
+  return phrases.map((phrase) => phrase.join(" "));
+}
+
 /** `POST /api/cards/:id/review` の本文。わけは、もう一度にだけ付けられ、なくてもよい。 */
 export function parseCardReply(value: unknown): CardReply {
   const { result, reason } = readRecord(value, "the body");

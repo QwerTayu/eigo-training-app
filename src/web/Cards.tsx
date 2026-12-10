@@ -1,5 +1,6 @@
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { AgainReason, CardReply } from "../domain/again-reasons.ts";
 import { type CardCheckSummary, checkStageOf, summaryOfCheck } from "../domain/card-checks.ts";
 import { type Card, type CardId, CARDS_PER_BATCH, type CardSession, type ReviewResult } from "../domain/cards.ts";
 import { grammarOf } from "../domain/grammar.ts";
@@ -11,6 +12,10 @@ import { CardSettings } from "./CardSettings.tsx";
 import { afterAnswer, batchText, type CardScreen, checkInHash, checkNotice, isWorking, levelChangeText, screenOf } from "./card-screen.ts";
 import { CheckIcon } from "./icons.tsx";
 import { useMinutesLog, useVisible } from "./practice-time.ts";
+import { WhyAgain } from "./WhyAgain.tsx";
+
+/** 出しているカードを、どこまで進めたか。めくったら `back`、もう一度を押して、わけを聞いている間は `why`。 */
+type Turned = { readonly cardId: CardId; readonly step: "back" | "why" };
 
 type Load =
   | { readonly kind: "loading" }
@@ -35,7 +40,7 @@ const CARD_SETTINGS_HASH = "#cards/settings";
 
 export function Cards() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [flipped, setFlipped] = useState<CardId | null>(null);
+  const [turned, setTurned] = useState<Turned | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [judgeShown, setJudgeShown] = useDeviceFlag(JUDGE_KEY, true, "hidden");
@@ -59,6 +64,7 @@ export function Cards() {
 
   const screen = load.kind === "ready" ? screenOf(load.session) : null;
   const card = screen?.kind === "card" ? screen.card : null;
+  const step = card !== null && turned?.cardId === card.id ? turned.step : null;
   const practice = useMinutesLog(load.kind === "ready" ? load.session.logTo : null, visible && card !== null, (minutes, failure) =>
     setNotice(failure ? FAILURE_TEXT[failure] : `${minutes} 分を記録した`),
   );
@@ -117,8 +123,8 @@ export function Cards() {
   }, [generating, visible]);
 
   useEffect(() => {
-    if (flipped !== null && flipped === card?.id) english.current?.focus({ preventScroll: true });
-  }, [flipped]);
+    if (step === "back") english.current?.focus({ preventScroll: true });
+  }, [turned]);
 
   useEffect(() => {
     if (focusNext.current) flipButton.current?.focus({ preventScroll: true });
@@ -139,21 +145,29 @@ export function Cards() {
   const flip = (card: Card) => {
     practice.touch();
     recorder.flip(card.id);
-    setFlipped(card.id);
+    // めくったあとやわけを聞いている間に表を押しても、そのまま。
+    setTurned((current) => (current?.cardId === card.id ? current : { cardId: card.id, step: "back" }));
   };
 
+  /** 言えたなら、すぐ送る。もう一度なら、わけを聞いてから送る。答えた時刻は、どちらも押したとき。 */
   const answer = (card: Card, result: ReviewResult) => {
-    if (load.kind !== "ready") return;
     practice.touch(true);
     recorder.answer(card.id, result);
+    if (result === "said") send(card, { result });
+    else setTurned({ cardId: card.id, step: "why" });
+  };
+
+  const send = (card: Card, reply: CardReply) => {
+    if (load.kind !== "ready") return;
+    practice.touch();
     focusNext.current = true;
     // 次のカードを表から出す。残りが 1 枚で「もう一度」にしたときは、同じカードを表に戻す。
-    setFlipped(null);
+    setTurned(null);
     setTurn((count) => count + 1);
     const ticket = ++answered.current;
     const before = load.session;
-    setLoad({ kind: "ready", session: afterAnswer(before, card.id, result) });
-    reviewCard(card.id, result === "said" ? { result } : { result, reason: null }).then(
+    setLoad({ kind: "ready", session: afterAnswer(before, card.id, reply.result) });
+    reviewCard(card.id, reply).then(
       (session) => ticket === answered.current && setLoad({ kind: "ready", session }),
       (error: unknown) => {
         setNotice(FAILURE_TEXT[failureOf(error)]);
@@ -226,7 +240,7 @@ export function Cards() {
           {!settingsOpen && screen && (
             <Screen
               screen={screen}
-              flipped={card !== null && flipped === card.id}
+              step={step}
               judgeShown={judgeShown}
               recording={recorder.state}
               check={load.kind === "ready" ? load.session.check : null}
@@ -234,6 +248,7 @@ export function Cards() {
               refs={{ flipButton, english, settings: settingsButton }}
               onFlip={flip}
               onAnswer={answer}
+              onReason={(card, reason) => send(card, { result: "again", reason })}
               onGenerate={() => void generate()}
               onSettings={() => setSettingsOpen(true)}
               onHideJudge={() => {
@@ -265,7 +280,8 @@ export function Cards() {
 
 interface ScreenProps {
   readonly screen: CardScreen;
-  readonly flipped: boolean;
+  /** 出しているカードを、どこまで進めたか。めくる前は null。 */
+  readonly step: Turned["step"] | null;
   /** めくったあとに、答えのめやすを出すか。 */
   readonly judgeShown: boolean;
   /** 通して録っている様子。 */
@@ -280,17 +296,19 @@ interface ScreenProps {
   };
   readonly onFlip: (card: Card) => void;
   readonly onAnswer: (card: Card, result: ReviewResult) => void;
+  readonly onReason: (card: Card, reason: AgainReason | null) => void;
   readonly onGenerate: () => void;
   readonly onSettings: () => void;
   readonly onHideJudge: () => void;
 }
 
 function Screen(props: ScreenProps) {
-  const { screen, flipped, judgeShown, recording, check, busy, refs, onFlip, onAnswer, onGenerate, onSettings, onHideJudge } = props;
+  const { screen, step, judgeShown, recording, check, busy, refs, onFlip, onAnswer, onReason, onGenerate, onSettings, onHideJudge } = props;
   const line = <CheckLine state={recording} check={check} />;
   switch (screen.kind) {
     case "card": {
       const { card, cleared, total } = screen;
+      const flipped = step !== null;
       return (
         <>
           <h1 class="visually-hidden">カード</h1>
@@ -333,8 +351,10 @@ function Screen(props: ScreenProps) {
             )}
           </article>
 
-          {flipped && judgeShown && <Judge onHide={onHideJudge} />}
-          {flipped ? (
+          {step === "back" && judgeShown && <Judge onHide={onHideJudge} />}
+          {step === "why" ? (
+            <WhyAgain en={card.en} onReason={(reason) => onReason(card, reason)} />
+          ) : flipped ? (
             <div class="answers">
               <button type="button" class="answer stock" onClick={() => onAnswer(card, "again")}>
                 もう一度
