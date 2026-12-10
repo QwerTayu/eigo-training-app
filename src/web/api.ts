@@ -82,7 +82,7 @@ export const fetchToday = () => read<TodayView>("/api/today");
 export const logPractice = (itemId: string, amount: number, source: Source | null) =>
   write<TodayView>("/api/log", source === null ? { itemId, amount } : { itemId, amount, source });
 export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", { entryId });
-/** 記録を全部消す。メニュー・設定・カードの文は残る。 */
+/** 記録を全部消す。メニュー・設定・場面から作ったカードの文は残る。 */
 export const resetRecords = () => write<TodayView>("/api/records/reset", {});
 
 export const fetchCards = () => read<CardSession>("/api/cards/session");

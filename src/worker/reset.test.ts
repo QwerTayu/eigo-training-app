@@ -38,11 +38,17 @@ beforeEach(async () => {
 
 const storage = () => app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
 
-/** 表の行の数。API から見えない音と復習の状態も、消えたかを確かめる。 */
-async function rows(table: string): Promise<number> {
-  const [row] = (await (await storage()).exec(`SELECT COUNT(*) AS n FROM ${table}`)) as { n: number }[];
+/** `n` を 1 つ返す問い合わせの答え。 */
+async function count(query: string): Promise<number> {
+  const [row] = (await (await storage()).exec(query)) as { n: number }[];
   return row?.n ?? Number.NaN;
 }
+
+/** 表の行の数。API から見えない音と復習の状態も、消えたかを確かめる。 */
+const rows = (table: string) => count(`SELECT COUNT(*) AS n FROM ${table}`);
+
+/** 録音の間違いから作ったカードの数。 */
+const fromRecordings = () => count("SELECT COUNT(*) AS n FROM cards WHERE recording_id IS NOT NULL");
 
 /** このページの JavaScript から送ったリクエスト。 */
 function send(path: string, init: { method?: string; body?: unknown; type?: string; origin?: string } = {}) {
@@ -96,7 +102,7 @@ const settled = (id: number) =>
   until<RecordingView>(`/api/recordings/${id}`, ({ job }) => job?.status === "failed" || (job?.kind === "correctRecording" && job.status === "done"));
 
 describe("POST /api/records/reset", () => {
-  test("練習の記録と教材、カードへの答え、録音と音、終わった仕事を消し、メニュー・設定・カードの文は残す", async () => {
+  test("練習の記録と教材、カードへの答え、録音と音、終わった仕事を消し、メニュー・設定・場面から作ったカードの文は残す", async () => {
     const settings = { ...DEFAULT_SETTINGS, level: "normal", unit: "past" };
     await json(await send("/api/settings", { method: "PUT", body: settings }));
     const menu = await json<unknown>(await send("/api/menu"));
@@ -162,6 +168,29 @@ describe("POST /api/records/reset", () => {
     expect(await rows("recordings")).toBe(0);
     // 並んでいた録音は、文字にしに行かない。
     expect(fake.requests.map(({ path }) => path)).toEqual(["/whisper", "/v1/messages", "/v1/messages"]);
+    // 止めていた添削は、録音のないカードを作らない。
+    expect(await fromRecordings()).toBe(0);
+  });
+
+  test("録音の間違いから作ったカードは、録音と一緒に消え、場面から作ったカードは残る", async () => {
+    await finished(await generate());
+    const before = await settled((await upload(TALK)).recording.id);
+    expect(before.cards).toBe(3);
+    const origins = (await session()).queue.flatMap(({ origin }) => (origin === null ? [] : [origin.recordingId]));
+    expect(origins).toEqual([before.recording.id, before.recording.id, before.recording.id]);
+
+    await json(await reset());
+    const { queue, cardCount } = await session();
+    expect(queue.map(({ origin }) => origin)).toEqual(queue.map(() => null));
+    expect(cardCount).toBe(10);
+    expect(await fromRecordings()).toBe(0);
+    // 難しさの数えは、録音から作っていないのに難しさのないカードを、ほかの難しさのカードと見る。そういうカードを残さない。
+    expect(await count("SELECT COUNT(*) AS n FROM cards WHERE recording_id IS NULL AND level IS NULL")).toBe(0);
+
+    // 同じ間違いを言い直した録音から、またカードが作れる。消したカードの英文が残っていれば、同じ英文として飛ばされる。
+    const after = await settled((await upload(TALK)).recording.id);
+    expect(after.recording.id).not.toBe(before.recording.id);
+    expect(after.cards).toBe(3);
   });
 
   test("作っている文の仕事は止めず、できたカードは帳面に入る", async () => {
@@ -184,7 +213,9 @@ describe("POST /api/records/reset", () => {
     await store.exec("DROP INDEX logs_by_source");
     for (const column of ["source_memo", "source_url"]) await store.exec(`ALTER TABLE logs DROP COLUMN ${column}`);
     await store.exec("ALTER TABLE recordings DROP COLUMN source_url");
-    for (const column of ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja"]) await store.exec(`ALTER TABLE cards DROP COLUMN ${column}`);
+    for (const column of ["level", "grammar", "rule", "alt", "phrase_en", "phrase_ja", "recording_id", "mistake_said", "mistake_why"]) {
+      await store.exec(`ALTER TABLE cards DROP COLUMN ${column}`);
+    }
     await store.exec("INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, 'shadowing', 'minutes', 10, 0)", yesterday);
     await store.exec(
       "INSERT INTO cards (id, scene, ja, en, en_key, created_at) VALUES (1, '店で頼む', '袋は要りません。', 'No bag, thanks.', 'no bag, thanks', 0)",

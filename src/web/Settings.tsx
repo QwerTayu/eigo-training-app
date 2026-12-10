@@ -522,8 +522,9 @@ const RESET_DELETES = [
   "記録に付けた教材の URL とメモ",
   "カードへの答え。どのカードも、まだ出していないカードに戻る",
   "録音と、文字にしたもの・添削",
+  "録音の間違いから作ったカード",
 ];
-const RESET_KEEPS = ["練習のメニュー", "録音のお題、カードの場面・難しさ・文法の単元、LLM の設定", "カードの文"];
+const RESET_KEEPS = ["練習のメニュー", "録音のお題、カードの場面・難しさ・文法の単元、LLM の設定", "場面から作ったカードの文"];
 
 /** 試しに付けた記録を消して、始め直す。消す前に、消えるものと残るものをシートで見せて確かめる。 */
 function RecordsSection({ notify }: { notify: Notify }) {
@@ -536,7 +537,7 @@ function RecordsSection({ notify }: { notify: Notify }) {
   return (
     <section class="settings-group" aria-labelledby="records-title">
       <h2 id="records-title">記録</h2>
-      <p class="hint">試しに付けた記録を消して、始め直せる。メニュー・設定・カードの文は残る。</p>
+      <p class="hint">試しに付けた記録を消して、始め直せる。メニュー・設定・場面から作ったカードの文は残る。</p>
       <button type="button" ref={opener} class="plain stock reset-open" aria-haspopup="dialog" onClick={() => setAsking(true)}>
         記録を消す
       </button>
