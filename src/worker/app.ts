@@ -1,3 +1,4 @@
+import { parseCardReply } from "../domain/again-reasons.ts";
 import { type CardCheckId, MAX_CHECK_MS, parseAttempts } from "../domain/card-checks.ts";
 import type { CardId } from "../domain/cards.ts";
 import { type Day, dayAt, parseDay } from "../domain/day.ts";
@@ -121,9 +122,8 @@ const ROUTES: readonly Route[] = [
   route("/api/cards/session", { GET: async ({ notebook, today }) => Response.json(await notebook.cardSession(today)) }),
   route("/api/cards/:id(\\d{1,15})/review", {
     POST: async ({ request, notebook, today, params }) => {
-      const { result } = readRecord(await readBody(request), "the body");
-      if (result !== "said" && result !== "again") throw new InvalidInput('Set result to "said" or "again"');
-      const session = await notebook.reviewCard(today, Number(params.id) as CardId, result, Date.now());
+      const reply = parseCardReply(await readBody(request));
+      const session = await notebook.reviewCard(today, Number(params.id) as CardId, reply, Date.now());
       return session ? Response.json(session) : refuse("notFound");
     },
   }),

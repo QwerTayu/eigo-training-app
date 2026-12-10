@@ -52,8 +52,11 @@ async function json<T>(response: Response, status = 200): Promise<T> {
 
 const session = async () => json<CardSession>(await send("/api/cards/session"));
 const enqueue = async (body: unknown = {}) => json<CardJob>(await send("/api/cards/generate", { method: "POST", body }), 202);
-const answer = async (cardId: number, result: string) =>
-  json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
+const answer = async (cardId: number, result: string) => reply(cardId, { result });
+const reply = async (cardId: number, body: unknown) => json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body }));
+/** 帳面に残った答え。古い順。 */
+const answers = async () =>
+  (await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" })).exec("SELECT card_id, result, reason FROM card_answers ORDER BY id");
 
 /** 仕事が status になるまで待つ。alarm は本物なので、少し待つ。 */
 async function until(id: number, done: (job: CardJob) => boolean): Promise<CardJob> {
@@ -315,6 +318,17 @@ describe("答えに合わせた難しさと文法", () => {
     expect((await enqueue()).input).toMatchObject({ level: "normal", levelChange: null });
   });
 
+  test("もう一度にわけを付けても、答えは 1 回と数える", async () => {
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, level: "normal" } }));
+    const first = await generated();
+    const reasons = [{ kind: "slow" }, { kind: "grammar", category: "tense" }, { kind: "words", missed: ["the"] }];
+    for (const [i, card] of first.queue.entries()) {
+      await reply(card.id, i < reasons.length ? { result: "again", reason: reasons[i] } : { result: "said" });
+    }
+    // もう一度は 10 回のうち 3 回で、4 割に届かない。
+    expect((await enqueue()).input).toMatchObject({ level: "normal", levelChange: null });
+  });
+
   test("単元を決めていれば、答えに関わらずその文法で作る", async () => {
     const first = await generated();
     for (const card of first.queue) await answer(card.id, "said");
@@ -339,6 +353,33 @@ describe("カードに答える", () => {
     expect(said.queue.at(-1)?.id).toBe(first.id);
   });
 
+  test("もう一度のわけは、その答えの行に残す。言えたと、わけを飛ばしたもう一度には残さない", async () => {
+    const [said, words, grammar, slow, skipped] = (await generated()).queue;
+    if (!said || !words || !grammar || !slow || !skipped) return expect.unreachable();
+    await answer(said.id, "said");
+    const missed = { kind: "words", missed: ["push back", "the"] };
+    const again = await reply(words.id, { result: "again", reason: missed });
+    expect(again.queue.at(-1)?.id).toBe(words.id);
+    await reply(grammar.id, { result: "again", reason: { kind: "grammar", category: "article" } });
+    await reply(slow.id, { result: "again", reason: { kind: "slow" } });
+    await reply(skipped.id, { result: "again", reason: null });
+    expect(await answers()).toEqual([
+      { card_id: said.id, result: "said", reason: null },
+      { card_id: words.id, result: "again", reason: JSON.stringify(missed) },
+      { card_id: grammar.id, result: "again", reason: JSON.stringify({ kind: "grammar", category: "article" }) },
+      { card_id: slow.id, result: "again", reason: JSON.stringify({ kind: "slow" }) },
+      { card_id: skipped.id, result: "again", reason: null },
+    ]);
+  });
+
+  test("今日もう言えたカードに、わけを付けたもう一度を送っても、何も残さない", async () => {
+    const [card] = (await generated()).queue;
+    if (!card) return expect.unreachable();
+    const once = await answer(card.id, "said");
+    expect(await reply(card.id, { result: "again", reason: { kind: "slow" } })).toEqual(once);
+    expect(await answers()).toEqual([{ card_id: card.id, result: "said", reason: null }]);
+  });
+
   test("今日もう言えたカードに 2 度答えても、何も変わらない", async () => {
     const [card] = (await generated()).queue;
     if (!card) return expect.unreachable();
@@ -351,10 +392,19 @@ describe("カードに答える", () => {
     const [card] = (await generated()).queue;
     expect((await send("/api/cards/999999/review", { method: "POST", body: { result: "said" } })).status).toBe(404);
     expect((await send("/api/cards/abc/review", { method: "POST", body: { result: "said" } })).status).toBe(404);
-    for (const body of [{ result: "maybe" }, {}, "said"]) {
+    const bodies = [
+      { result: "maybe" },
+      {},
+      "said",
+      { result: "said", reason: { kind: "slow" } },
+      { result: "again", reason: { kind: "grammar", category: "spelling" } },
+      { result: "again", reason: { kind: "words", missed: "push back" } },
+    ];
+    for (const body of bodies) {
       const response = await send(`/api/cards/${card?.id}/review`, { method: "POST", body });
       expect([response.status, await response.json()]).toEqual([400, expect.objectContaining({ reason: "badRequest" })]);
     }
+    expect(await answers()).toEqual([]);
   });
 
   test("カードの練習の分は、結び付けた練習に記録し、今日の画面に出る", async () => {

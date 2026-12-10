@@ -1,5 +1,6 @@
+import type { CardReply } from "../domain/again-reasons.ts";
 import type { CardAttempt, CardCheckId, CardCheckView } from "../domain/card-checks.ts";
-import type { CardId, CardSession, ReviewResult } from "../domain/cards.ts";
+import type { CardId, CardSession } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { Menu } from "../domain/menu.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
@@ -87,7 +88,7 @@ export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", 
 export const resetRecords = () => write<TodayView>("/api/records/reset", {});
 
 export const fetchCards = () => read<CardSession>("/api/cards/session");
-export const reviewCard = (cardId: CardId, result: ReviewResult) => write<CardSession>(`/api/cards/${cardId}/review`, { result });
+export const reviewCard = (cardId: CardId, reply: CardReply) => write<CardSession>(`/api/cards/${cardId}/review`, reply);
 /** `replaceUnseen` なら、まだ出していないカードを捨ててから作る。 */
 export const generateCards = (replaceUnseen = false) => write<JobOf<"generateCards">>("/api/cards/generate", { replaceUnseen });
 export const fetchJob = (jobId: JobId) => read<Job>(`/api/jobs/${jobId}`);

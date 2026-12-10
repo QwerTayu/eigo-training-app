@@ -153,7 +153,7 @@ export function Cards() {
     const ticket = ++answered.current;
     const before = load.session;
     setLoad({ kind: "ready", session: afterAnswer(before, card.id, result) });
-    reviewCard(card.id, result).then(
+    reviewCard(card.id, result === "said" ? { result } : { result, reason: null }).then(
       (session) => ticket === answered.current && setLoad({ kind: "ready", session }),
       (error: unknown) => {
         setNotice(FAILURE_TEXT[failureOf(error)]);

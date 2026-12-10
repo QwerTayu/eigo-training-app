@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import type { CardReply } from "../domain/again-reasons.ts";
 import {
   type CardAttempt,
   type CardCheck,
@@ -272,6 +273,9 @@ export class Notebook extends DurableObject<Env> {
       result TEXT NOT NULL CHECK (result IN ('said', 'again')),
       answered_at INTEGER NOT NULL
     )`);
+    // もう一度のわけ（AgainReason の JSON）は、あとから足した列。言えた答え、わけを飛ばした答え、足す前の答えでは NULL。
+    const answerColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(card_answers)").toArray().map(({ name }) => name));
+    if (!answerColumns.has("reason")) this.#sql.exec("ALTER TABLE card_answers ADD COLUMN reason TEXT");
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS jobs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       kind TEXT NOT NULL,
@@ -475,10 +479,14 @@ export class Notebook extends DurableObject<Env> {
     };
   }
 
-  /** カードに答える。ないカードには null を返す。今日出す番でないカードへの答えは、何も変えない。 */
-  reviewCard(today: Day, cardId: CardId, result: ReviewResult, now: number): CardSession | null {
+  /**
+   * カードに答える。ないカードには null を返す。今日出す番でないカードへの答えは、わけも含めて何も残さない。
+   * もう一度のわけは、その答えの行に残す。答えの行は 1 つのままなので、難しさと文法を選ぶ答えの数は変わらない。
+   */
+  reviewCard(today: Day, cardId: CardId, reply: CardReply, now: number): CardSession | null {
     const [row] = this.#sql.exec<CardRow>(`SELECT ${CARD_COLUMNS} WHERE c.id = ?`, cardId).toArray();
     if (!row) return null;
+    const { result } = reply;
     const next = review(toCardWithState(row).state, result, today, now);
     if (next) {
       this.#sql.exec(
@@ -492,7 +500,15 @@ export class Notebook extends DurableObject<Env> {
         next.reviewedAt,
         next.introducedOn,
       );
-      this.#sql.exec("INSERT INTO card_answers (card_id, day, result, answered_at) VALUES (?, ?, ?, ?)", cardId, today, result, now);
+      const reason = reply.result === "again" && reply.reason !== null ? JSON.stringify(reply.reason) : null;
+      this.#sql.exec(
+        "INSERT INTO card_answers (card_id, day, result, answered_at, reason) VALUES (?, ?, ?, ?, ?)",
+        cardId,
+        today,
+        result,
+        now,
+        reason,
+      );
     }
     return this.cardSession(today);
   }

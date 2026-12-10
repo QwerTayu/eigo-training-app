@@ -95,8 +95,8 @@ const log = async (body: unknown) => json<TodayView>(await send("/api/log", { me
 const session = async () => json<CardSession>(await send("/api/cards/session"));
 const generate = async () => json<Job>(await send("/api/cards/generate", { method: "POST", body: {} }), 202);
 const finished = (job: Job) => until<Job>(`/api/jobs/${job.id}`, ({ status }) => status === "done" || status === "failed");
-const answer = async (cardId: number, result: "said" | "again") =>
-  json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
+const answer = async (cardId: number, result: "said" | "again", reason: unknown = null) =>
+  json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: result === "said" ? { result } : { result, reason } }));
 const upload = async (audio: Uint8Array) =>
   json<RecordingView>(await send(`/api/recordings?topic=${MEASURED}`, { method: "POST", body: audio, type: "audio/wav" }), 202);
 /** 2 枚のカードを、TALK の話したところで 1 枚ずつ言って、どちらも言えたにした時刻。 */
@@ -118,7 +118,7 @@ const settled = (id: number) =>
   until<RecordingView>(`/api/recordings/${id}`, ({ job }) => job?.status === "failed" || (job?.kind === "correctRecording" && job.status === "done"));
 
 describe("POST /api/records/reset", () => {
-  test("練習の記録と教材、カードへの答え、録音と音、終わった仕事を消し、メニュー・設定・場面から作ったカードの文は残す", async () => {
+  test("練習の記録と教材、カードへの答えともう一度のわけ、録音と音、終わった仕事を消し、メニュー・設定・場面から作ったカードの文は残す", async () => {
     const settings = { ...DEFAULT_SETTINGS, level: "normal", unit: "past", terms: ["Example Kit"] };
     await json(await send("/api/settings", { method: "PUT", body: settings }));
     const menu = await json<unknown>(await send("/api/menu"));
@@ -129,7 +129,8 @@ describe("POST /api/records/reset", () => {
     const [said, again] = cards;
     if (!said || !again) return expect.unreachable();
     await answer(said.id, "said");
-    await answer(again.id, "again");
+    await answer(again.id, "again", { kind: "words", missed: ["push back"] });
+    expect(await count("SELECT COUNT(*) AS n FROM card_answers WHERE reason IS NOT NULL")).toBe(1);
     const spoken = await settled((await upload(TALK)).recording.id);
     const silent = await settled((await upload(SILENCE)).recording.id);
     expect(silent.job).toMatchObject({ kind: "transcribeRecording", status: "failed" });
