@@ -57,9 +57,14 @@ describe("parseSourceLog", () => {
     expect(parseSourceLog(undefined, null)).toBeNull();
   });
 
-  test("教材のない感想と、3 つのほかの感想は断る", () => {
+  test("5 つの感想を、それぞれ別の値で受ける", () => {
+    const source = { url: "https://example.com/a" };
+    for (const difficulty of ["fast", "hard", "right", "easy", "slow"]) expect(parseSourceLog(source, difficulty)?.difficulty).toBe(difficulty);
+  });
+
+  test("教材のない感想と、5 つのほかの感想は断る", () => {
     expect(() => parseSourceLog(undefined, "right")).toThrow(InvalidInput);
-    for (const difficulty of ["hard", "", 1, true]) {
+    for (const difficulty of ["difficult", "Hard", "", 1, true]) {
       expect(() => parseSourceLog({ url: "https://example.com/a" }, difficulty), String(difficulty)).toThrow(InvalidInput);
     }
   });

@@ -30,9 +30,12 @@ export interface SourcesView {
   readonly entries: readonly SourceEntry[];
 }
 
-/** 教材の難しさの感想。right は「ちょうど」、fast は「速すぎ」、easy は「易しい」。 */
-export type Difficulty = "right" | "fast" | "easy";
-export const DIFFICULTIES: readonly Difficulty[] = ["right", "fast", "easy"];
+/**
+ * 教材の難しさの感想。fast は「速すぎ」（話すのが速い）、hard は「難しい」（語や中身が難しい）、right は「ちょうど」、
+ * easy は「易しい」、slow は「遅すぎ」（話すのが遅い）。
+ */
+export type Difficulty = "fast" | "hard" | "right" | "easy" | "slow";
+export const DIFFICULTIES: readonly Difficulty[] = ["fast", "hard", "right", "easy", "slow"];
 
 /** 記録に付ける教材と、そのときの難しさの感想。感想は押さなければ null。教材のない記録に感想は付かない。 */
 export interface SourceLog {
@@ -94,6 +97,6 @@ export function parseSourceLog(source: unknown, difficulty: unknown): SourceLog 
     if (felt !== null) throw new InvalidInput("Send difficulty only with a source");
     return null;
   }
-  if (felt !== null && !DIFFICULTIES.includes(felt as Difficulty)) throw new InvalidInput('Set difficulty to "right", "fast" or "easy"');
+  if (felt !== null && !DIFFICULTIES.includes(felt as Difficulty)) throw new InvalidInput(`Set difficulty to one of ${DIFFICULTIES.map((d) => `"${d}"`).join(", ")}`);
   return { source: parseSource(source, "source"), difficulty: felt as Difficulty | null };
 }

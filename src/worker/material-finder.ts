@@ -59,7 +59,7 @@ export function searchRequest(input: FindMaterialsInput): SearchRequest {
     ...(levelChange === null
       ? []
       : [`The level went ${levelChange} one step from the last search, because of the learner's recent feedback.`]),
-    `Feedback on material since the last search: "just right" ${feedback.right}, "too fast" ${feedback.fast}, "too easy" ${feedback.easy}.`,
+    `Feedback on material since the last search: "speech too fast" ${feedback.fast}, "words or content too hard" ${feedback.hard}, "just right" ${feedback.right}, "too easy" ${feedback.easy}, "speech too slow" ${feedback.slow}.`,
     ...(current === null
       ? []
       : [

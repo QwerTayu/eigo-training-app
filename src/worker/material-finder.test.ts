@@ -24,7 +24,7 @@ const INPUT: FindMaterialsInput = {
   asked: false,
   level: "talk",
   levelChange: "up",
-  feedback: { right: 1, fast: 0, easy: 3 },
+  feedback: { fast: 0, hard: 2, right: 1, easy: 3, slow: 4 },
   current: { url: parseSourceUrl("https://example.com/clip", "url"), memo: "Example talk", days: 5 },
   channels: ["Example English Lab (@example-lab)"],
   interests: ["Engineers working abroad", "Avoid music videos"],
@@ -75,6 +75,8 @@ describe("searchRequest", () => {
     expect(user).toContain('level "talk"');
     expect(user).toContain("went up one step");
     expect(user).toContain('"too easy" 3');
+    expect(user).toContain('"words or content too hard" 2');
+    expect(user).toContain('"speech too slow" 4');
     expect(user).toContain("used on 5 days: Example talk (https://example.com/clip)");
     expect(JSON.parse(user.split("\n\n").at(-1) ?? "")).toEqual({
       channels: INPUT.channels,

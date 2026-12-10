@@ -100,11 +100,15 @@ describe("picksOf", () => {
       source("https://example.com/clip/1", "速い会話", 2, "2026-12-10", "fast"),
       source("https://example.com/clip/2", "ゆっくり", 5, "2026-12-08", "easy"),
       source("https://example.com/clip/3", "講演", 4, "2026-12-03", "right"),
+      source("https://example.com/clip/4", "論文の解説", 3, "2026-12-02", "hard"),
+      source("https://example.com/clip/5", "学ぶ人向け", 6, "2026-12-01", "slow"),
     ];
     expect(picksOf(sources, today).map(({ note }) => note)).toEqual([
       "今日まで 2 日使った・速すぎ",
       "12月8日まで 5 日使った・易しい",
       "12月3日まで 4 日使った・ちょうど",
+      "12月2日まで 3 日使った・難しい",
+      "12月1日まで 6 日使った・遅すぎ",
     ]);
   });
 });
@@ -143,7 +147,7 @@ describe("教材の候補", () => {
     asked: true,
     level: "talk",
     levelChange: null,
-    feedback: { right: 0, fast: 0, easy: 0 },
+    feedback: { fast: 0, hard: 0, right: 0, easy: 0, slow: 0 },
     current: null,
     channels: [],
     interests: [],

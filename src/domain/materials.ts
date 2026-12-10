@@ -88,15 +88,18 @@ export const TRIES_PER_DAY = 3;
 export const FEEDBACK_TO_MOVE = 3;
 
 /**
- * 次に探す段階。前に探してからの感想で、易しいが FEEDBACK_TO_MOVE 以上で速すぎより多ければ 1 つ上げ、
- * 速すぎが FEEDBACK_TO_MOVE 以上で易しいより多ければ 1 つ下げる。ほかは同じ段階のまま。端より先には動かさない。
+ * 次に探す段階。前に探してからの感想で、上げる票（易しい・遅すぎ）が FEEDBACK_TO_MOVE 以上で下げる票（速すぎ・難しい）より
+ * 多ければ 1 つ上げ、下げる票が FEEDBACK_TO_MOVE 以上で上げる票より多ければ 1 つ下げる。ほかは同じ段階のまま。
+ * ちょうどは票にしない。端より先には動かさない。
  */
 export function nextMaterialLevel(level: MaterialLevel, feedback: FeedbackCount): { level: MaterialLevel; change: "up" | "down" | null } {
   const at = MATERIAL_LEVELS.indexOf(level);
   const up = MATERIAL_LEVELS[at + 1];
   const down = MATERIAL_LEVELS[at - 1];
-  if (feedback.easy >= FEEDBACK_TO_MOVE && feedback.easy > feedback.fast && up) return { level: up, change: "up" };
-  if (feedback.fast >= FEEDBACK_TO_MOVE && feedback.fast > feedback.easy && down) return { level: down, change: "down" };
+  const ups = feedback.easy + feedback.slow;
+  const downs = feedback.fast + feedback.hard;
+  if (ups >= FEEDBACK_TO_MOVE && ups > downs && up) return { level: up, change: "up" };
+  if (downs >= FEEDBACK_TO_MOVE && downs > ups && down) return { level: down, change: "down" };
   return { level, change: null };
 }
 

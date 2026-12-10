@@ -146,9 +146,34 @@ describe("/api/materials", () => {
     await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/slow" }, difficulty: "right" });
     await json(await find(true), 202);
     const done = await settled();
-    expect(done.job?.input).toMatchObject({ level: "talk", levelChange: "up", feedback: { right: 1, fast: 0, easy: 3 } });
+    expect(done.job?.input).toMatchObject({ level: "talk", levelChange: "up", feedback: { fast: 0, hard: 0, right: 1, easy: 3, slow: 0 } });
     expect(done.found?.level).toBe("talk");
     expect(new Set(done.found?.candidates.map(({ level }) => level))).toEqual(new Set(["talk"]));
+  });
+
+  test("難しいは速すぎと合わせて下げる票、遅すぎは易しいと合わせて上げる票に数え、5 つの感想を別に数えて頼みに渡す", async () => {
+    await json(await find(true), 202);
+    await settled();
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec("UPDATE jobs SET input = json_set(input, '$.day', ?, '$.level', 'talk')", addDays(today(), -1));
+    const url = "https://example.com/clip";
+    for (const difficulty of ["hard", "hard", "fast", "slow"]) await log({ itemId: "shadowing", amount: 5, source: { url }, difficulty });
+    await json(await find(true), 202);
+    const done = await settled();
+    expect(done.job?.input).toMatchObject({ level: "learner", levelChange: "down", feedback: { fast: 1, hard: 2, right: 0, easy: 0, slow: 1 } });
+    const search = fake.requests.filter(({ path, body }) => path === "/v1/messages" && body.tools !== undefined).at(-1);
+    const user = JSON.stringify(search?.body.messages);
+    expect(user).toContain('\\"words or content too hard\\" 2');
+    expect(user).toContain('\\"speech too slow\\" 1');
+  });
+
+  test("難しいと遅すぎを足す前に並べた仕事は、帳面が起きたときに、その 2 つの数を 0 にして動かす", async () => {
+    await json(await find(true), 202);
+    await settled();
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec("UPDATE jobs SET input = json_remove(input, '$.feedback.hard', '$.feedback.slow')");
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+    expect((await materials()).job?.input.feedback).toEqual({ fast: 0, hard: 0, right: 0, easy: 0, slow: 0 });
   });
 
   test("今日もう探したら、押すと 409 で断り、決まりの頼みは 200 で並べない", async () => {

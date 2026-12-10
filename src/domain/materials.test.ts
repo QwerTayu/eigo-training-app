@@ -4,25 +4,38 @@ import { type CurrentSource, type FeedbackCount, nextMaterialLevel, type PastSea
 import { parseSourceUrl } from "./sources.ts";
 
 const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
-const feedback = (right: number, fast: number, easy: number): FeedbackCount => ({ right, fast, easy });
+const feedback = (counts: Partial<FeedbackCount>): FeedbackCount => ({ fast: 0, hard: 0, right: 0, easy: 0, slow: 0, ...counts });
 
 describe("nextMaterialLevel", () => {
   test("易しいが 3 回以上で速すぎより多ければ 1 つ上げ、速すぎが 3 回以上で易しいより多ければ 1 つ下げる", () => {
-    expect(nextMaterialLevel("learner", feedback(0, 0, 3))).toEqual({ level: "talk", change: "up" });
-    expect(nextMaterialLevel("talk", feedback(2, 1, 3))).toEqual({ level: "show", change: "up" });
-    expect(nextMaterialLevel("show", feedback(0, 3, 0))).toEqual({ level: "talk", change: "down" });
-    expect(nextMaterialLevel("talk", feedback(1, 4, 2))).toEqual({ level: "learner", change: "down" });
+    expect(nextMaterialLevel("learner", feedback({ easy: 3 }))).toEqual({ level: "talk", change: "up" });
+    expect(nextMaterialLevel("talk", feedback({ right: 2, fast: 1, easy: 3 }))).toEqual({ level: "show", change: "up" });
+    expect(nextMaterialLevel("show", feedback({ fast: 3 }))).toEqual({ level: "talk", change: "down" });
+    expect(nextMaterialLevel("talk", feedback({ right: 1, fast: 4, easy: 2 }))).toEqual({ level: "learner", change: "down" });
+  });
+
+  test("遅すぎは易しいと合わせて上げる票、難しいは速すぎと合わせて下げる票に数える", () => {
+    expect(nextMaterialLevel("learner", feedback({ slow: 3 }))).toEqual({ level: "talk", change: "up" });
+    expect(nextMaterialLevel("learner", feedback({ easy: 2, slow: 1 }))).toEqual({ level: "talk", change: "up" });
+    expect(nextMaterialLevel("show", feedback({ hard: 3 }))).toEqual({ level: "talk", change: "down" });
+    expect(nextMaterialLevel("show", feedback({ fast: 1, hard: 2 }))).toEqual({ level: "talk", change: "down" });
+    expect(nextMaterialLevel("talk", feedback({ easy: 3, hard: 1, fast: 1 }))).toEqual({ level: "show", change: "up" });
+    expect(nextMaterialLevel("talk", feedback({ slow: 2, hard: 2, fast: 1 }))).toEqual({ level: "learner", change: "down" });
   });
 
   test("どちらも少ないか同じ数なら、同じ段階のまま。ちょうどは段階を動かさない", () => {
-    expect(nextMaterialLevel("talk", feedback(0, 2, 2))).toEqual({ level: "talk", change: null });
-    expect(nextMaterialLevel("talk", feedback(0, 3, 3))).toEqual({ level: "talk", change: null });
-    expect(nextMaterialLevel("talk", feedback(9, 0, 0))).toEqual({ level: "talk", change: null });
+    expect(nextMaterialLevel("talk", feedback({ fast: 2, easy: 2 }))).toEqual({ level: "talk", change: null });
+    expect(nextMaterialLevel("talk", feedback({ fast: 3, easy: 3 }))).toEqual({ level: "talk", change: null });
+    expect(nextMaterialLevel("talk", feedback({ hard: 2, slow: 2 }))).toEqual({ level: "talk", change: null });
+    expect(nextMaterialLevel("talk", feedback({ fast: 1, hard: 2, easy: 1, slow: 2 }))).toEqual({ level: "talk", change: null });
+    expect(nextMaterialLevel("talk", feedback({ right: 9 }))).toEqual({ level: "talk", change: null });
   });
 
   test("いちばん上と下より先には動かさない", () => {
-    expect(nextMaterialLevel("show", feedback(0, 0, 5))).toEqual({ level: "show", change: null });
-    expect(nextMaterialLevel("learner", feedback(0, 5, 0))).toEqual({ level: "learner", change: null });
+    expect(nextMaterialLevel("show", feedback({ easy: 5 }))).toEqual({ level: "show", change: null });
+    expect(nextMaterialLevel("learner", feedback({ fast: 5 }))).toEqual({ level: "learner", change: null });
+    expect(nextMaterialLevel("show", feedback({ slow: 5 }))).toEqual({ level: "show", change: null });
+    expect(nextMaterialLevel("learner", feedback({ hard: 5 }))).toEqual({ level: "learner", change: null });
   });
 });
 

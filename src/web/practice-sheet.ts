@@ -55,7 +55,13 @@ export function memoFor(sources: readonly ItemSource[] | null, url: string): str
 const MAX_PICKS = 5;
 
 /** 難しさの感想の札。シートに、この順で並べる。 */
-export const DIFFICULTY_TEXT: Readonly<Record<Difficulty, string>> = { right: "ちょうど", fast: "速すぎ", easy: "易しい" };
+export const DIFFICULTY_TEXT: Readonly<Record<Difficulty, string>> = {
+  fast: "速すぎ",
+  hard: "難しい",
+  right: "ちょうど",
+  easy: "易しい",
+  slow: "遅すぎ",
+};
 
 /** 前に使った教材の 1 行。題はメモか短くした URL、一言は `12月9日まで 2 日使った`。感想を付けていれば `・速すぎ` を足す。 */
 export interface Pick {

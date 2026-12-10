@@ -76,7 +76,7 @@ import {
 import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
-import type { Difficulty, ItemSourcesView, SourceLog, SourceUrl, SourcesView } from "../domain/sources.ts";
+import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
@@ -367,6 +367,11 @@ export class Notebook extends DurableObject<Env> {
       "UPDATE settings SET value = json_set(value, '$.topics', json(?)) WHERE id = 1 AND json_type(value, '$.topics') IS NULL",
       JSON.stringify(DEFAULT_SETTINGS.topics),
     );
+    // 難しさの感想の「難しい」と「遅すぎ」は、あとから足した。前の形の、教材の候補を探す仕事の感想の数には 0 を入れる。
+    this.#sql.exec(
+      `UPDATE jobs SET input = json_set(input, '$.feedback.hard', 0, '$.feedback.slow', 0)
+       WHERE kind = 'findMaterials' AND json_type(input, '$.feedback.hard') IS NULL`,
+    );
   }
 
   today(today: Day): TodayView {
@@ -650,13 +655,13 @@ export class Notebook extends DurableObject<Env> {
       throw error;
     }
     const last = before.job;
-    const feedback = { right: 0, fast: 0, easy: 0 };
+    const feedback: Record<Difficulty, number> = { fast: 0, hard: 0, right: 0, easy: 0, slow: 0 };
     for (const { difficulty, n } of this.#sql.exec<{ difficulty: string; n: number }>(
       "SELECT difficulty, COUNT(*) AS n FROM logs WHERE item_id = ? AND difficulty IS NOT NULL AND created_at > ? GROUP BY difficulty",
       itemId,
       last?.createdAt ?? 0,
     )) {
-      if (difficulty === "right" || difficulty === "fast" || difficulty === "easy") feedback[difficulty] = n;
+      if (DIFFICULTIES.includes(difficulty as Difficulty)) feedback[difficulty as Difficulty] = n;
     }
     const { level, change } = nextMaterialLevel(last?.input.level ?? FIRST_LEVEL, feedback);
     const { channels, interests } = this.settings();

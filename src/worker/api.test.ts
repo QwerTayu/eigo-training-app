@@ -262,10 +262,23 @@ describe("教材", () => {
     expect(again.sources[0]?.difficulty).toBe("right");
   });
 
-  test("教材のない感想と、3 つのほかの感想は 400 で断り、記録しない", async () => {
+  test("難しいと遅すぎも受け、5 つの感想を別の値で帳面に残す", async () => {
+    const feelings = ["fast", "hard", "right", "easy", "slow"];
+    for (const [i, difficulty] of feelings.entries()) {
+      await view(await log({ itemId: "shadowing", amount: 5, source: { url: `https://example.com/clip/${i}` }, difficulty }));
+    }
+    const { sources: used } = (await (await send("/api/sources/shadowing")).json()) as ItemSourcesView;
+    expect(used.map(({ url, difficulty }) => [url, difficulty])).toEqual(
+      feelings.map((difficulty, i) => [`https://example.com/clip/${i}`, difficulty]).reverse(),
+    );
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    expect(await storage.exec("SELECT difficulty FROM logs ORDER BY id")).toEqual(feelings.map((difficulty) => ({ difficulty })));
+  });
+
+  test("教材のない感想と、5 つのほかの感想は 400 で断り、記録しない", async () => {
     for (const body of [
       { itemId: "shadowing", amount: 10, difficulty: "fast" },
-      { itemId: "shadowing", amount: 10, source: { url: "https://example.com/a" }, difficulty: "hard" },
+      { itemId: "shadowing", amount: 10, source: { url: "https://example.com/a" }, difficulty: "difficult" },
     ]) {
       const response = await log(body);
       expect([response.status, await response.json()]).toMatchObject([400, { reason: "badRequest" }]);
