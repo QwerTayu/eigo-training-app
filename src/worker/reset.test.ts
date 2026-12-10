@@ -2,7 +2,8 @@
 // 帳面は本物の SQLite の Durable Object で、仕事は本物の alarm で動く。whisper と LLM だけが testing/fake-llm.ts の偽物。
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { TestHarness } from "wrangler";
-import type { CardSession } from "../domain/cards.ts";
+import type { CardAttempt, CardCheckView } from "../domain/card-checks.ts";
+import type { Card, CardSession } from "../domain/cards.ts";
 import { addDays } from "../domain/day.ts";
 import type { Job } from "../domain/jobs.ts";
 import type { HistoryView, RecordingsView, RecordingView } from "../domain/recordings.ts";
@@ -29,7 +30,8 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   const store = await storage();
-  for (const table of ["recording_audio", "recordings", "card_answers", "card_reviews", "cards", "jobs", "settings", "logs", "menu"]) {
+  const tables = ["card_check_audio", "card_checks", "recording_audio", "recordings", "card_answers", "card_reviews", "cards", "jobs"];
+  for (const table of [...tables, "settings", "logs", "menu"]) {
     await store.exec(`DELETE FROM ${table}`);
   }
   await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
@@ -97,6 +99,20 @@ const answer = async (cardId: number, result: "said" | "again") =>
   json<CardSession>(await send(`/api/cards/${cardId}/review`, { method: "POST", body: { result } }));
 const upload = async (audio: Uint8Array) =>
   json<RecordingView>(await send(`/api/recordings?topic=${MEASURED}`, { method: "POST", body: audio, type: "audio/wav" }), 202);
+/** 2 枚のカードを、TALK の話したところで 1 枚ずつ言って、どちらも言えたにした時刻。 */
+const timeline = (first: Card, second: Card): CardAttempt[] => [
+  { cardId: first.id, shownMs: 0, flippedMs: 4600, answeredMs: 5000, result: "said" },
+  { cardId: second.id, shownMs: 5000, flippedMs: 9800, answeredMs: 9900, result: "said" },
+];
+const uploadCheck = async (cards: readonly CardAttempt[], audio: Uint8Array) =>
+  json<CardCheckView>(
+    await send(`/api/card-checks?cards=${encodeURIComponent(JSON.stringify(cards))}`, { method: "POST", body: audio, type: "audio/wav" }),
+    202,
+  );
+/** 確かめの仕事が、確かめまで済むか失敗するまで待つ。 */
+const checked = (id: number) =>
+  until<CardCheckView>(`/api/card-checks/${id}`, ({ check, job }) => check.verdicts !== null || job?.status === "failed");
+
 /** 録音の仕事が、添削まで済むか失敗するまで待つ。 */
 const settled = (id: number) =>
   until<RecordingView>(`/api/recordings/${id}`, ({ job }) => job?.status === "failed" || (job?.kind === "correctRecording" && job.status === "done"));
@@ -191,6 +207,53 @@ describe("POST /api/records/reset", () => {
     const after = await settled((await upload(TALK)).recording.id);
     expect(after.recording.id).not.toBe(before.recording.id);
     expect(after.cards).toBe(3);
+  });
+
+  test("通して録ったカードの録音と音・確かめを消す。確かめで戻したカードも、まだ出していないカードに戻る", async () => {
+    await finished(await generate());
+    const [first, second] = (await session()).queue;
+    if (!first || !second) return expect.unreachable();
+    await answer(first.id, "said");
+    await answer(second.id, "said");
+    const judged = await checked((await uploadCheck(timeline(first, second), TALK)).check.id);
+    expect(judged.job).toMatchObject({ kind: "judgeCardCheck", status: "done", result: { returned: 1 } });
+    const silent = await checked((await uploadCheck(timeline(first, second), recordingOf([[10, false]]))).check.id);
+    expect(silent.job).toMatchObject({ kind: "transcribeCardCheck", status: "failed" });
+    expect(await rows("card_check_audio")).toBeGreaterThan(0);
+    expect((await session()).check).toMatchObject({ id: silent.check.id });
+
+    await json(await reset());
+    for (const table of ["card_checks", "card_check_audio", "jobs", "card_answers", "card_reviews"]) expect(await rows(table), table).toBe(0);
+    for (const { check, job } of [judged, silent]) {
+      expect((await send(`/api/card-checks/${check.id}`)).status).toBe(404);
+      expect((await send(`/api/jobs/${job?.id}`)).status).toBe(404);
+    }
+    expect(await session()).toMatchObject({ check: null, cleared: 0, unseen: 10, cardCount: 10 });
+  });
+
+  test("確かめの仕事は、動いていても並んでいても確かめと一緒に消え、あとから何も書かず、カードも戻さない", async () => {
+    await finished(await generate());
+    const [first, second] = (await session()).queue;
+    if (!first || !second) return expect.unreachable();
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
+    const judging = await uploadCheck(timeline(first, second), TALK);
+    await until<CardCheckView>(`/api/card-checks/${judging.check.id}`, ({ job }) => job?.kind === "judgeCardCheck" && job.status === "running");
+    const waiting = await uploadCheck(timeline(first, second), TALK);
+    expect(waiting.job).toMatchObject({ kind: "transcribeCardCheck", status: "queued" });
+
+    await json(await reset());
+    // 消したあとの答えは、止めていた確かめに書き換えられない。
+    await answer(first.id, "said");
+    release();
+    expect((await finished(await generate())).status).toBe("done");
+
+    expect(await (await storage()).exec("SELECT kind FROM jobs")).toEqual([{ kind: "generateCards" }]);
+    expect(await rows("card_checks")).toBe(0);
+    // 並んでいた確かめは、文字にしに行かない。
+    expect(fake.requests.map(({ path }) => path)).toEqual(["/v1/messages", "/whisper", "/v1/messages", "/v1/messages"]);
+    expect(await (await storage()).exec("SELECT result FROM card_answers")).toEqual([{ result: "said" }]);
+    expect(await (await storage()).exec("SELECT box FROM card_reviews")).toEqual([{ box: 2 }]);
   });
 
   test("作っている文の仕事は止めず、できたカードは帳面に入る", async () => {

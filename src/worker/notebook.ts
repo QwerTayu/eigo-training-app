@@ -404,17 +404,23 @@ export class Notebook extends DurableObject<Env> {
   /**
    * 記録を全部消して、メニュー・設定・場面から作ったカードの文だけを残す。消すのは、練習の記録と付けた教材、カードへの答えと
    * 復習の状態（どのカードもまだ出していないカードに戻る）、録音と音・文字にしたもの・添削、録音の間違いから作ったカード、
-   * 終わった仕事。録音の間違いから作ったカードは、消した録音から出たもので、その録音を指すので、録音と一緒に消す。
+   * 通して録ったカードの録音と音・文字にしたもの・確かめ、終わった仕事。録音の間違いから作ったカードは、消した録音から
+   * 出たもので、その録音を指すので、録音と一緒に消す。確かめで戻したカードは、答えと復習の状態と一緒に、まだ出していないカードに戻る。
    *
-   * 録音の仕事は、並んでいても動いていても録音と一緒に消す。動いている仕事は、終わったときに #settle が仕事のないことを見て、
-   * 何も書かない。文を作る仕事は、終わっていなければ残し、作ったカードは帳面に入る。送り直しても同じ帳面になる。
+   * 録音と確かめの仕事は、並んでいても動いていても、録音・確かめと一緒に消す。動いている仕事は、終わったときに #settle が
+   * 仕事のないことを見て、何も書かず、カードも戻さない。文を作る仕事は、終わっていなければ残し、作ったカードは帳面に入る。
+   * 送り直しても同じ帳面になる。
    */
   async resetRecords(today: Day): Promise<TodayView> {
     this.ctx.storage.transactionSync(() => {
-      // 音は録音を指すので、録音より先に消す。
-      for (const table of ["logs", "card_answers", "card_reviews", "recording_audio", "recordings"]) this.#sql.exec(`DELETE FROM ${table}`);
+      // 音は録音と確かめを指すので、録音と確かめより先に消す。
+      const tables = ["logs", "card_answers", "card_reviews", "recording_audio", "recordings", "card_check_audio", "card_checks"];
+      for (const table of tables) this.#sql.exec(`DELETE FROM ${table}`);
       this.#sql.exec("DELETE FROM cards WHERE recording_id IS NOT NULL");
-      this.#sql.exec("DELETE FROM jobs WHERE status IN ('done', 'failed') OR kind IN ('transcribeRecording', 'correctRecording')");
+      this.#sql.exec(
+        `DELETE FROM jobs WHERE status IN ('done', 'failed')
+           OR kind IN ('transcribeRecording', 'correctRecording', 'transcribeCardCheck', 'judgeCardCheck')`,
+      );
     });
     await this.#wake();
     return this.today(today);
