@@ -78,7 +78,7 @@ The only secret is `ANTHROPIC_API_KEY`. `workers_dev` and `preview_urls` stay `f
 
 ## Menu format
 
-The 練習のメニュー section of the settings screen edits the menu. Through the API, the menu is an ordered JSON list. A daily item counts minutes. A weekly item counts times and needs a `max`. `optional` items are left out of the daily goal. `steps` lists what to do, up to 8 lines of 80 characters, and the item's sheet numbers them. `takesSource: true` adds a field for the material's URL and a memo to the item's sheet. Items without `steps` or `takesSource` read as having no steps and no URL field. The sample is in [src/domain/sample-menu.json](src/domain/sample-menu.json).
+The 練習のメニュー section of the settings screen edits the menu. Through the API, the menu is an ordered JSON list. A daily item counts minutes. A weekly item counts times and needs a `max`. `optional` items are left out of the daily goal. `steps` lists what to do, up to 8 lines of 80 characters, and the item's sheet numbers them. `takesSource: true` adds a field for the material's URL and a memo to the item's sheet. Items without `steps` or `takesSource` read as having no steps and no URL field. The sample is in [src/domain/sample-menu.json](src/domain/sample-menu.json). The sample goes in only when the notebook is first created. Changing the sample does not change the menu of an existing notebook, so to use the sample's steps (such as the six shadowing lines), rewrite them in the 練習のメニュー section of the settings screen.
 
 ```json
 [
@@ -87,7 +87,7 @@ The 練習のメニュー section of the settings screen edits the menu. Through
 		"label": "シャドーイング",
 		"cadence": "daily",
 		"target": { "kind": "minutes", "min": 10 },
-		"steps": ["音声を 1 回、聞くだけで流す", "文字を見ながら、少し遅れて声を重ねる"],
+		"steps": ["英文を見ずに、何回か聞く", "英文を読み、知らない語と意味を確かめる"],
 		"takesSource": true
 	},
 	{ "id": "talk", "label": "英語で人と話す", "cadence": "weekly", "target": { "kind": "times", "min": 1, "max": 2 } }
@@ -105,7 +105,7 @@ Tapping a practice on the 今日 screen does not log it. It opens a sheet with t
 - A daily item offers four amounts around its lower target, 5 minutes apart, with the target chosen. 終わった、10 分を記録 logs the chosen minutes. A weekly item logs 1 回 (one time).
 - An item linked to the cards or the recording screen puts 〇〇の画面で始める first. Its log button logs the minutes without that screen.
 - 今日の記録を 1 つ戻す removes the newest log of that item today. Press it again to remove the one before. It shows only while the item has a log today.
-- An item with `takesSource` shows a URL field, a 貼り付け (paste) button that reads the clipboard, and a memo field once the URL is written. The URL must start with `http://` or `https://`. The app does not fetch the page or its title. When you have logged the same URL before, the sheet shows the latest day. When you start the recording screen from the sheet with a URL, each recording you send from that screen carries the URL, and the minutes it logs when you leave carry the URL and the memo. The recording's result shows the URL. The 記録 screen lists the logs with a URL, newest first.
+- An item with `takesSource` shows a URL field, a 貼り付け (paste) button that reads the clipboard, and a memo field once the URL is written. The URL must start with `http://` or `https://`. The app does not fetch the page or its title. While the URL field is empty, the sheet lists up to 5 materials logged with this item, the most recently logged first, and tapping one fills in its URL and memo. Materials logged with other items are not listed. Once a URL is typed, pasted or picked, the sheet shows which day of that material today is for this item, as 「この教材は今日で 3 日目」. It counts the days with a log of this item with that URL and adds today when today has none yet, so the number stays the same before and after you log. Pasting a URL you used before fills in its memo too. Clearing the URL clears the memo. When you start the recording screen from the sheet with a URL, each recording you send from that screen carries the URL, and the minutes it logs when you leave carry the URL and the memo. The recording's result shows the URL. The 記録 screen lists the logs with a URL, newest first.
 
 ## Cards
 
@@ -210,6 +210,7 @@ Every route sits behind Access in production. Every answer is JSON.
 | `PUT` | `/api/menu` | The menu | The menu |
 | `GET` | `/api/sources` | | The newest 100 logs with a URL: the URL, the memo, the day, the item and its current label |
 | `GET` | `/api/sources?url=https%3A%2F%2Fexample.com%2Fa` | | The logs with that URL, newest first |
+| `GET` | `/api/sources/shadowing` | | Every URL logged with that item, one row each: the URL, the memo of the newest log with a memo, the number of days with a log, and the last day. The most recently logged first |
 | `GET` | `/api/cards/session` | | Today's cards: the queue, how many you said today, how many you have never answered and how many of those 作り直す would discard, the latest job, the latest check |
 | `POST` | `/api/cards/:id/review` | `{"result": "said"}` or `{"result": "again"}` | Today's cards |
 | `POST` | `/api/cards/generate` | `{}` or `{"replaceUnseen": true}` | The job, with `202` |
