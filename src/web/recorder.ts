@@ -36,6 +36,8 @@ export function closeMic(stream: MediaStream): void {
 }
 
 export interface Take {
+  /** 録り始めた時刻（performance.now()）。録った音の 0 秒は、この時刻に当たる。 */
+  readonly started: Promise<number>;
   /** 録るのを止めて、録った音を返す。 */
   stop(): Promise<Blob>;
 }
@@ -46,10 +48,17 @@ export function startTake(stream: MediaStream): Take {
   recorder.addEventListener("dataavailable", ({ data }) => {
     if (data.size > 0) chunks.push(data);
   });
+  const started = new Promise<number>((resolve, reject) => {
+    recorder.addEventListener("start", () => resolve(performance.now()), { once: true });
+    recorder.addEventListener("error", () => reject(new MicError("failed")), { once: true });
+  });
+  // 待たずに止めたときに、受け取られない失敗として出さない。
+  started.catch(() => undefined);
   // 切れ目なしで録る。iPhone の Safari は、切れ目を付けた audio/mp4 をつなぐと読めないことがある。
   recorder.start();
   const done = () => new Blob(chunks, { type: recorder.mimeType });
   return {
+    started,
     stop: () =>
       new Promise((resolve, reject) => {
         if (recorder.state === "inactive") return resolve(done());

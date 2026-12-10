@@ -1,3 +1,4 @@
+import type { CardAttempt, CardCheckId, CardCheckView } from "../domain/card-checks.ts";
 import type { CardId, CardSession, ReviewResult } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { Menu } from "../domain/menu.ts";
@@ -90,6 +91,16 @@ export const reviewCard = (cardId: CardId, result: ReviewResult) => write<CardSe
 /** `replaceUnseen` なら、まだ出していないカードを捨ててから作る。 */
 export const generateCards = (replaceUnseen = false) => write<JobOf<"generateCards">>("/api/cards/generate", { replaceUnseen });
 export const fetchJob = (jobId: JobId) => read<Job>(`/api/jobs/${jobId}`);
+/**
+ * 通して録ったカードの録音（16 kHz・モノラルの WAV）と、カードごとの時刻を送る。文字にして確かめるのは、帳面が後で行う。
+ * 前に送ったカードの答えが届いてから送る。
+ */
+export function sendCardCheck(wav: Uint8Array<ArrayBuffer>, cards: readonly CardAttempt[]) {
+  const query = new URLSearchParams({ cards: JSON.stringify(cards) });
+  return send<CardCheckView>(`/api/card-checks?${query}`, { bytes: wav, type: "audio/wav" }, false);
+}
+export const fetchCardCheck = (id: CardCheckId) => read<CardCheckView>(`/api/card-checks/${id}`);
+export const retryCardCheck = (id: CardCheckId) => write<CardCheckView>(`/api/card-checks/${id}/retry`, {});
 export const fetchSettings = () => read<Settings>("/api/settings");
 export const saveSettings = (settings: Settings) => write<Settings>("/api/settings", settings, { method: "PUT" });
 /** カードと録音の画面で練習した分を記録する。画面を閉じる間際でも届くように keepalive で送る。 */

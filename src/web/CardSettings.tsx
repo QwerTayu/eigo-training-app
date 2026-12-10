@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { MAX_CHECK_CARDS, MAX_CHECK_MS } from "../domain/card-checks.ts";
 import { GRAMMAR, grammarOf, isGrammarId } from "../domain/grammar.ts";
 import { EASIER_AT, HARDER_AT, LEVEL_INFO, LEVELS } from "../domain/level.ts";
 import { MISTAKE_WINDOW_DAYS, WEAK_MIN_MISTAKES } from "../domain/mistakes.ts";
@@ -14,6 +15,9 @@ interface Props {
   readonly busy: boolean;
   readonly judgeShown: boolean;
   readonly onJudgeShown: (shown: boolean) => void;
+  /** 通して録るか。この端末だけに覚える。 */
+  readonly recordOn: boolean;
+  readonly onRecordOn: (on: boolean) => void;
   /** まだ出していないカードを捨てて、今の設定で作り直す。 */
   readonly onReplace: () => void;
   readonly onClose: () => void;
@@ -32,8 +36,23 @@ const UNIT_HINT =
   `ただし、直近 ${MISTAKE_WINDOW_DAYS / 7} 週の録音の添削で、同じ文法の間違いが ${WEAK_MIN_MISTAKES} つ以上あれば、` +
   "いちばん多い文法を先に練習する。";
 
-/** カードの画面の中に開く、難しさ・文法の単元・答えのめやすの設定。変えたらすぐ帳面に書く。 */
-export function CardSettings({ replaceable, generating, busy, judgeShown, onJudgeShown, onReplace, onClose, onNotice }: Props) {
+const RECORD_HINT =
+  `答え方はいつもと同じ。画面を離れるか、今日のカードが終わったら送り、カードごとに、言った英語の意味が通じて文法が正しいかを LLM が確かめる。` +
+  `言えたにしたのに間違えていたカードは、もう一度に戻す。1 回に録るのは ${MAX_CHECK_MS / 60_000} 分か ${MAX_CHECK_CARDS} 枚まで。`;
+
+/** カードの画面の中に開く、難しさ・文法の単元・通して録るか・答えのめやすの設定。難しさと単元は、変えたらすぐ帳面に書く。 */
+export function CardSettings({
+  replaceable,
+  generating,
+  busy,
+  judgeShown,
+  onJudgeShown,
+  recordOn,
+  onRecordOn,
+  onReplace,
+  onClose,
+  onNotice,
+}: Props) {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -165,6 +184,15 @@ export function CardSettings({ replaceable, generating, busy, judgeShown, onJudg
           )}
         </section>
       )}
+
+      <section class="settings-group">
+        <h2>通して録音する</h2>
+        <label class="toggle">
+          <input type="checkbox" checked={recordOn} onChange={(event) => onRecordOn(event.currentTarget.checked)} />
+          <span>カードを出している間を録り、あとで確かめてもらう（この端末だけ）</span>
+        </label>
+        <p class="hint">{RECORD_HINT}</p>
+      </section>
 
       <section class="settings-group">
         <h2>答えのめやす</h2>

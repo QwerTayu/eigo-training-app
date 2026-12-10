@@ -448,6 +448,32 @@ h1 {
   font-variant-numeric: tabular-nums;
 }
 
+/* 通して録っている様子と、前回の確かめへのリンク。進みの帯の下に置く。 */
+.check-line {
+  min-height: 44px;
+  margin-top: -8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 12px;
+}
+
+.recorder-state {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.recorder-state .live {
+  width: 10px;
+  height: 10px;
+}
+
 /* 英文カード。厚紙の厚みは付けるが、押すものではないので沈まない。 */
 .flash {
   margin-top: 6px;

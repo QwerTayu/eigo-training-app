@@ -1,9 +1,11 @@
 import type { ComponentChildren, Ref } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { summaryOfCheck } from "../domain/card-checks.ts";
 import { type Card, type CardId, CARDS_PER_BATCH, type CardSession, type ReviewResult } from "../domain/cards.ts";
 import { grammarOf } from "../domain/grammar.ts";
 import { isOpen, type JobErrorReason } from "../domain/jobs.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchCards, fetchJob, generateCards, reviewCard } from "./api.ts";
+import { type CheckRecorderState, useCardCheck } from "./card-check-recorder.ts";
 import { CardSettings } from "./CardSettings.tsx";
 import { afterAnswer, batchText, type CardScreen, levelChangeText, screenOf } from "./card-screen.ts";
 import { CheckIcon } from "./icons.tsx";
@@ -35,7 +37,8 @@ export function Cards() {
   const [flipped, setFlipped] = useState<CardId | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [judgeShown, setJudgeShown] = useJudgeShown();
+  const [judgeShown, setJudgeShown] = useDeviceFlag(JUDGE_KEY, true, "hidden");
+  const [recordOn, setRecordOn] = useDeviceFlag(RECORD_KEY, false, "on");
   /** 答えた回数。残りが 1 枚で同じカードをまた出すときも、出し直したと分かるようにする。 */
   const [turn, setTurn] = useState(0);
   // 設定の画面の「カードの画面の設定で変える」は、`#cards/settings` で開く。
@@ -56,6 +59,14 @@ export function Cards() {
   const practice = useMinutesLog(load.kind === "ready" ? load.session.logTo : null, visible && card !== null, (minutes, failure) =>
     setNotice(failure ? FAILURE_TEXT[failure] : `${minutes} 分を記録した`),
   );
+  const recorder = useCardCheck({
+    on: recordOn,
+    live: visible && !settingsOpen,
+    shown: card === null ? null : { cardId: card.id, turn },
+    onSent: (view) =>
+      setLoad((current) => (current.kind === "ready" ? { kind: "ready", session: { ...current.session, check: summaryOfCheck(view) } } : current)),
+    onNotice: setNotice,
+  });
 
   const refresh = () =>
     fetchCards().then(
@@ -101,12 +112,14 @@ export function Cards() {
 
   const flip = (card: Card) => {
     practice.touch();
+    recorder.flip(card.id);
     setFlipped(card.id);
   };
 
   const answer = (card: Card, result: ReviewResult) => {
     if (load.kind !== "ready") return;
     practice.touch(true);
+    recorder.answer(card.id, result);
     focusNext.current = true;
     // 次のカードを表から出す。残りが 1 枚で「もう一度」にしたときは、同じカードを表に戻す。
     setFlipped(null);
@@ -171,6 +184,11 @@ export function Cards() {
             busy={busy}
             judgeShown={judgeShown}
             onJudgeShown={setJudgeShown}
+            recordOn={recordOn}
+            onRecordOn={(on) => {
+              setRecordOn(on);
+              setNotice(on ? "通して録る。カードを出すと録り始める" : "通して録るのをやめた");
+            }}
             onReplace={() => void replaceUnseen()}
             onClose={closeSettings}
             onNotice={setNotice}
@@ -181,6 +199,7 @@ export function Cards() {
             screen={screen}
             flipped={card !== null && flipped === card.id}
             judgeShown={judgeShown}
+            recording={recorder.state}
             busy={busy}
             refs={{ flipButton, english, settings: settingsButton }}
             onFlip={flip}
@@ -218,6 +237,8 @@ interface ScreenProps {
   readonly flipped: boolean;
   /** めくったあとに、答えのめやすを出すか。 */
   readonly judgeShown: boolean;
+  /** 通して録っている様子。 */
+  readonly recording: CheckRecorderState;
   readonly busy: boolean;
   readonly refs: {
     readonly flipButton: Ref<HTMLButtonElement>;
@@ -231,7 +252,7 @@ interface ScreenProps {
   readonly onHideJudge: () => void;
 }
 
-function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onGenerate, onSettings, onHideJudge }: ScreenProps) {
+function Screen({ screen, flipped, judgeShown, recording, busy, refs, onFlip, onAnswer, onGenerate, onSettings, onHideJudge }: ScreenProps) {
   switch (screen.kind) {
     case "card": {
       const { card, cleared, total } = screen;
@@ -259,6 +280,7 @@ function Screen({ screen, flipped, judgeShown, busy, refs, onFlip, onAnswer, onG
               設定
             </button>
           </header>
+          <RecorderLine state={recording} />
 
           <article class="flash" key={card.id}>
             <div class="flash-front graph" onClick={() => onFlip(card)}>
@@ -404,6 +426,26 @@ function CardNotes({ card: { alt, grammar, phrase, origin } }: { card: Card }) {
   );
 }
 
+const RECORDER_TEXT: Readonly<Record<Exclude<CheckRecorderState, "off">, string>> = {
+  opening: "マイクを開いている",
+  recording: "通して録っている",
+  paused: "止めた。次のカードから録る",
+  blocked: "マイクなしで続けている",
+};
+
+/** 通して録っている様子。録らない設定なら出さない。 */
+function RecorderLine({ state }: { state: CheckRecorderState }) {
+  if (state === "off") return null;
+  return (
+    <div class="check-line">
+      <p class="recorder-state">
+        {state === "recording" && <span class="live" aria-hidden="true" />}
+        {RECORDER_TEXT[state]}
+      </p>
+    </div>
+  );
+}
+
 /** 言えたか、もう一度かの決め方。答えのボタンのすぐ上に出す。 */
 function Judge({ onHide }: { onHide: () => void }) {
   return (
@@ -451,28 +493,31 @@ function Status({ title, children, settings }: StatusProps) {
   );
 }
 
+/** 答えのめやすを出すか。隠すと "hidden" を書く。 */
 const JUDGE_KEY = "cards.judge";
+/** 通して録るか。録ると "on" を書く。 */
+const RECORD_KEY = "cards.record";
 
 /**
- * 答えのめやすを出すか。この端末のブラウザにだけ覚える。覚えたものを読めなければ出し、
- * 書けなければ、開いている間だけ変える。
+ * この端末のブラウザにだけ覚える、カードの画面の入り切り。初めの値（`initial`）と違うときだけ `marker` を書く。
+ * 覚えたものを読めなければ初めの値にし、書けなければ、開いている間だけ変える。
  */
-function useJudgeShown(): [boolean, (shown: boolean) => void] {
-  const [shown, setShown] = useState(() => {
+function useDeviceFlag(key: string, initial: boolean, marker: string): [boolean, (value: boolean) => void] {
+  const [value, setValue] = useState(() => {
     try {
-      return localStorage.getItem(JUDGE_KEY) !== "hidden";
+      return localStorage.getItem(key) === marker ? !initial : initial;
     } catch {
-      return true;
+      return initial;
     }
   });
   const change = (next: boolean) => {
-    setShown(next);
+    setValue(next);
     try {
-      if (next) localStorage.removeItem(JUDGE_KEY);
-      else localStorage.setItem(JUDGE_KEY, "hidden");
+      if (next === initial) localStorage.removeItem(key);
+      else localStorage.setItem(key, marker);
     } catch {
       // プライベートブラウズなどで書けない。開いている間だけ変える。
     }
   };
-  return [shown, change];
+  return [value, change];
 }
