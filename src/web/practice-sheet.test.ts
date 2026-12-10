@@ -4,7 +4,19 @@ import { parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { type Difficulty, type ItemSource, parseSourceUrl } from "../domain/sources.ts";
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
-import { memoFor, minuteChoices, picksOf, readSourceInput, sheetNote } from "./practice-sheet.ts";
+import type { JobId, JobOf } from "../domain/jobs.ts";
+import type { Candidate, FindMaterialsInput, MaterialsView } from "../domain/materials.ts";
+import {
+  askLabel,
+  candidateNote,
+  findsNote,
+  memoFor,
+  minuteChoices,
+  nextAskNote,
+  picksOf,
+  readSourceInput,
+  sheetNote,
+} from "./practice-sheet.ts";
 
 const [shadowing, , review, talk] = parseMenu(sample);
 const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
@@ -113,5 +125,103 @@ describe("memoFor", () => {
     expect(memoFor(sources, "https://example.com/new")).toBe("");
     expect(memoFor(sources, "TED の 1 分")).toBe("");
     expect(memoFor(null, "https://example.com/clip")).toBe("");
+  });
+});
+
+describe("教材の候補", () => {
+  const today = day("2026-12-10");
+  const candidate: Candidate = {
+    url: parseSourceUrl("https://www.youtube.com/watch?v=abcdefghijk", "url"),
+    title: "Sit-down Q&A",
+    channel: "Example Talks",
+    reason: "座って話す回",
+    level: "talk",
+  };
+  const input = (on: string): FindMaterialsInput => ({
+    itemId: "shadowing",
+    day: day(on),
+    asked: true,
+    level: "talk",
+    levelChange: null,
+    feedback: { right: 0, fast: 0, easy: 0 },
+    current: null,
+    channels: [],
+    interests: [],
+    used: [],
+  });
+  const base = { id: 1 as JobId, kind: "findMaterials" as const, provider: "claude" as const, attempts: 1, createdAt: 0 };
+  const running = (on = "2026-12-10"): JobOf<"findMaterials"> => ({
+    ...base,
+    input: input(on),
+    status: "running",
+    startedAt: 1,
+    finishedAt: null,
+    result: null,
+    error: null,
+  });
+  const done = (on = "2026-12-10", candidates = [candidate], dropped = 0): JobOf<"findMaterials"> => ({
+    ...base,
+    input: input(on),
+    status: "done",
+    startedAt: 1,
+    finishedAt: 2,
+    result: { candidates, dropped, searches: 2 },
+    error: null,
+  });
+  const view = (job: JobOf<"findMaterials"> | null, found: MaterialsView["found"], canAsk = false): MaterialsView => ({
+    job,
+    found,
+    due: false,
+    canAsk,
+  });
+  const found = (on: string, candidates: Candidate[], dropped = 0, taken = 0): MaterialsView["found"] => ({
+    day: day(on),
+    level: "talk",
+    candidates,
+    dropped,
+    taken,
+  });
+
+  test("候補の添え書きは、チャンネルと段階。チャンネルがわからなければ段階だけ", () => {
+    expect(candidateNote(candidate)).toBe("Example Talks・講演");
+    expect(candidateNote({ ...candidate, channel: null, level: "show" })).toBe("トーク番組");
+  });
+
+  test("探している途中と、失敗したわけを書く", () => {
+    expect(findsNote(view(running(), null), today)).toBe("Claude が Web で候補を探している。1 分ほどかかる");
+    const failed: JobOf<"findMaterials"> = {
+      ...base,
+      input: input("2026-12-10"),
+      status: "failed",
+      startedAt: 1,
+      finishedAt: 2,
+      result: null,
+      error: { reason: "unreachable", detail: "Couldn't connect" },
+    };
+    expect(findsNote(view(failed, found("2026-12-03", [candidate])), today)).toBe(
+      "候補を探せなかった。Claude につながらなかったか、時間内に答えがなかった",
+    );
+  });
+
+  test("いつ、どの段階で探したかと、外した数を書く。候補が残らなければ、そのわけを正直に書く", () => {
+    expect(findsNote(view(done(), found("2026-12-10", [candidate])), today)).toBe("今日、講演の段階で探した。");
+    expect(findsNote(view(done("2026-12-08"), found("2026-12-08", [candidate], 1)), today)).toBe(
+      "12月8日、講演の段階で探した。リンクを確かめられなかったか、もう使った教材だった 1 本は外した。",
+    );
+    expect(findsNote(view(done(), found("2026-12-10", [], 3)), today)).toBe(
+      "今日、講演の段階で探したが、挙げた 3 本は、どれもリンクを確かめられなかったか、もう使った教材だった",
+    );
+    expect(findsNote(view(done(), found("2026-12-10", [], 0, 2)), today)).toBe("今日、講演の段階で探した。候補は、どれも記録に付けた");
+    expect(findsNote(view(done(), found("2026-12-10", [])), today)).toBe("今日、講演の段階で探したが、合う教材は見つからなかった");
+    expect(findsNote(view(null, null, true), today)).toBeNull();
+  });
+
+  test("押して探せるときだけボタンを出し、今日もう探したら次は明日と書く", () => {
+    expect(askLabel(view(null, null, true))).toBe("教材の候補を探す");
+    expect(askLabel(view(done("2026-12-02"), found("2026-12-02", [candidate]), true))).toBe("ほかの候補を探す");
+    expect(askLabel(view(done(), found("2026-12-10", [candidate])))).toBeNull();
+    expect(nextAskNote(view(done(), found("2026-12-10", [candidate])), today)).toBe("押して探せるのは 1 日 1 回。次は明日");
+    expect(nextAskNote(view(running(), null), today)).toBeNull();
+    expect(nextAskNote(view(done("2026-12-02"), found("2026-12-02", [candidate]), true), today)).toBeNull();
   });
 });

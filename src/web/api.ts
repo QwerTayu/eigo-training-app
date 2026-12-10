@@ -2,6 +2,7 @@ import type { CardReply } from "../domain/again-reasons.ts";
 import type { CardAttempt, CardCheckId, CardCheckView } from "../domain/card-checks.ts";
 import type { CardId, CardSession } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
+import type { MaterialsView } from "../domain/materials.ts";
 import type { Menu } from "../domain/menu.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { Settings } from "../domain/settings.ts";
@@ -10,20 +11,21 @@ import type { TodayView } from "../domain/today.ts";
 
 /**
  * うまくいかなかったわけ。`signIn` は Access のログインが切れたもの。`misconfigured` は LLM の設定が足りないもの。
- * `unknownTopic` は、録っている間に設定からお題が外れたもの。
+ * `unknownTopic` は、録っている間に設定からお題が外れたもの。`searchedToday` は、教材の候補を今日はもう探したもの。
  */
-export type Failure = "signIn" | "notUndoable" | "misconfigured" | "unknownTopic" | "offline" | "failed";
+export type Failure = "signIn" | "notUndoable" | "misconfigured" | "unknownTopic" | "searchedToday" | "offline" | "failed";
 
 export const FAILURE_TEXT: Readonly<Record<Failure, string>> = {
   signIn: "ログインが切れた。読み込み直すと、ログインの画面に進む",
   notUndoable: "あとの記録があるので、取り消せなかった",
   misconfigured: "LLM の設定が足りない。Worker の vars と secret を確かめる",
   unknownTopic: "このお題は、もう設定にない",
+  searchedToday: "今日はもう探した。明日また探せる",
   offline: "つながらなかった。電波のあるところで、もう一度",
   failed: "うまくいかなかった。もう一度",
 };
 
-const KNOWN_REASONS: ReadonlySet<unknown> = new Set<Failure>(["signIn", "notUndoable", "misconfigured", "unknownTopic"]);
+const KNOWN_REASONS: ReadonlySet<unknown> = new Set<Failure>(["signIn", "notUndoable", "misconfigured", "unknownTopic", "searchedToday"]);
 
 export class ApiError extends Error {
   override readonly name = "ApiError";
@@ -127,6 +129,11 @@ export const fetchMenu = () => read<Menu>("/api/menu");
 export const fetchSources = () => read<SourcesView>("/api/sources");
 /** その練習に付けた教材を、URL ごとにまとめたもの。最後に付けたのが新しい順。 */
 export const fetchItemSources = (itemId: string) => read<ItemSourcesView>(`/api/sources/${encodeURIComponent(itemId)}`);
+/** その練習の教材の候補と、探すときか、押して探せるか。 */
+export const fetchMaterials = (itemId: string) => read<MaterialsView>(`/api/materials/${encodeURIComponent(itemId)}`);
+/** 教材の候補を探すよう頼む。`asked` は押して頼んだか。そうでなければ、探すときだけ探す。 */
+export const findMaterials = (itemId: string, asked: boolean) =>
+  write<MaterialsView>(`/api/materials/${encodeURIComponent(itemId)}/find`, { asked });
 /** メニューを丸ごと入れ替える。前の記録は消えない。 */
 export const saveMenu = (menu: Menu) => write<Menu>("/api/menu", menu, { method: "PUT" });
 

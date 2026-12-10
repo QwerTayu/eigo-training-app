@@ -1,20 +1,29 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Day } from "../domain/day.ts";
+import type { Candidate, MaterialsView } from "../domain/materials.ts";
 import { DIFFICULTIES, type Difficulty, dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
-import { FAILURE_TEXT, type Failure, fetchItemSources, logPractice, undoEntry } from "./api.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchItemSources, fetchMaterials, findMaterials, logPractice, undoEntry } from "./api.ts";
 import { handOffSource } from "./handoff.ts";
 import {
   ACTIVITY,
+  askLabel,
+  candidateNote,
   DIFFICULTY_TEXT,
+  findsNote,
+  isSearching,
   memoFor,
   minuteChoices,
+  nextAskNote,
   type Progress,
   picksOf,
   readSourceInput,
   sheetNote,
   unitOf,
 } from "./practice-sheet.ts";
+
+/** 教材の候補を探している間に、様子を見に行く間。 */
+const POLL_MS = 3000;
 
 interface Props {
   readonly progress: Progress;
@@ -51,6 +60,12 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   /** この練習に付けた教材。読めるまでと、読めなかったときは null。 */
   const [sources, setSources] = useState<readonly ItemSource[] | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  /** この練習の教材の候補。読めるまでと、読めなかったときは null。 */
+  const [materials, setMaterials] = useState<MaterialsView | null>(null);
+  /** 探すよう頼めなかったわけ。 */
+  const [findProblem, setFindProblem] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const searching = materials !== null && isSearching(materials);
 
   const input = readSourceInput(url, memo);
   const typedUrl = input.kind === "ready" ? input.source.url : null;
@@ -79,6 +94,49 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
       current = false;
     };
   }, [item.id, item.takesSource, lastEntryId]);
+
+  // 教材の候補を読み、決まりで探すときなら、探すよう頼む（週に 1 回か、今の教材を 5 日使ったとき。1 日に 1 回まで）。
+  useEffect(() => {
+    if (!item.takesSource) return;
+    let current = true;
+    fetchMaterials(item.id)
+      .then(async (view) => {
+        if (!current) return;
+        setMaterials(view);
+        if (view.due) {
+          const started = await findMaterials(item.id, false);
+          if (current) setMaterials(started);
+        }
+      })
+      .catch((error: unknown) => current && setFindProblem(`候補を読めなかった。${FAILURE_TEXT[failureOf(error)]}`));
+    return () => {
+      current = false;
+    };
+  }, [item.id, item.takesSource]);
+
+  // 探している間は、シートを開いている間だけ、少しずつ様子を見に行く。
+  useEffect(() => {
+    if (!searching) return;
+    let current = true;
+    const timer = setTimeout(() => fetchMaterials(item.id).then((view) => current && setMaterials(view), () => undefined), POLL_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [materials]);
+
+  const ask = async () => {
+    if (asking) return;
+    setAsking(true);
+    setFindProblem(null);
+    try {
+      setMaterials(await findMaterials(item.id, true));
+    } catch (error) {
+      setFindProblem(`探せなかった。${FAILURE_TEXT[failureOf(error)]}`);
+    } finally {
+      setAsking(false);
+    }
+  };
 
   /** URL の形が違えば、その欄へ移って止める。 */
   const sourceOrStop = () => {
@@ -124,6 +182,15 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   /** 前に使った教材を入れる。押した行は消えるので、何日目かの一言へフォーカスを移す。 */
   const pick = (source: ItemSource) => {
     fill(source.url);
+    requestAnimationFrame(() => dayLine.current?.focus());
+  };
+
+  /** 教材の候補を入れる。メモは候補の題にする。押した欄は消えるので、何日目かの一言へフォーカスを移す。 */
+  const pickCandidate = ({ url: link, title }: Candidate) => {
+    setUrl(link);
+    setMemo(title.slice(0, MAX_MEMO));
+    setDifficulty(null);
+    setStatus(null);
     requestAnimationFrame(() => dayLine.current?.focus());
   };
 
@@ -269,6 +336,35 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                     </li>
                   ))}
                 </ul>
+              </section>
+            )}
+            {url.trim() === "" && (materials !== null || findProblem !== null) && (
+              <section class="picks finds" aria-labelledby="sheet-finds-title" aria-busy={searching}>
+                <h3 id="sheet-finds-title" class="field-label">
+                  教材の候補
+                </h3>
+                {materials?.found && materials.found.candidates.length > 0 && (
+                  <ul>
+                    {materials.found.candidates.map((candidate) => (
+                      <li key={candidate.url}>
+                        <button type="button" onClick={() => pickCandidate(candidate)}>
+                          <span class="recent-title find-title">{candidate.title}</span>
+                          <span class="recent-note">{candidateNote(candidate)}</span>
+                          {candidate.reason !== "" && <span class="find-reason">{candidate.reason}</span>}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <p class="finds-note" role="status">
+                  {findProblem ?? (materials && findsNote(materials, today))}
+                </p>
+                {materials && askLabel(materials) !== null && (
+                  <button type="button" class="text-button finds-ask" aria-disabled={asking} onClick={() => void ask()}>
+                    {askLabel(materials)}
+                  </button>
+                )}
+                {materials && nextAskNote(materials, today) !== null && <p class="finds-note">{nextAskNote(materials, today)}</p>}
               </section>
             )}
           </div>

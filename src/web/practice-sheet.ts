@@ -1,5 +1,7 @@
 // 今日の画面の、練習のシートに出す文と選び。画面の部品は PracticeSheet.tsx にある。
 import type { Day } from "../domain/day.ts";
+import type { JobErrorReason } from "../domain/jobs.ts";
+import type { Candidate, MaterialLevel, MaterialsView } from "../domain/materials.ts";
 import { type Activity, MAX_AMOUNT, type MinutesTarget, type PracticeItem } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
 import { type Difficulty, type ItemSource, parseSource, type Source } from "../domain/sources.ts";
@@ -69,4 +71,54 @@ export function picksOf(sources: readonly ItemSource[], today: Day): Pick[] {
     title: source.memo ?? shortUrl(source.url),
     note: `${source.lastDay === today ? "今日" : shortDate(source.lastDay)}まで ${source.days} 日使った${source.difficulty === null ? "" : `・${DIFFICULTY_TEXT[source.difficulty]}`}`,
   }));
+}
+
+/** 教材の段階の名前。 */
+export const MATERIAL_LEVEL_TEXT: Readonly<Record<MaterialLevel, string>> = { learner: "学ぶ人向け", talk: "講演", show: "トーク番組" };
+
+const FIND_ERROR_TEXT: Readonly<Record<JobErrorReason, string>> = {
+  misconfigured: "Claude の設定が足りなかった。Worker の vars と secret を確かめる",
+  unreachable: "Claude につながらなかったか、時間内に答えがなかった",
+  providerError: "Claude がエラーを返した",
+  refused: "Claude が探すのを断った",
+  badOutput: "Claude の答えの形が違った",
+  duplicates: "前と同じ答えだった",
+  noSpeech: "答えがなかった",
+  timedOut: "途中で止まり、やり直しても終わらなかった",
+};
+
+/** 候補の 1 行の添え書き。`Example Talks・講演`。チャンネルがわからなければ段階だけ。 */
+export function candidateNote({ channel, level }: Candidate): string {
+  return channel === null ? MATERIAL_LEVEL_TEXT[level] : `${channel}・${MATERIAL_LEVEL_TEXT[level]}`;
+}
+
+/** 探している途中か。 */
+export const isSearching = (view: MaterialsView) => view.job?.status === "queued" || view.job?.status === "running";
+
+/**
+ * 教材の候補の欄の下の一言。探している途中、失敗、いつどの段階で探したか、候補が残らなかったわけ。
+ * 探したことがなく、探してもいなければ null。
+ */
+export function findsNote(view: MaterialsView, today: Day): string | null {
+  const { job, found } = view;
+  if (isSearching(view)) return "Claude が Web で候補を探している。1 分ほどかかる";
+  if (job?.status === "failed") return `候補を探せなかった。${FIND_ERROR_TEXT[job.error.reason]}`;
+  if (found === null) return null;
+  const when = `${found.day === today ? "今日" : shortDate(found.day)}、${MATERIAL_LEVEL_TEXT[found.level]}の段階で探した`;
+  const left = found.dropped === 0 ? "" : `リンクを確かめられなかったか、もう使った教材だった ${found.dropped} 本は外した。`;
+  if (found.candidates.length > 0) return `${when}。${left}`;
+  if (found.taken > 0) return `${when}。候補は、どれも記録に付けた`;
+  if (found.dropped > 0) return `${when}が、挙げた ${found.dropped} 本は、どれもリンクを確かめられなかったか、もう使った教材だった`;
+  return `${when}が、合う教材は見つからなかった`;
+}
+
+/** 今日もう探して、押しても探せないときの一言。 */
+export function nextAskNote(view: MaterialsView, today: Day): string | null {
+  return !view.canAsk && !isSearching(view) && view.job?.input.day === today ? "押して探せるのは 1 日 1 回。次は明日" : null;
+}
+
+/** 押して探すボタンの文字。探せないときは null で、ボタンを出さない。 */
+export function askLabel(view: MaterialsView): string | null {
+  if (!view.canAsk) return null;
+  return view.found === null ? "教材の候補を探す" : "ほかの候補を探す";
 }
