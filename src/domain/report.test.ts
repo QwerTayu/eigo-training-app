@@ -56,7 +56,7 @@ const used = (source: string, memo: string | null, days: number, lastDay = TODAY
 const noCards = { answered: 0, said: 0 };
 
 describe("reportOf", () => {
-  test("練習した日は、分数・目標・続いた日数、カード、測る録音、教材を 1 行ずつ出す", () => {
+  test("練習した日は、分数・目標・続いた日数、カード、測る録音の回数、教材を付けた練習の回数を 1 行ずつ出す。名前は行に出さない", () => {
     const entries = [minutes(TODAY, "shadowing", 10), minutes(TODAY, "ja-to-en", 15)];
     const report = reportOf({
       today: TODAY,
@@ -64,13 +64,14 @@ describe("reportOf", () => {
       cards: { answered: 20, said: 18 },
       measured: [measured(1, numbers(80), 3), measured(2, numbers(92), 2), measured(3, null)],
       sourced: [{ itemId: "shadowing", url: url("https://example.com/clip"), used: [used("https://example.com/clip", "TED の 1 分", 3)] }],
+      sessions: new Map([["shadowing", 1], ["ja-to-en", 2]]),
     });
     expect(report.day).toBe(TODAY);
     expect(report.lines).toEqual([
       "英語の練習は25分（目標20分、3日つづいた）",
       "瞬間英作文は18枚言えた",
-      "測る録音は92語/分（住んでいる町を紹介する、ほか1回）",
-      "シャドーイングは『TED の 1 分』（3日目）",
+      "測る録音は2回（いちばん速くて92語/分）",
+      "シャドーイングは1回",
     ]);
     expect(report.numbers).toEqual({
       minutes: 25,
@@ -91,19 +92,20 @@ describe("reportOf", () => {
       sources: [{ itemId: "shadowing", item: "シャドーイング", url: "https://example.com/clip", memo: "TED の 1 分", dayCount: 3 }],
     });
     expect(JSON.stringify(report)).not.toContain("SECRET");
+    for (const line of report.lines) expect(line).not.toMatch(/住んでいる町|TED|example\.com/);
   });
 
   test("今日まだ記録がなければ「まだ」で、昨日まで続いた日数を添える。続いていなければ添えない", () => {
     const yesterday = addDays(TODAY, -1);
-    const streaking = reportOf({ today: TODAY, view: viewOf(TODAY, [], [addDays(TODAY, -2), yesterday]), cards: noCards, measured: [], sourced: [] });
+    const streaking = reportOf({ today: TODAY, view: viewOf(TODAY, [], [addDays(TODAY, -2), yesterday]), cards: noCards, measured: [], sourced: [], sessions: new Map() });
     expect(streaking.lines).toEqual(["英語の練習はまだ（昨日まで2日つづいた）"]);
     expect(streaking.numbers).toMatchObject({ minutes: 0, streak: 2 });
-    expect(reportOf({ today: TODAY, view: viewOf(TODAY, []), cards: noCards, measured: [], sourced: [] }).lines).toEqual(["英語の練習はまだ"]);
+    expect(reportOf({ today: TODAY, view: viewOf(TODAY, []), cards: noCards, measured: [], sourced: [], sessions: new Map() }).lines).toEqual(["英語の練習はまだ"]);
   });
 
   test("終わった日に記録がなければ「お休み」", () => {
     const past = addDays(TODAY, -1);
-    const report = reportOf({ today: TODAY, view: viewOf(past, [], [addDays(TODAY, -3), addDays(TODAY, -2)]), cards: noCards, measured: [], sourced: [] });
+    const report = reportOf({ today: TODAY, view: viewOf(past, [], [addDays(TODAY, -3), addDays(TODAY, -2)]), cards: noCards, measured: [], sourced: [], sessions: new Map() });
     expect(report.day).toBe(past);
     expect(report.lines).toEqual(["英語の練習はお休み"]);
   });
@@ -115,12 +117,13 @@ describe("reportOf", () => {
       cards: { answered: 4, said: 0 },
       measured: [measured(1, null)],
       sourced: [],
+      sessions: new Map(),
     });
     expect(report.lines).toEqual(["英語の練習は5分（目標20分、1日つづいた）", "瞬間英作文は0枚言えた"]);
     expect(report.numbers.measured).toEqual([]);
   });
 
-  test("メモのない教材はホスト名で出し、教材の行は新しい 2 つまで。数には全部入る", () => {
+  test("教材を付けた練習の行は新しい 2 つまでで、名前のない練習は「練習」。教材の名前と URL は数にだけ入る", () => {
     const sourced = [
       { itemId: "shadowing", url: url("https://www.example.com/clip"), used: [used("https://www.example.com/clip", null, 1)] },
       {
@@ -130,8 +133,8 @@ describe("reportOf", () => {
       },
       { itemId: "talk", url: url("https://example.net/"), used: [used("https://example.net/", "会話", 1)] },
     ];
-    const report = reportOf({ today: TODAY, view: viewOf(TODAY, [minutes(TODAY, "shadowing", 10)]), cards: noCards, measured: [], sourced });
-    expect(report.lines.slice(1)).toEqual(["シャドーイングは example.com の教材（1日目）", "練習は『とても長い題の記事でニュー…』（2日目）"]);
+    const report = reportOf({ today: TODAY, view: viewOf(TODAY, [minutes(TODAY, "shadowing", 10)]), cards: noCards, measured: [], sourced, sessions: new Map([["shadowing", 2]]) });
+    expect(report.lines.slice(1)).toEqual(["シャドーイングは2回", "練習は1回"]);
     expect(report.numbers.sources.map(({ item, memo, dayCount }) => [item, memo, dayCount])).toEqual([
       ["シャドーイング", null, 1],
       [null, "とても長い題の記事でニュースの英語を読む", 2],

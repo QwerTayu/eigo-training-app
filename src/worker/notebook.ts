@@ -741,6 +741,12 @@ export class Notebook extends DurableObject<Env> {
         url: source_url as SourceUrl,
         used: this.itemSources(item_id, day).sources,
       })),
+      sessions: new Map(
+        this.#sql
+          .exec<{ item_id: string; n: number }>("SELECT item_id, COUNT(*) AS n FROM logs WHERE day = ? GROUP BY item_id", day)
+          .toArray()
+          .map(({ item_id, n }) => [item_id, n]),
+      ),
     });
   }
 

@@ -3,9 +3,6 @@ import { mistakesOf, type Recording } from "./recordings.ts";
 import { dayWith, type ItemSource, type SourceUrl } from "./sources.ts";
 import type { TodayView } from "./today.ts";
 
-/** ブラウザにも Worker にもある WHATWG の URL。domain は ES の型だけで確かめるので、使うところだけを書く。 */
-declare const URL: new (input: string) => { readonly hostname: string };
-
 /**
  * 日報に載せる、1 日の英語の練習。外の日報の仕組みが読む。
  * `lines` は、日報のカードにそのまま 1 行ずつ載せる日本語。`numbers` は、行の元の数。文字にしたものと添削の文は入れない。
@@ -58,13 +55,14 @@ export interface ReportSource {
   readonly dayCount: number;
 }
 
-/** 教材の行は、この数まで。 */
+/** 教材を付けた練習の行は、この数まで。 */
 export const REPORT_SOURCE_LINES = 2;
 
 /**
  * `view` は、報告する日を今日として出した今日の画面。`today` は本当の今日で、記録のない日を「まだ」か「お休み」かに分ける。
  * `measured` はその日の測る録音（文字にできていないものが混ざっていてよい）、`sourced` はその日に付けた教材で、新しい順。
- * `used` は、その練習に付けた教材の、その日までのまとめ。
+ * `used` は、その練習に付けた教材の、その日までのまとめ。`sessions` は、練習ごとのその日の記録の数。
+ * 行には、お題と教材の名前を出さない（日報はほかの人も見る）。名前と URL は `numbers` にだけ入れる。
  */
 export function reportOf(input: {
   readonly today: Day;
@@ -72,6 +70,7 @@ export function reportOf(input: {
   readonly cards: { readonly answered: number; readonly said: number };
   readonly measured: readonly Recording[];
   readonly sourced: readonly { readonly itemId: string; readonly url: SourceUrl; readonly used: readonly ItemSource[] }[];
+  readonly sessions: ReadonlyMap<string, number>;
 }): Report {
   const { view, cards } = input;
   const labels = new Map([...view.daily, ...view.weekly].map(({ item }) => [item.id, item.label]));
@@ -91,7 +90,9 @@ export function reportOf(input: {
     practiceLine(view, input.today),
     ...(cards.answered > 0 ? [`瞬間英作文は${cards.said}枚言えた`] : []),
     ...measuredLine(measured),
-    ...sources.slice(0, REPORT_SOURCE_LINES).map(sourceLine),
+    ...[...new Set(sources.map(({ itemId }) => itemId))]
+      .slice(0, REPORT_SOURCE_LINES)
+      .map((itemId) => `${clip(labels.get(itemId) ?? "練習", 10)}は${input.sessions.get(itemId) ?? 1}回`),
   ];
   return {
     day: view.today,
@@ -117,18 +118,11 @@ function practiceLine({ today: day, minutes, goal, streak }: TodayView, today: D
   return streak > 0 ? `英語の練習はまだ（昨日まで${streak}日つづいた）` : "英語の練習はまだ";
 }
 
-/** 測る録音は 1 行にまとめ、いちばん新しい回の速さを出す。 */
+/** 測る録音は 1 行にまとめ、回数と、いちばん速い回の速さを出す。お題の名前は出さない。 */
 function measuredLine(measured: readonly ReportMeasured[]): string[] {
-  const last = measured.at(-1);
-  if (!last) return [];
-  const others = measured.length > 1 ? `、ほか${measured.length - 1}回` : "";
-  return [`測る録音は${last.wordsPerMinute}語/分（${clip(last.topic, 14)}${others}）`];
-}
-
-/** メモがあればメモを題にし、なければ教材のホスト名を出す。 */
-function sourceLine({ item, url, memo, dayCount }: ReportSource): string {
-  const title = memo === null ? ` ${clip(new URL(url).hostname.replace(/^www\./, ""), 20)} の教材` : `『${clip(memo, 14)}』`;
-  return `${clip(item ?? "練習", 10)}は${title}（${dayCount}日目）`;
+  if (measured.length === 0) return [];
+  const fastest = Math.max(...measured.map(({ wordsPerMinute }) => wordsPerMinute));
+  return [measured.length === 1 ? `測る録音は1回（${fastest}語/分）` : `測る録音は${measured.length}回（いちばん速くて${fastest}語/分）`];
 }
 
 /** 日報の 1 行に収まるように、長い名前を `max` 文字で切る。 */

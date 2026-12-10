@@ -105,8 +105,8 @@ describe("GET /api/report", () => {
     expect(body.lines).toEqual([
       "英語の練習は25分（目標20分、3日つづいた）",
       "瞬間英作文は2枚言えた",
-      "測る録音は92語/分（住んでいる町を紹介する）",
-      "シャドーイングは『TED の 1 分』（3日目）",
+      "測る録音は1回（92語/分）",
+      "シャドーイングは1回",
     ]);
     expect(body.numbers).toMatchObject({
       minutes: 25,
@@ -135,11 +135,11 @@ describe("GET /api/report", () => {
     const twoDaysAgo = addDays(today(), -2);
     const past = await report(`?day=${twoDaysAgo}`);
     expect(past.day).toBe(twoDaysAgo);
-    expect(past.lines).toEqual(["英語の練習は10分（目標20分、1日つづいた）", "シャドーイングは example.com の教材（1日目）"]);
+    expect(past.lines).toEqual(["英語の練習は10分（目標20分、1日つづいた）", "シャドーイングは1回"]);
     expect(past.numbers).toMatchObject({ cardsAnswered: 0, measured: [], sources: [{ memo: null, dayCount: 1 }] });
 
     const yesterday = await report(`?day=${addDays(today(), -1)}`);
-    expect(yesterday.lines).toEqual(["英語の練習は10分（目標20分、2日つづいた）", "瞬間英作文は1枚言えた", "シャドーイングは『TED の 1 分』（2日目）"]);
+    expect(yesterday.lines).toEqual(["英語の練習は10分（目標20分、2日つづいた）", "瞬間英作文は1枚言えた", "シャドーイングは1回"]);
     expect((await report(`?day=${addDays(today(), -5)}`)).lines).toEqual(["英語の練習はお休み"]);
   });
 

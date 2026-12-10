@@ -231,8 +231,8 @@ An example answer:
   "lines": [
     "英語の練習は25分（目標20分、4日つづいた）",
     "瞬間英作文は2枚言えた",
-    "測る録音は115語/分（住んでいる町を紹介する）",
-    "シャドーイングは『TED の 1 分』（3日目）"
+    "測る録音は1回（115語/分）",
+    "シャドーイングは1回"
   ],
   "numbers": {
     "minutes": 25,
@@ -258,8 +258,8 @@ An example answer:
 
 - The first line is always there. It gives the day's minutes, the daily goal and the streak. On a day with no logs, it reads 英語の練習はまだ (not yet) for today, or 英語の練習はまだ（昨日まで3日つづいた） when the streak up to yesterday is 3. For a past day, it reads 英語の練習はお休み (a day off).
 - If you answered cards that day, the next line gives how many you said. It counts the same way as 今日言えた on the cards screen: a card counts when its last answer that day is 言えた. A card that a session check sent back does not count until you say it again that day.
-- If a measured recording from that day has a transcript, the next line gives the words per minute of the newest one and its topic. With two or more, it adds how many others there were, as in 測る録音は115語/分（住んでいる町を紹介する、ほか1回）.
-- If logs that day have materials attached, up to two lines follow, the most recently attached first. Each shows the memo as the title, or the URL's host name when there is no memo, and which day this is for that material in that item, counting up to that day.
+- If measured recordings from that day have transcripts, the next line gives how many there were and the fastest words per minute, as in 測る録音は1回（115語/分） or 測る録音は3回（いちばん速くて115語/分）. Topic names are not shown.
+- If logs that day have materials attached, up to two lines follow, one per practice item, the most recently attached first, giving how many times that item was logged that day, as in シャドーイングは1回. Material names and URLs stay out of the lines (other people read the report) and are only in `numbers.sources`.
 
 Long topics, memos and item labels are cut with 「…」. `numbers.streak` is the streak the 今日 screen shows on that day, so a day without logs gives the streak up to the day before. `mistakes` is `null` until the recording is corrected. In `sources`, `item` is `null` for an item no longer in the menu.
 
