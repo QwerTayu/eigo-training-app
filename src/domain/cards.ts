@@ -1,3 +1,4 @@
+import type { CardCheckSummary } from "./card-checks.ts";
 import { addDays, type Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
 import type { JobOf } from "./jobs.ts";
@@ -224,6 +225,8 @@ export interface CardSession extends CardQueue {
   readonly job: JobOf<"generateCards"> | null;
   /** カードの画面で練習した分を記録する、メニューの練習の id。結び付いた練習がなければ null。 */
   readonly logTo: string | null;
+  /** いちばん新しい、通して録ったカードの確かめ。 */
+  readonly check: CardCheckSummary | null;
 }
 
 function compare(a: string, b: string): number {

@@ -1,5 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 import {
+  type CardAttempt,
+  type CardCheck,
+  type CardCheckId,
+  type CardCheckSummary,
+  type CardCheckView,
+  type CardVerdict,
+  type CheckedCard,
+  heardPerCard,
+  type Judgment,
+  overturns,
+  summaryOfCheck,
+} from "../domain/card-checks.ts";
+import {
   type Box,
   type Card,
   type CardAnswer,
@@ -47,6 +60,7 @@ import {
   type RecordingView,
   type SpeechNumbers,
   summaryOf,
+  type TimedWord,
 } from "../domain/recordings.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
@@ -54,6 +68,7 @@ import type { Source, SourceUrl, SourcesView } from "../domain/sources.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
+import { type JudgeItem, judgeRequest, parseJudgments } from "./card-judge.ts";
 import { cardRequest, parseCardDrafts } from "./card-writer.ts";
 import { correctionRequest, parseFeedback } from "./coach.ts";
 import { ConfigError } from "./config.ts";
@@ -69,6 +84,9 @@ export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigu
 
 /** 録音を置いたときの答え。設定にないお題なら断る。 */
 export type RecordingOutcome = { readonly view: RecordingView } | { readonly refused: "unknownTopic" };
+
+/** 通して録ったカードの録音を置いたときの答え。帳面にあるカードが 1 枚もなければ断る。 */
+export type CardCheckOutcome = { readonly view: CardCheckView } | { readonly refused: "unknownCard" };
 
 type LogRow = { id: number; day: string; item_id: string; unit: string; amount: number };
 
@@ -107,6 +125,17 @@ type RecordingRow = {
   transcript: string | null;
   numbers: string | null;
   feedback: string | null;
+  job_id: number | null;
+};
+
+type CardCheckRow = {
+  id: number;
+  day: string;
+  created_at: number;
+  duration_ms: number;
+  cards: string;
+  words: string | null;
+  verdicts: string | null;
   job_id: number | null;
 };
 
@@ -161,6 +190,20 @@ const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, dur
 const RECENT_RECORDINGS = 5;
 /** 音を帳面に置くときの 1 行の大きさ。SQLite の 1 行の上限（2 MB）より小さくする。 */
 const AUDIO_PIECE_BYTES = 1024 * 1024;
+
+const CARD_CHECK_COLUMNS = "id, day, created_at, duration_ms, cards, words, verdicts, job_id";
+/**
+ * 確かめで、もう一度に戻すカードの「言えた」を探す幅。録音を置いた時刻から、録音の長さとこれだけを引いた時刻まで。
+ * 止めてから送り終えるまでの時間を見込む。言えたにしたカードは、その日のうちにまた出ないので、ほかの回の答えは入らない。
+ */
+const CHECK_ANSWER_SLACK_MS = 10 * 60_000;
+
+/** 文字にするまでの音を置く表。録音と、通して録ったカードの録音で、同じ形にする。 */
+const AUDIO_TABLES = {
+  recording: { table: "recording_audio", owner: "recording_id" },
+  check: { table: "card_check_audio", owner: "check_id" },
+} as const;
+type AudioTable = (typeof AUDIO_TABLES)[keyof typeof AUDIO_TABLES];
 
 /** 難しさを決めるのに読む、最近の答えの数。nextLevel が見る最初の答え 20 回より十分多くする。 */
 const LEVEL_ANSWERS = 200;
@@ -263,6 +306,24 @@ export class Notebook extends DurableObject<Env> {
       seq INTEGER NOT NULL,
       data BLOB NOT NULL,
       PRIMARY KEY (recording_id, seq)
+    )`);
+    // 通して録ったカードの録音。cards は CheckedCard[]、words は文字にした語と時刻、verdicts は CardVerdict[] の JSON。
+    // job_id はいちばん新しい仕事。あとから足した表なので、前からある帳面にも、ここで作る。
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS card_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      day TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      duration_ms INTEGER NOT NULL,
+      cards TEXT NOT NULL,
+      words TEXT,
+      verdicts TEXT,
+      job_id INTEGER
+    )`);
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS card_check_audio (
+      check_id INTEGER NOT NULL REFERENCES card_checks (id),
+      seq INTEGER NOT NULL,
+      data BLOB NOT NULL,
+      PRIMARY KEY (check_id, seq)
     )`);
     this.#sql.exec("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)");
     this.#sql.exec("INSERT OR IGNORE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(DEFAULT_SETTINGS));
@@ -378,6 +439,7 @@ export class Notebook extends DurableObject<Env> {
       cardCount: cards.length,
       job: this.#jobs("SELECT * FROM jobs WHERE kind = 'generateCards' ORDER BY id DESC LIMIT 1").find(isKind("generateCards")) ?? null,
       logTo: itemFor(this.menu(), "cards")?.id ?? null,
+      check: this.#latestCheck(),
     };
   }
 
@@ -506,10 +568,7 @@ export class Notebook extends DurableObject<Env> {
         )
         .toArray();
       const recordingId = (row ?? expectRow()).id as RecordingId;
-      for (let seq = 0; seq * AUDIO_PIECE_BYTES < audio.length; seq++) {
-        const piece = audio.slice(seq * AUDIO_PIECE_BYTES, (seq + 1) * AUDIO_PIECE_BYTES);
-        this.#sql.exec("INSERT INTO recording_audio (recording_id, seq, data) VALUES (?, ?, ?)", recordingId, seq, piece.buffer);
-      }
+      this.#putAudio(AUDIO_TABLES.recording, recordingId, audio);
       this.#enqueueFor(recordingId, "transcribeRecording", "workersAi", now);
       return recordingId;
     });
@@ -554,6 +613,69 @@ export class Notebook extends DurableObject<Env> {
     else this.#enqueueFor(id, "correctRecording", this.settings().provider, now);
     await this.#wake();
     return this.recording(id);
+  }
+
+  /**
+   * 通して録ったカードの録音（WAV）と、カードごとの時刻を帳面に置き、文字にする仕事を並べて、すぐ返す。
+   * カードの文は、置くときの帳面から写す。帳面にないカードは飛ばし、1 枚も残らなければ断る。
+   * `audio` は入口で確かめた WAV で、`durationMs` はその長さ。
+   */
+  async addCardCheck(
+    today: Day,
+    attempts: readonly CardAttempt[],
+    audio: Uint8Array,
+    durationMs: number,
+    now: number,
+  ): Promise<CardCheckOutcome> {
+    this.#reconcile(now);
+    const known = new Map(
+      this.#sql
+        .exec<CardRow>(`SELECT ${CARD_COLUMNS} WHERE c.id IN (SELECT value FROM json_each(?))`, JSON.stringify(attempts.map(({ cardId }) => cardId)))
+        .toArray()
+        .map((row) => [row.id, toCardWithState(row).card]),
+    );
+    const cards: CheckedCard[] = attempts.flatMap((attempt) => {
+      const card = known.get(attempt.cardId);
+      return card ? [{ ...attempt, ja: card.ja, en: card.en, alt: card.alt, grammar: card.grammar?.id ?? null }] : [];
+    });
+    if (cards.length === 0) return { refused: "unknownCard" };
+    const id = this.ctx.storage.transactionSync(() => {
+      const [row] = this.#sql
+        .exec<{ id: number }>(
+          "INSERT INTO card_checks (day, created_at, duration_ms, cards) VALUES (?, ?, ?, ?) RETURNING id",
+          today,
+          now,
+          durationMs,
+          JSON.stringify(cards),
+        )
+        .toArray();
+      const checkId = (row ?? expectRow()).id as CardCheckId;
+      this.#putAudio(AUDIO_TABLES.check, checkId, audio);
+      this.#enqueueForCheck(checkId, "transcribeCardCheck", "workersAi", now);
+      return checkId;
+    });
+    await this.#wake();
+    return { view: this.cardCheck(id) ?? expectRow() };
+  }
+
+  /** 確かめ 1 回と、そのいちばん新しい仕事。ない確かめには null。 */
+  cardCheck(id: CardCheckId): CardCheckView | null {
+    const [row] = this.#sql.exec<CardCheckRow>(`SELECT ${CARD_CHECK_COLUMNS} FROM card_checks WHERE id = ?`, id).toArray();
+    return row ? this.#checkView(row) : null;
+  }
+
+  /**
+   * 失敗した確かめの仕事を、もう一度並べる。文字にできなかったなら文字にする仕事、確かめられなかったなら今の設定の LLM で
+   * 確かめる仕事。失敗していなければ何もしないので、送り直しても仕事は増えない。ない確かめには null。
+   */
+  async retryCardCheck(id: CardCheckId, now: number): Promise<CardCheckView | null> {
+    this.#reconcile(now);
+    const view = this.cardCheck(id);
+    if (view?.job?.status !== "failed") return view;
+    if (view.job.kind === "transcribeCardCheck") this.#enqueueForCheck(id, "transcribeCardCheck", "workersAi", now);
+    else this.#enqueueForCheck(id, "judgeCardCheck", this.settings().provider, now);
+    await this.#wake();
+    return this.cardCheck(id);
   }
 
   history(today: Day): HistoryView {
@@ -661,6 +783,10 @@ export class Notebook extends DurableObject<Env> {
         return this.#transcribe(job);
       case "correctRecording":
         return this.#correct(job);
+      case "transcribeCardCheck":
+        return this.#transcribeCheck(job);
+      case "judgeCardCheck":
+        return this.#judgeCheck(job);
     }
   }
 
@@ -690,13 +816,7 @@ export class Notebook extends DurableObject<Env> {
   async #transcribe(job: JobOf<"transcribeRecording">): Promise<void> {
     const { recordingId } = job.input;
     try {
-      const pieces = this.#sql
-        .exec<{ data: ArrayBuffer }>("SELECT data FROM recording_audio WHERE recording_id = ? ORDER BY seq", recordingId)
-        .toArray()
-        .map(({ data }) => new Uint8Array(data));
-      const audio = new Uint8Array(pieces.reduce((length, piece) => length + piece.length, 0));
-      pieces.reduce((at, piece) => (audio.set(piece, at), at + piece.length), 0);
-      const { text, words } = await this.transcriber().transcribe(parseWav(audio));
+      const { text, words } = await this.transcriber().transcribe(parseWav(this.#audio(AUDIO_TABLES.recording, recordingId)));
       const numbers: SpeechNumbers = measureSpeech(words);
       if (numbers.words === 0) throw new JobFailure("noSpeech", "No words were recognized in the recording");
       this.#settle(job, () => {
@@ -740,6 +860,110 @@ export class Notebook extends DurableObject<Env> {
   }
 
   /**
+   * 通して録ったカードの録音を文字にする。文字にできたら音を消し、同じトランザクションで確かめる仕事を並べる。
+   * 確かめは、文字にできたときの設定の LLM に頼む。
+   */
+  async #transcribeCheck(job: JobOf<"transcribeCardCheck">): Promise<void> {
+    const { checkId } = job.input;
+    try {
+      const { words } = await this.transcriber().transcribe(parseWav(this.#audio(AUDIO_TABLES.check, checkId)));
+      const spoken = measureSpeech(words).words;
+      if (spoken === 0) throw new JobFailure("noSpeech", "No words were recognized in the recording");
+      this.#settle(job, () => {
+        this.#sql.exec("UPDATE card_checks SET words = ? WHERE id = ?", JSON.stringify(words), checkId);
+        this.#sql.exec("DELETE FROM card_check_audio WHERE check_id = ?", checkId);
+        this.#enqueueForCheck(checkId, "judgeCardCheck", this.settings().provider, Date.now());
+        return { type: "succeed", at: Date.now(), result: { words: spoken } };
+      });
+    } catch (error) {
+      this.#settle(job, () => ({ type: "fail", at: Date.now(), error: jobErrorOf(error) }));
+    }
+  }
+
+  /**
+   * 文字にした語をカードごとに分け、何か聞き取れたカードだけを、まとめて 1 回で LLM に確かめてもらう。
+   * 何も聞き取れなかったカードは、LLM に頼まずに「言っていない」にする。
+   * 判定を書くのと同じトランザクションで、言えたにしたのに意味がずれたか文法を間違えたカードを、もう一度に戻す（#returnCard）。
+   * 確かめる仕事は、終わったら並べ直さないので、同じカードを 2 度戻さない。
+   */
+  async #judgeCheck(job: JobOf<"judgeCardCheck">): Promise<void> {
+    const { checkId } = job.input;
+    try {
+      const [row] = this.#sql.exec<CardCheckRow>(`SELECT ${CARD_CHECK_COLUMNS} FROM card_checks WHERE id = ?`, checkId).toArray();
+      if (!row?.words) throw new Error(`Card check ${checkId} has no words to judge`);
+      const check = toCardCheck(row);
+      const words: TimedWord[] = JSON.parse(row.words);
+      const heard = heardPerCard(words, check.cards);
+      const items: JudgeItem[] = check.cards.flatMap((card, i) => (heard[i] ? [{ card, said: heard[i] }] : []));
+      const judged = items.length === 0 ? [] : parseJudgments(await this.llmFor(job.provider).complete(judgeRequest(items)), items);
+      let next = 0;
+      const judgments = check.cards.map((_, i): Judgment => (heard[i] ? judged[next++] : undefined) ?? { verdict: "not-said", said: "" });
+      this.#settle(job, () => {
+        const verdicts: CardVerdict[] = judgments.map((judgment, i) => {
+          const card = check.cards[i];
+          return { ...judgment, returned: card !== undefined && overturns(card.result, judgment) && this.#returnCard(check, card.cardId) };
+        });
+        this.#sql.exec("UPDATE card_checks SET verdicts = ? WHERE id = ?", JSON.stringify(verdicts), checkId);
+        const returned = verdicts.filter(({ returned }) => returned).length;
+        return { type: "succeed", at: Date.now(), result: { judged: verdicts.length, returned } };
+      });
+    } catch (error) {
+      this.#settle(job, () => ({ type: "fail", at: Date.now(), error: jobErrorOf(error) }));
+    }
+  }
+
+  /**
+   * 確かめで間違いの見つかった、言えたにしたカードを、その回にもう一度を押したのと同じにする。
+   * - その回の「言えた」の答えを「もう一度」に書き換える。答えを足さないので、難しさと文法を選ぶ答えの数は変わらない。
+   * - 復習の状態がその回の答えのままなら、1 の箱に戻し、その回の日から出す。その日なら、今日の残りの後ろにまた出る。
+   *   そのあとにもう答えたカードは、あとの答えのままにする。
+   * 戻したら true。
+   */
+  #returnCard({ day, createdAt, durationMs }: CardCheck, cardId: CardId): boolean {
+    const from = createdAt - durationMs - CHECK_ANSWER_SLACK_MS;
+    this.#sql.exec(
+      `UPDATE card_answers SET result = 'again' WHERE id = (
+         SELECT id FROM card_answers WHERE card_id = ? AND result = 'said' AND answered_at BETWEEN ? AND ? ORDER BY id DESC LIMIT 1)`,
+      cardId,
+      from,
+      createdAt,
+    );
+    return (
+      this.#sql
+        .exec("UPDATE card_reviews SET box = 1, due = ? WHERE card_id = ? AND reviewed_at BETWEEN ? AND ? RETURNING card_id", day, cardId, from, createdAt)
+        .toArray().length > 0
+    );
+  }
+
+  #latestCheck(): CardCheckSummary | null {
+    const [row] = this.#sql.exec<CardCheckRow>(`SELECT ${CARD_CHECK_COLUMNS} FROM card_checks ORDER BY id DESC LIMIT 1`).toArray();
+    return row ? summaryOfCheck(this.#checkView(row)) : null;
+  }
+
+  #checkView(row: CardCheckRow): CardCheckView {
+    return { check: toCardCheck(row), job: row.job_id === null ? null : this.job(row.job_id as JobId) };
+  }
+
+  /** 音を AUDIO_PIECE_BYTES ごとに切って置く。 */
+  #putAudio({ table, owner }: AudioTable, id: number, audio: Uint8Array): void {
+    for (let seq = 0; seq * AUDIO_PIECE_BYTES < audio.length; seq++) {
+      const piece = audio.slice(seq * AUDIO_PIECE_BYTES, (seq + 1) * AUDIO_PIECE_BYTES);
+      this.#sql.exec(`INSERT INTO ${table} (${owner}, seq, data) VALUES (?, ?, ?)`, id, seq, piece.buffer);
+    }
+  }
+
+  /** 切って置いた音を、つないで返す。 */
+  #audio({ table, owner }: AudioTable, id: number): Uint8Array {
+    const pieces = this.#sql
+      .exec<{ data: ArrayBuffer }>(`SELECT data FROM ${table} WHERE ${owner} = ? ORDER BY seq`, id)
+      .toArray()
+      .map(({ data }) => new Uint8Array(data));
+    const audio = new Uint8Array(pieces.reduce((length, piece) => length + piece.length, 0));
+    pieces.reduce((at, piece) => (audio.set(piece, at), at + piece.length), 0);
+    return audio;
+  }
+
+  /**
    * 動かした回の仕事を終える。止まったと見て並べ直されたり失敗にされたりしていれば、何もしない。
    * 終わりの状態と、そのときに書くもの（カード、文字にした録音、添削）は、1 つのトランザクションで書く。
    */
@@ -761,6 +985,18 @@ export class Notebook extends DurableObject<Env> {
       now,
     );
     this.#sql.exec("UPDATE recordings SET job_id = ? WHERE id = ?", (job ?? expectRow()).id, recordingId);
+  }
+
+  /** 確かめの仕事を並べ、確かめのいちばん新しい仕事にする。 */
+  #enqueueForCheck(checkId: CardCheckId, kind: "transcribeCardCheck" | "judgeCardCheck", provider: string, now: number): void {
+    const [job] = this.#jobs(
+      "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES (?, 'queued', ?, ?, 0, ?) RETURNING *",
+      kind,
+      provider,
+      JSON.stringify({ checkId }),
+      now,
+    );
+    this.#sql.exec("UPDATE card_checks SET job_id = ? WHERE id = ?", (job ?? expectRow()).id, checkId);
   }
 
   /**
@@ -884,6 +1120,19 @@ function toRecording(row: RecordingRow): Recording {
     sourceUrl: row.source_url as SourceUrl | null,
     speech: row.transcript === null || row.numbers === null ? null : { transcript: row.transcript, numbers: JSON.parse(row.numbers) },
     feedback: row.feedback === null ? null : toFeedback(row.feedback),
+  };
+}
+
+/** 書くときに型の付いた値から作った行なので、そのまま型に直す。 */
+function toCardCheck(row: CardCheckRow): CardCheck {
+  return {
+    id: row.id as CardCheckId,
+    day: row.day as Day,
+    createdAt: row.created_at,
+    durationMs: row.duration_ms,
+    cards: JSON.parse(row.cards),
+    transcribed: row.words !== null,
+    verdicts: row.verdicts === null ? null : JSON.parse(row.verdicts),
   };
 }
 

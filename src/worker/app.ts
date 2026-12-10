@@ -1,3 +1,4 @@
+import { type CardCheckId, MAX_CHECK_MS, parseAttempts } from "../domain/card-checks.ts";
 import type { CardId } from "../domain/cards.ts";
 import { type Day, dayAt } from "../domain/day.ts";
 import type { JobId } from "../domain/jobs.ts";
@@ -9,7 +10,7 @@ import { parseSource, parseSourceUrl } from "../domain/sources.ts";
 import { durationMs, parseWav, SAMPLE_RATE } from "../domain/wav.ts";
 import { ConfigError, readConfig } from "./config.ts";
 import type { LlmEnv } from "./llm.ts";
-import type { JobOutcome, Notebook, Outcome, RecordingOutcome } from "./notebook.ts";
+import type { CardCheckOutcome, JobOutcome, Notebook, Outcome, RecordingOutcome } from "./notebook.ts";
 import type { TranscriberEnv } from "./transcriber.ts";
 
 export interface Env extends LlmEnv, TranscriberEnv {
@@ -41,6 +42,8 @@ const STATUS = {
   unknownItem: 400,
   /** 設定にない録音のお題。 */
   unknownTopic: 400,
+  /** 確かめるカードが、どれも帳面にない。 */
+  unknownCard: 400,
   /** 今日のその練習の、最後の記録ではない。 */
   notUndoable: 409,
   misconfigured: 500,
@@ -133,7 +136,7 @@ const ROUTES: readonly Route[] = [
       const query = new URL(request.url).searchParams;
       const topic = readMatching(query.get("topic"), "topic", ITEM_ID, "a topic id");
       const source = query.get("source");
-      const audio = await readAudio(request);
+      const audio = await readAudio(request, MAX_AUDIO);
       const length = durationMs(parseWav(audio));
       if (length < MIN_RECORDING_MS || length > MAX_RECORDING_MS + RECORDING_SLACK_MS) {
         throw new InvalidInput(`Keep the recording between ${MIN_RECORDING_MS / 1000} and ${MAX_RECORDING_MS / 1000} seconds`);
@@ -154,6 +157,30 @@ const ROUTES: readonly Route[] = [
       return view ? Response.json(view, { status: 202 }) : refuse("notFound");
     },
   }),
+  route("/api/card-checks", {
+    POST: async ({ request, notebook, today }) => {
+      const cards = readJson(new URL(request.url).searchParams.get("cards") ?? "", "cards");
+      const audio = await readAudio(request, MAX_CHECK_AUDIO);
+      const length = durationMs(parseWav(audio));
+      if (length < MIN_RECORDING_MS || length > MAX_CHECK_MS + RECORDING_SLACK_MS) {
+        throw new InvalidInput(`Keep the recording between ${MIN_RECORDING_MS / 1000} and ${MAX_CHECK_MS / 1000} seconds`);
+      }
+      const attempts = parseAttempts(cards, "cards", length + RECORDING_SLACK_MS);
+      return answerCheck(await notebook.addCardCheck(today, attempts, audio, length, Date.now()));
+    },
+  }),
+  route("/api/card-checks/:id(\\d{1,15})", {
+    GET: async ({ notebook, params }) => {
+      const view = await notebook.cardCheck(Number(params.id) as CardCheckId);
+      return view ? Response.json(view) : refuse("notFound");
+    },
+  }),
+  route("/api/card-checks/:id(\\d{1,15})/retry", {
+    POST: async ({ notebook, params }) => {
+      const view = await notebook.retryCardCheck(Number(params.id) as CardCheckId, Date.now());
+      return view ? Response.json(view, { status: 202 }) : refuse("notFound");
+    },
+  }),
   route("/api/history", { GET: async ({ notebook, today }) => Response.json(await notebook.history(today)) }),
   route("/api/settings", {
     GET: async ({ notebook }) => Response.json(await notebook.settings()),
@@ -165,8 +192,10 @@ const ROUTES: readonly Route[] = [
 const MAX_BODY = 64 * 1024;
 /** 画面は MAX_RECORDING_MS で止めるが、止めるまでに少し延びることがある。 */
 const RECORDING_SLACK_MS = 1000;
-/** 録音の WAV の大きさの上限。見出しと、MAX_RECORDING_MS に RECORDING_SLACK_MS を足した長さの音。 */
-const MAX_AUDIO = 44 + ((MAX_RECORDING_MS + RECORDING_SLACK_MS) / 1000) * SAMPLE_RATE * 2 + 1024;
+/** 長さが `ms` までの WAV の大きさの上限。見出しと、`ms` に RECORDING_SLACK_MS を足した長さの音。 */
+const wavBytes = (ms: number) => 44 + ((ms + RECORDING_SLACK_MS) / 1000) * SAMPLE_RATE * 2 + 1024;
+const MAX_AUDIO = wavBytes(MAX_RECORDING_MS);
+const MAX_CHECK_AUDIO = wavBytes(MAX_CHECK_MS);
 
 /** `/api` の入口。`admit` が通さないリクエストには、設定も帳面も触らせない。 */
 export function createApp(admit: Admit): ExportedHandler<Env> {
@@ -207,24 +236,28 @@ function matchRoute(url: URL): { handlers: Readonly<Record<string, Handler>>; pa
 async function readBody(request: Request): Promise<unknown> {
   const text = await request.text();
   if (text.length > MAX_BODY) throw new InvalidInput(`Keep the body under ${MAX_BODY} characters`);
+  return readJson(text, "the body");
+}
+
+function readJson(text: string, path: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw new InvalidInput("Send the body as JSON");
+    throw new InvalidInput(`Send ${path} as JSON`);
   }
 }
 
-/** 録音の本文（audio/wav）を、MAX_AUDIO までだけ読む。 */
-async function readAudio(request: Request): Promise<Uint8Array> {
+/** 録音の本文（audio/wav）を、`max` バイトまでだけ読む。 */
+async function readAudio(request: Request, max: number): Promise<Uint8Array> {
   if (request.headers.get("Content-Type") !== "audio/wav") throw new InvalidInput("Send the recording as audio/wav");
-  const tooLarge = () => new InvalidInput(`Keep the recording under ${MAX_AUDIO} bytes`);
-  if (Number(request.headers.get("Content-Length") ?? 0) > MAX_AUDIO) throw tooLarge();
+  const tooLarge = () => new InvalidInput(`Keep the recording under ${max} bytes`);
+  if (Number(request.headers.get("Content-Length") ?? 0) > max) throw tooLarge();
   const parts: Uint8Array[] = [];
   let length = 0;
   const reader = request.body?.getReader();
   for (let read = await reader?.read(); read && !read.done; read = await reader?.read()) {
     length += read.value.length;
-    if (length > MAX_AUDIO) {
+    if (length > max) {
       await reader?.cancel();
       throw tooLarge();
     }
@@ -241,6 +274,11 @@ function answer(outcome: Outcome): Response {
 
 /** 録音は、文字にする仕事を並べたところで 202 で返す。 */
 function answerRecording(outcome: RecordingOutcome): Response {
+  return "view" in outcome ? Response.json(outcome.view, { status: 202 }) : refuse(outcome.refused);
+}
+
+/** 通して録ったカードの録音も、文字にする仕事を並べたところで 202 で返す。 */
+function answerCheck(outcome: CardCheckOutcome): Response {
   return "view" in outcome ? Response.json(outcome.view, { status: 202 }) : refuse(outcome.refused);
 }
 

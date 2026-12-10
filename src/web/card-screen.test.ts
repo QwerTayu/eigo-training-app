@@ -25,6 +25,7 @@ const empty: CardSession = {
   cardCount: 0,
   job: null,
   logTo: "ja-to-en",
+  check: null,
 };
 
 type Job = JobOf<"generateCards">;

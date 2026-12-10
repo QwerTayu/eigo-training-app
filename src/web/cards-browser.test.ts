@@ -44,7 +44,7 @@ class FakeNotebook {
   }
   session(): CardSession {
     const cards = this.cards.map((card) => ({ card, state: this.#states.get(card.id) ?? null }));
-    return { today: TODAY, ...todayQueue(cards, TODAY), cardCount: cards.length, job: null, logTo: null };
+    return { today: TODAY, ...todayQueue(cards, TODAY), cardCount: cards.length, job: null, logTo: null, check: null };
   }
   review(cardId: CardId, result: ReviewResult): void {
     const next = review(this.#states.get(cardId) ?? null, result, TODAY, Date.now());
