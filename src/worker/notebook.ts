@@ -64,7 +64,7 @@ import {
 } from "../domain/recordings.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
-import type { Source, SourceUrl, SourcesView } from "../domain/sources.ts";
+import type { ItemSourcesView, Source, SourceUrl, SourcesView } from "../domain/sources.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
@@ -91,6 +91,8 @@ export type CardCheckOutcome = { readonly view: CardCheckView } | { readonly ref
 type LogRow = { id: number; day: string; item_id: string; unit: string; amount: number };
 
 type SourceRow = { id: number; day: string; item_id: string; source_url: string; source_memo: string | null };
+
+type ItemSourceRow = { source_url: string; source_memo: string | null; days: number; last_day: string };
 
 type CardRow = {
   id: number;
@@ -381,6 +383,27 @@ export class Notebook extends DurableObject<Env> {
         itemLabel: labels.get(item_id) ?? null,
         url: source_url as SourceUrl,
         memo: source_memo,
+      })),
+    };
+  }
+
+  /** その練習の記録に付けた教材を、URL ごとにまとめる。最後に付けたのが新しい順に、すべて。 */
+  itemSources(itemId: string): ItemSourcesView {
+    const rows = this.#sql.exec<ItemSourceRow>(
+      `SELECT l.source_url, COUNT(DISTINCT l.day) AS days, MAX(l.day) AS last_day,
+        (SELECT m.source_memo FROM logs m
+          WHERE m.item_id = l.item_id AND m.source_url = l.source_url AND m.source_memo IS NOT NULL
+          ORDER BY m.id DESC LIMIT 1) AS source_memo
+      FROM logs l WHERE l.item_id = ? AND l.source_url IS NOT NULL
+      GROUP BY l.source_url ORDER BY MAX(l.id) DESC`,
+      itemId,
+    );
+    return {
+      sources: rows.toArray().map(({ source_url, source_memo, days, last_day }) => ({
+        url: source_url as SourceUrl,
+        memo: source_memo,
+        days,
+        lastDay: last_day as Day,
       })),
     };
   }

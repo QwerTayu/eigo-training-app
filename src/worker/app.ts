@@ -104,6 +104,10 @@ const ROUTES: readonly Route[] = [
       return Response.json(await notebook.sources(url === null ? null : parseSourceUrl(url, "url")));
     },
   }),
+  route("/api/sources/:item", {
+    GET: async ({ notebook, params }) =>
+      Response.json(await notebook.itemSources(readMatching(params.item, "item", ITEM_ID, "a menu item id"))),
+  }),
   route("/api/menu", {
     GET: async ({ notebook }) => Response.json(await notebook.menu()),
     PUT: async ({ request, notebook }) => Response.json(await notebook.replaceMenu(parseMenu(await readBody(request)))),

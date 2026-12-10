@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import type { TestHarness } from "wrangler";
 import { addDays, dayAt } from "../domain/day.ts";
 import type { HistoryView } from "../domain/recordings.ts";
-import type { SourcesView } from "../domain/sources.ts";
+import type { ItemSourcesView, SourcesView } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { example, startApp } from "./testing/local.ts";
 
@@ -206,6 +206,42 @@ describe("教材", () => {
     await send("/api/menu", { method: "PUT", body: [{ id: "reading", label: "音読", cadence: "daily", target: { kind: "minutes", min: 15 } }] });
 
     expect((await sources()).map(({ url, itemLabel }) => [url, itemLabel])).toEqual([["https://example.com/b", null]]);
+  });
+
+  test("練習ごとに、教材を URL ごとにまとめ、記録した日の数・最後の日・メモを、最後に付けた順に返す", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    const clip = "https://example.com/clip";
+    for (const [back, itemId, url, memo] of [
+      [3, "shadowing", clip, "TED の 1 分"],
+      [3, "shadowing", clip, null],
+      [2, "shadowing", clip, null],
+      [2, "talk", clip, null],
+      [1, "shadowing", "https://example.com/other", "別の音声"],
+    ] as const) {
+      await storage.exec(
+        "INSERT INTO logs (day, item_id, unit, amount, created_at, source_url, source_memo) VALUES (?, ?, 'minutes', 10, 0, ?, ?)",
+        addDays(today(), -back),
+        itemId,
+        url,
+        memo,
+      );
+    }
+    await view(await log({ itemId: "shadowing", amount: 10, source: { url: "https://EXAMPLE.com/clip" } }));
+    await view(await log({ itemId: "shadowing", amount: 5 }));
+
+    const itemSources = async (item: string) => {
+      const response = await send(`/api/sources/${item}`);
+      expect(response.status).toBe(200);
+      return ((await response.json()) as ItemSourcesView).sources;
+    };
+    expect(await itemSources("shadowing")).toEqual([
+      { url: clip, memo: "TED の 1 分", days: 3, lastDay: today() },
+      { url: "https://example.com/other", memo: "別の音声", days: 1, lastDay: addDays(today(), -1) },
+    ]);
+    expect(await itemSources("talk")).toEqual([{ url: clip, memo: null, days: 1, lastDay: addDays(today(), -2) }]);
+    expect(await itemSources("reading")).toEqual([]);
+    const wrong = await send("/api/sources/Not_An_Id");
+    expect([wrong.status, await wrong.json()]).toMatchObject([400, { reason: "badRequest" }]);
   });
 
   test("教材の列を足す前の帳面も、前の記録のまま読め、教材を付けて記録できる", async () => {

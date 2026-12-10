@@ -30,6 +30,19 @@ export interface SourcesView {
   readonly entries: readonly SourceEntry[];
 }
 
+/** 1 つの練習に付けた教材を、URL ごとにまとめたもの。メモは、メモを書いたいちばん新しい記録のもの。 */
+export interface ItemSource extends Source {
+  /** この教材を付けた記録のある日の数。今日の記録も入る。 */
+  readonly days: number;
+  /** この教材を付けた、いちばん新しい記録の日。 */
+  readonly lastDay: Day;
+}
+
+/** 1 つの練習に付けた教材。最後に付けたのが新しい順。 */
+export interface ItemSourcesView {
+  readonly sources: readonly ItemSource[];
+}
+
 /** 届いた URL を確かめて、URL の形に直す。http と https のほかは断る。 */
 export function parseSourceUrl(value: unknown, path: string): SourceUrl {
   const url = readUrl(readText(value, path, MAX_URL));
