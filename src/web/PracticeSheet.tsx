@@ -4,7 +4,7 @@ import { dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { FAILURE_TEXT, type Failure, fetchItemSources, logPractice, undoEntry } from "./api.ts";
 import { handOffSource } from "./handoff.ts";
-import { ACTIVITY, minuteChoices, type Progress, readSourceInput, sheetNote, unitOf } from "./practice-sheet.ts";
+import { ACTIVITY, memoFor, minuteChoices, type Progress, picksOf, readSourceInput, sheetNote, unitOf } from "./practice-sheet.ts";
 
 interface Props {
   readonly progress: Progress;
@@ -30,6 +30,7 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const urlField = useRef<HTMLInputElement>(null);
+  const dayLine = useRef<HTMLParagraphElement>(null);
   const [minutes, setMinutes] = useState(item.target.min);
   const [url, setUrl] = useState("");
   const [memo, setMemo] = useState("");
@@ -100,12 +101,24 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
     requestAnimationFrame(() => document.activeElement === document.body && closeButton.current?.focus());
   };
 
+  /** URL を丸ごと入れ替える。メモは、その教材に前に書いたメモにする。 */
+  const fill = (text: string) => {
+    setUrl(text);
+    setMemo(memoFor(sources, text));
+    setStatus(null);
+  };
+
+  /** 前に使った教材を入れる。押した行は消えるので、何日目かの一言へフォーカスを移す。 */
+  const pick = (source: ItemSource) => {
+    fill(source.url);
+    requestAnimationFrame(() => dayLine.current?.focus());
+  };
+
   const paste = async () => {
     try {
       const text = (await navigator.clipboard.readText()).trim();
       if (text === "") throw new Error("The clipboard has no text");
-      setUrl(text);
-      setStatus(null);
+      fill(text);
     } catch {
       urlField.current?.focus();
       setStatus("貼り付けられなかった。URL の欄を長押しして貼り付ける");
@@ -171,7 +184,11 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 value={url}
                 aria-invalid={urlProblem ? "true" : undefined}
                 aria-describedby={urlProblem ? "sheet-url-problem" : sourceDay !== null ? "sheet-url-day" : undefined}
-                onInput={(event) => setUrl(event.currentTarget.value)}
+                onInput={(event) => {
+                  // メモはその URL の教材のもの。URL を消したら、メモも消す。
+                  setUrl(event.currentTarget.value);
+                  if (event.currentTarget.value.trim() === "") setMemo("");
+                }}
               />
               {canPaste && (
                 <button type="button" class="plain stock paste" onClick={() => void paste()}>
@@ -185,7 +202,7 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
               </p>
             )}
             {sourceDay !== null && (
-              <p class="source-day" id="sheet-url-day">
+              <p class="source-day" id="sheet-url-day" ref={dayLine} tabIndex={-1}>
                 この教材は今日で {sourceDay} 日目
               </p>
             )}
@@ -205,6 +222,23 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                   onInput={(event) => setMemo(event.currentTarget.value)}
                 />
               </>
+            )}
+            {url.trim() === "" && sources !== null && sources.length > 0 && (
+              <section class="picks" aria-labelledby="sheet-picks-title">
+                <h3 id="sheet-picks-title" class="field-label">
+                  前に使った教材
+                </h3>
+                <ul>
+                  {picksOf(sources, today).map(({ source, title, note }) => (
+                    <li key={source.url}>
+                      <button type="button" onClick={() => pick(source)}>
+                        <span class="recent-title source-title">{title}</span>
+                        <span class="recent-note">{note}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             )}
           </div>
         )}

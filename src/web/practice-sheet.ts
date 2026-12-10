@@ -1,9 +1,11 @@
 // 今日の画面の、練習のシートに出す文と選び。画面の部品は PracticeSheet.tsx にある。
+import type { Day } from "../domain/day.ts";
 import { type Activity, MAX_AMOUNT, type MinutesTarget, type PracticeItem } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
-import { parseSource, type Source } from "../domain/sources.ts";
+import { type ItemSource, parseSource, type Source } from "../domain/sources.ts";
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
-import { range } from "./format.ts";
+import { range, shortUrl } from "./format.ts";
+import { shortDate } from "./recording-screen.ts";
 
 export type Progress = DailyProgress | WeeklyProgress;
 
@@ -38,4 +40,30 @@ export function readSourceInput(url: string, memo: string): SourceInput {
     if (error instanceof InvalidInput) return { kind: "invalid" };
     throw error;
   }
+}
+
+/** 貼り付けたか選んだ URL に添えるメモ。その練習で前に使った教材なら、メモを書いたいちばん新しい記録のメモ。 */
+export function memoFor(sources: readonly ItemSource[] | null, url: string): string {
+  const input = readSourceInput(url, "");
+  if (input.kind !== "ready") return "";
+  return sources?.find((source) => source.url === input.source.url)?.memo ?? "";
+}
+
+/** シートに並べる、前に使った教材の数。 */
+const MAX_PICKS = 5;
+
+/** 前に使った教材の 1 行。題はメモか短くした URL、一言は `12月9日まで 2 日使った`。 */
+export interface Pick {
+  readonly source: ItemSource;
+  readonly title: string;
+  readonly note: string;
+}
+
+/** シートに並べる、その練習で前に使った教材。最後に付けたのが新しい順に MAX_PICKS まで。 */
+export function picksOf(sources: readonly ItemSource[], today: Day): Pick[] {
+  return sources.slice(0, MAX_PICKS).map((source) => ({
+    source,
+    title: source.memo ?? shortUrl(source.url),
+    note: `${source.lastDay === today ? "今日" : shortDate(source.lastDay)}まで ${source.days} 日使った`,
+  }));
 }

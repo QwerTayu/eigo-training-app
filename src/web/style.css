@@ -2179,6 +2179,36 @@ html:has(.sheet[open]) {
   color: var(--muted);
 }
 
+.source-day:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 前に使った教材。記録の画面の教材と同じ並びで、押すと URL とメモを入れる。 */
+.picks h3 {
+  margin: 0 0 6px;
+}
+
+.picks ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.picks button {
+  width: 100%;
+  min-height: 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+}
+
 /* やった分数。丸い札の形の、1 つだけ選ぶもの。選んだ札を --ink の地にする。 */
 .amounts {
   margin: 0;
