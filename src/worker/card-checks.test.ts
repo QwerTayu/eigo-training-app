@@ -6,6 +6,7 @@ import type { CardAttempt, CardCheckView } from "../domain/card-checks.ts";
 import type { Card, CardSession } from "../domain/cards.ts";
 import type { Job } from "../domain/jobs.ts";
 import type { HistoryView } from "../domain/recordings.ts";
+import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import { recordingOf } from "./testing/audio.ts";
 import { FAKE_JUDGE_REASON, FAKE_SPEECH, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
 import { startApp } from "./testing/local.ts";
@@ -285,6 +286,14 @@ describe("通して録ったカードの録音", () => {
     const again = await json<CardCheckView>(await send(`/api/card-checks/${failed.check.id}/retry`, { method: "POST", body: {} }), 202);
     expect(again.job?.id).toBe((await check(failed.check.id)).job?.id);
     expect((await send("/api/card-checks/999999")).status).toBe(404);
+  });
+
+  test("設定の固有名詞を、whisper に「, 」でつないだ initial_prompt として送る", async () => {
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, terms: ["Example Kit", "foo-bar.js"] } }));
+    const [first, second] = await makeCards();
+    if (!first || !second) return expect.unreachable();
+    await settled((await json<CardCheckView>(await upload(timeline(first, second)), 202)).check.id);
+    expect(fake.requests.find(({ path }) => path === "/whisper")?.body).toMatchObject({ initial_prompt: "Example Kit, foo-bar.js" });
   });
 
   test("確かめの表を足す前の帳面にも、表を足して読める", async () => {

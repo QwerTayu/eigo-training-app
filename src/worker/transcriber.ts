@@ -13,8 +13,8 @@ export interface Transcript {
 }
 
 export interface Transcriber {
-  /** うまくいかなければ JobFailure を投げる。 */
-  transcribe(audio: Pcm): Promise<Transcript>;
+  /** `terms` は設定のよく使う固有名詞で、聞き取りの手がかりにする。うまくいかなければ JobFailure を投げる。 */
+  transcribe(audio: Pcm, terms: readonly string[]): Promise<Transcript>;
 }
 
 export const WHISPER_MODEL = "@cf/openai/whisper-large-v3-turbo";
@@ -25,6 +25,8 @@ export interface WhisperInput {
   readonly audio: string;
   readonly task: "transcribe";
   readonly language: "en";
+  /** 固有名詞を「, 」でつないだもの。whisper は、ここにある書き方で聞き取りやすくなる。固有名詞がなければ付けない。 */
+  readonly initial_prompt?: string;
 }
 
 /** whisper を呼ぶ口。本番は AI バインディングの run、手元とテストは偽の HTTP。 */
@@ -76,11 +78,15 @@ export function chunkBounds({ samples, sampleRate }: Pcm, maxSeconds = CHUNK_SEC
   return bounds;
 }
 
-/** Workers AI の whisper。録音を CHUNK_SECONDS ごとに切って順に送り、語の時刻を録音の始まりからに直してつなぐ。 */
+/**
+ * Workers AI の whisper。録音を CHUNK_SECONDS ごとに切って順に送り、語の時刻を録音の始まりからに直してつなぐ。
+ * 固有名詞は、切ったどれにも initial_prompt として付ける。長さは設定の上限（MAX_TERMS_LENGTH）で収まっている。
+ */
 export function whisper(run: RunWhisper): Transcriber {
   return {
-    async transcribe(audio) {
+    async transcribe(audio, terms) {
       const { samples, sampleRate } = audio;
+      const prompt = terms.length === 0 ? {} : { initial_prompt: terms.join(", ") };
       const bounds = chunkBounds(audio);
       const texts: string[] = [];
       const words: TimedWord[] = [];
@@ -90,7 +96,7 @@ export function whisper(run: RunWhisper): Transcriber {
         const wav = encodeWav({ samples: samples.subarray(from, to), sampleRate });
         let output: unknown;
         try {
-          output = await run({ audio: toBase64(wav), task: "transcribe", language: "en" });
+          output = await run({ audio: toBase64(wav), task: "transcribe", language: "en", ...prompt });
         } catch (error) {
           throw new JobFailure("providerError", `Workers AI failed: ${String(error).slice(0, 120)}`);
         }

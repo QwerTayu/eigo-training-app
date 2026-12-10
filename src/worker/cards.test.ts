@@ -377,6 +377,7 @@ describe("/api/settings", () => {
       topics: [{ id: "town", title: "町の紹介", measured: true }],
       level: "normal",
       unit: "past",
+      terms: ["Example Kit", "foo-bar.js"],
     };
     expect(await json(await send("/api/settings", { method: "PUT", body: mine }))).toEqual(mine);
     expect(await json(await send("/api/settings"))).toEqual(mine);
@@ -390,11 +391,11 @@ describe("/api/settings", () => {
     expect(await json(await send("/api/settings"))).toEqual(DEFAULT_SETTINGS);
   });
 
-  test("お題も難しさもない前の形の設定は、見本のお題を足し、やさしく単元なしとして読む。場面と LLM はそのまま", async () => {
+  test("お題も難しさも固有名詞もない前の形の設定は、見本のお題を足し、やさしく単元なし、固有名詞なしとして読む。場面と LLM はそのまま", async () => {
     const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
     const before = { provider: "qwen", scenes: ["店で頼む"] };
     await storage.exec("INSERT OR REPLACE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(before));
     await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
-    expect(await json(await send("/api/settings"))).toEqual({ ...before, topics: DEFAULT_SETTINGS.topics, level: "easy", unit: null });
+    expect(await json(await send("/api/settings"))).toEqual({ ...before, topics: DEFAULT_SETTINGS.topics, level: "easy", unit: null, terms: [] });
   });
 });

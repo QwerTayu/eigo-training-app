@@ -15,7 +15,8 @@ console.log(`Start the app in another terminal: npm run dev -- --var ANTHROPIC_B
 let seen = 0;
 setInterval(() => {
   for (const { path, body } of fake.requests.slice(seen)) {
-    console.log(`${new Date().toISOString()} ${path} ${path === "/whisper" ? `audio=${String(body.audio).length} chars` : `model=${String(body.model)}`}`);
+    const whisper = `audio=${String(body.audio).length} chars${body.initial_prompt === undefined ? "" : ` initial_prompt=${JSON.stringify(body.initial_prompt)}`}`;
+    console.log(`${new Date().toISOString()} ${path} ${path === "/whisper" ? whisper : `model=${String(body.model)}`}`);
   }
   seen = fake.requests.length;
 }, 500);

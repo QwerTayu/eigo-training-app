@@ -28,6 +28,11 @@ export interface Settings {
   readonly level: Level;
   /** 本などで今学んでいる文法の単元。null なら、進み具合と答えから選ぶ。 */
   readonly unit: GrammarId | null;
+  /**
+   * よく使う固有名詞（自分のプロジェクトや道具の名前）を、正しい書き方で。
+   * 録音を文字にする whisper には聞き取りの手がかりとして、添削する LLM には直さない名前として渡す。
+   */
+  readonly terms: readonly string[];
 }
 
 /** 誰のものでもない見本。自分の場面とお題は `PUT /api/settings` で入れる。 */
@@ -50,19 +55,31 @@ export const DEFAULT_SETTINGS: Settings = {
   ],
   level: DEFAULT_LEVEL,
   unit: null,
+  terms: [],
 };
 
 export const MAX_SCENES = 20;
 export const MAX_SCENE = 30;
 export const MAX_TOPICS = 12;
 export const MAX_TOPIC = 40;
+/**
+ * 固有名詞の数と長さ。whisper は initial_prompt を 223 トークンまでしか読まず、超えた分は前から捨てる。
+ * 名前を「, 」でつなぐと、道具の名前ふうの 200 文字は 85 トークンほど、でたらめな英字の 200 文字でも 190 トークンほどに収まる。
+ */
+export const MAX_TERMS = 40;
+export const MAX_TERM = 30;
+/** 名前の文字を合わせた長さの上限。区切りは数えない。 */
+export const MAX_TERMS_LENGTH = 200;
+const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
+const CONTROL = /\p{Cc}/u;
 
 /**
  * 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。
  * level と unit がなければ、はじめの値（やさしい、単元なし）にする。難しさを足す前の帳面の設定も、そのまま読める。
+ * terms がなければ空にする。固有名詞を足す前の帳面の設定も、そのまま読める。
  */
 export function parseSettings(value: unknown): Settings {
-  const { provider, scenes, topics, level = DEFAULT_LEVEL, unit = null } = readRecord(value, "the settings");
+  const { provider, scenes, topics, level = DEFAULT_LEVEL, unit = null, terms = [] } = readRecord(value, "the settings");
   if (!PROVIDERS.has(provider)) throw new InvalidInput('Set provider to "claude" or "qwen"');
   if (!Array.isArray(scenes) || scenes.length === 0 || scenes.length > MAX_SCENES) {
     throw new InvalidInput(`Write scenes as a list of 1 to ${MAX_SCENES} names`);
@@ -76,7 +93,19 @@ export function parseSettings(value: unknown): Settings {
   if (new Set(list.map(({ id }) => id)).size !== list.length) throw new InvalidInput("Give each topic its own id");
   if (!isLevel(level)) throw new InvalidInput('Set level to "easy", "normal" or "hard"');
   if (unit !== null && !isGrammarId(unit)) throw new InvalidInput("Set unit to null or a grammar id");
-  return { provider: provider as ProviderName, scenes: names, topics: list, level, unit };
+  return { provider: provider as ProviderName, scenes: names, topics: list, level, unit, terms: readTerms(terms) };
+}
+
+function readTerms(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > MAX_TERMS) throw new InvalidInput(`Write terms as a list of up to ${MAX_TERMS} names`);
+  const terms = value.map((term: unknown, i) => {
+    const text = readText(term, `terms[${i}]`, MAX_TERM);
+    if (JAPANESE.test(text) || CONTROL.test(text)) throw new InvalidInput(`Write terms[${i}] on one line, without Japanese characters`);
+    return text;
+  });
+  if (new Set(terms).size !== terms.length) throw new InvalidInput("Give each term its own spelling");
+  if (terms.join("").length > MAX_TERMS_LENGTH) throw new InvalidInput(`Keep the terms to ${MAX_TERMS_LENGTH} characters in all`);
+  return terms;
 }
 
 function readTopic(value: unknown, path: string): Topic {

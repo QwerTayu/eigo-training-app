@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { InvalidInput } from "./parse.ts";
-import { DEFAULT_SETTINGS, parseSettings } from "./settings.ts";
+import { DEFAULT_SETTINGS, MAX_TERM, MAX_TERMS, MAX_TERMS_LENGTH, parseSettings } from "./settings.ts";
 
 const TOPICS = [{ id: "town", title: "住んでいる町を紹介する", measured: true }];
 
@@ -22,13 +22,43 @@ describe("parseSettings", () => {
       topics: [{ id: "town", title: "町の紹介", measured: false }],
       level: "easy",
       unit: null,
+      terms: [],
     });
   });
 
   test("難しさと単元を読む", () => {
-    const mine = { provider: "claude", scenes: ["店で頼む"], topics: TOPICS, level: "hard", unit: "present-perfect" };
+    const mine = { provider: "claude", scenes: ["店で頼む"], topics: TOPICS, level: "hard", unit: "present-perfect", terms: [] };
     expect(parseSettings(mine)).toEqual(mine);
     expect(parseSettings({ ...mine, unit: null })).toEqual({ ...mine, unit: null });
+  });
+
+  test("見本の固有名詞は空。名前の前後の空白は落とす", () => {
+    expect(DEFAULT_SETTINGS.terms).toEqual([]);
+    const settings = { provider: "claude", scenes: ["店で頼む"], topics: TOPICS, terms: [" Example Kit ", "foo-bar.js", "C++"] };
+    expect(parseSettings(settings).terms).toEqual(["Example Kit", "foo-bar.js", "C++"]);
+  });
+
+  test(`固有名詞は ${MAX_TERMS} 個・1 つ ${MAX_TERM} 文字・合わせて ${MAX_TERMS_LENGTH} 文字まで。日本語、改行、同じ名前、空の名前は断る`, () => {
+    const base = { provider: "claude", scenes: ["店で頼む"], topics: TOPICS };
+    const most = Array.from({ length: MAX_TERMS }, (_, i) => `n${String(i).padStart(2, "0")}`);
+    expect(parseSettings({ ...base, terms: most }).terms).toHaveLength(MAX_TERMS);
+    const full = Array.from({ length: MAX_TERMS_LENGTH / 20 }, (_, i) => String.fromCharCode(97 + i).repeat(20));
+    expect(parseSettings({ ...base, terms: full }).terms).toEqual(full);
+    for (const terms of [
+      [...most, "n40"],
+      ["a".repeat(MAX_TERM + 1)],
+      [...full, "z"],
+      ["エクザンプル"],
+      ["例"],
+      ["two\nlines"],
+      ["Example", "Example"],
+      ["  "],
+      [3],
+      "Example",
+      null,
+    ]) {
+      expect(() => parseSettings({ ...base, terms }), JSON.stringify(terms)?.slice(0, 40)).toThrow(InvalidInput);
+    }
   });
 
   test("知らない LLM、空の場面、同じ名前の場面、多すぎる場面、長すぎる名前は断る", () => {

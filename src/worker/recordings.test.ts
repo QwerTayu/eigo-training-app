@@ -136,6 +136,17 @@ describe("録音して添削する", () => {
     expect(JSON.parse(user)).toEqual({ topic: title, transcript: done.recording.speech?.transcript });
   });
 
+  test("設定の固有名詞を、whisper に「, 」でつないだ initial_prompt として送る。固有名詞がなければ送らない", async () => {
+    await record(PRACTICE);
+    expect(fake.requests.find(({ path }) => path === "/whisper")?.body).not.toHaveProperty("initial_prompt");
+
+    fake.requests.length = 0;
+    const body = JSON.stringify({ ...DEFAULT_SETTINGS, terms: ["Example Kit", "foo-bar.js"] });
+    await json(await send("/api/settings", { method: "PUT", body, type: "application/json" }));
+    await record(PRACTICE);
+    expect(fake.requests.find(({ path }) => path === "/whisper")?.body).toMatchObject({ initial_prompt: "Example Kit, foo-bar.js" });
+  });
+
   test("間違いの種類・文法・カードにする文を足す前の添削は、それらを null にして読める", async () => {
     const done = await record(PRACTICE);
     const old = {

@@ -119,7 +119,7 @@ const settled = (id: number) =>
 
 describe("POST /api/records/reset", () => {
   test("練習の記録と教材、カードへの答え、録音と音、終わった仕事を消し、メニュー・設定・場面から作ったカードの文は残す", async () => {
-    const settings = { ...DEFAULT_SETTINGS, level: "normal", unit: "past" };
+    const settings = { ...DEFAULT_SETTINGS, level: "normal", unit: "past", terms: ["Example Kit"] };
     await json(await send("/api/settings", { method: "PUT", body: settings }));
     const menu = await json<unknown>(await send("/api/menu"));
     await log({ itemId: "shadowing", amount: 10, source: { url: "https://example.com/a", memo: "記事" } });

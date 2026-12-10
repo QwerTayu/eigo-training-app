@@ -59,7 +59,7 @@ describe("whisper", () => {
       [0.4, false],
       [15.6, true],
     ]);
-    const { text, words } = await transcriber.transcribe(audio);
+    const { text, words } = await transcriber.transcribe(audio, []);
 
     expect(inputs.map(({ task, language }) => [task, language])).toEqual([
       ["transcribe", "en"],
@@ -76,24 +76,39 @@ describe("whisper", () => {
     expect(third?.start).toBeCloseTo((lengths[0]! + lengths[1]!) / 1000 + 1, 3);
   });
 
+  test("固有名詞があれば、切ったどれにも「, 」でつないで initial_prompt として送る。なければ initial_prompt を付けない", async () => {
+    const inputs: WhisperInput[] = [];
+    const transcriber = whisper(async (input) => {
+      inputs.push(input);
+      return { text: "hi", segments: [{ words: [{ word: "hi", start: 0, end: 0.4 }] }] };
+    });
+    await transcriber.transcribe(pcm([[45, true]]), ["Example Kit", "foo-bar.js"]);
+    expect(inputs.map(({ initial_prompt }) => initial_prompt)).toEqual(["Example Kit, foo-bar.js", "Example Kit, foo-bar.js"]);
+
+    inputs.length = 0;
+    await transcriber.transcribe(pcm([[2, true]]), []);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).not.toHaveProperty("initial_prompt");
+  });
+
   test("語の時刻は、送った音の長さの中に収める。記号だけの空の語は落とす", async () => {
     const transcriber = whisper(async () => ({
       text: "hello",
       segments: [{ words: [{ word: "hello", start: -0.5, end: 9 }, { word: "  ", start: 1, end: 1 }, { word: "x", start: "1" }] }],
     }));
-    expect((await transcriber.transcribe(pcm([[2, true]]))).words).toEqual([{ word: "hello", start: 0, end: 2 }]);
+    expect((await transcriber.transcribe(pcm([[2, true]]), [])).words).toEqual([{ word: "hello", start: 0, end: 2 }]);
   });
 
   test("whisper が投げたら providerError、答えの形が違えば badOutput にする", async () => {
     const audio = pcm([[2, true]]);
-    expect((await failureOf(whisper(() => Promise.reject(new Error("upstream"))).transcribe(audio))).reason).toBe("providerError");
-    expect((await failureOf(whisper(async () => ({ text: "hi" })).transcribe(audio))).reason).toBe("badOutput");
-    expect((await failureOf(whisper(async () => ({ text: "hi", segments: [{}] })).transcribe(audio))).reason).toBe("badOutput");
-    expect((await failureOf(whisper(async () => "hi").transcribe(audio))).reason).toBe("badOutput");
+    expect((await failureOf(whisper(() => Promise.reject(new Error("upstream"))).transcribe(audio, []))).reason).toBe("providerError");
+    expect((await failureOf(whisper(async () => ({ text: "hi" })).transcribe(audio, []))).reason).toBe("badOutput");
+    expect((await failureOf(whisper(async () => ({ text: "hi", segments: [{}] })).transcribe(audio, []))).reason).toBe("badOutput");
+    expect((await failureOf(whisper(async () => "hi").transcribe(audio, []))).reason).toBe("badOutput");
   });
 
   test("何も聞き取れなかった答えは、語のない文字起こしにする", async () => {
-    expect(await whisper(async () => ({ text: "", segments: [] })).transcribe(pcm([[2, false]]))).toEqual({ text: "", words: [] });
+    expect(await whisper(async () => ({ text: "", segments: [] })).transcribe(pcm([[2, false]]), [])).toEqual({ text: "", words: [] });
   });
 });
 
@@ -109,7 +124,7 @@ describe("connectTranscriber", () => {
         },
       },
     });
-    expect((await transcriber.transcribe(pcm([[1, true]]))).text).toBe("hi");
+    expect((await transcriber.transcribe(pcm([[1, true]]), [])).text).toBe("hi");
     expect(models).toEqual([WHISPER_MODEL]);
     expect(WHISPER_MODEL).toBe("@cf/openai/whisper-large-v3-turbo");
   });

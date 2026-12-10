@@ -891,12 +891,13 @@ export class Notebook extends DurableObject<Env> {
 
   /**
    * 録音を文字にして、数を数える。文字にできたら音を消し、同じトランザクションで添削する仕事を並べる。
-   * 添削は、文字にできたときの設定の LLM に頼む。
+   * 添削は、文字にできたときの設定の LLM に頼む。固有名詞は、文字にするときの設定のものを whisper に渡す。
    */
   async #transcribe(job: JobOf<"transcribeRecording">): Promise<void> {
     const { recordingId } = job.input;
     try {
-      const { text, words } = await this.transcriber().transcribe(parseWav(this.#audio(AUDIO_TABLES.recording, recordingId)));
+      const audio = parseWav(this.#audio(AUDIO_TABLES.recording, recordingId));
+      const { text, words } = await this.transcriber().transcribe(audio, this.settings().terms);
       const numbers: SpeechNumbers = measureSpeech(words);
       if (numbers.words === 0) throw new JobFailure("noSpeech", "No words were recognized in the recording");
       this.#settle(job, () => {
@@ -946,7 +947,7 @@ export class Notebook extends DurableObject<Env> {
   async #transcribeCheck(job: JobOf<"transcribeCardCheck">): Promise<void> {
     const { checkId } = job.input;
     try {
-      const { words } = await this.transcriber().transcribe(parseWav(this.#audio(AUDIO_TABLES.check, checkId)));
+      const { words } = await this.transcriber().transcribe(parseWav(this.#audio(AUDIO_TABLES.check, checkId)), this.settings().terms);
       const spoken = measureSpeech(words).words;
       if (spoken === 0) throw new JobFailure("noSpeech", "No words were recognized in the recording");
       this.#settle(job, () => {
