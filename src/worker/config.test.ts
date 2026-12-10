@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { ANTHROPIC_API_URL, ConfigError, readAccessConfig, readClaudeConfig, readConfig, readQwenConfig } from "./config.ts";
+import {
+  ANTHROPIC_API_URL,
+  ConfigError,
+  readAccessConfig,
+  readClaudeConfig,
+  readConfig,
+  readQwenConfig,
+  readReportClient,
+} from "./config.ts";
 
 const AUD = "0123456789abcdef".repeat(4);
 
@@ -48,6 +56,22 @@ describe("readAccessConfig", () => {
     for (const ACCESS_AUD of [AUD.toUpperCase(), AUD.slice(1), undefined]) {
       expect(() => readAccessConfig({ ACCESS_TEAM_DOMAIN: "test-team.cloudflareaccess.com", ACCESS_AUD })).toThrow(ConfigError);
     }
+  });
+});
+
+describe("readReportClient", () => {
+  const CLIENT_ID = "0123456789abcdef".repeat(2) + ".access";
+
+  test("サービストークンの Client ID を読む。書かなければ null で、どのサービストークンも通さない", () => {
+    expect(readReportClient({ ACCESS_REPORT_CLIENT_ID: CLIENT_ID })).toBe(CLIENT_ID);
+    expect(readReportClient({})).toBeNull();
+  });
+
+  test("形が違うか、wrangler.example.jsonc の例の値のままなら ConfigError", () => {
+    for (const ACCESS_REPORT_CLIENT_ID of ["", CLIENT_ID.toUpperCase(), CLIENT_ID.slice(1), ` ${CLIENT_ID}`, "0123456789abcdef".repeat(2), 1]) {
+      expect(() => readReportClient({ ACCESS_REPORT_CLIENT_ID })).toThrow(ConfigError);
+    }
+    expect(() => readReportClient({ ACCESS_REPORT_CLIENT_ID: `${"0".repeat(32)}.access` })).toThrow(/example value/);
   });
 });
 

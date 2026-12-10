@@ -41,6 +41,8 @@ const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 const QWEN_URL = /^http:\/\/(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(:\d{1,5})?$/;
 const AUDIENCE = /^[0-9a-f]{64}$/;
 const NOTEBOOK = /^[a-z0-9][a-z0-9-]{0,39}$/;
+// サービストークンの Client ID の形。Cloudflare の文書の例（<32 桁の 16 進>.access）による。
+const CLIENT_ID = /^[0-9a-f]{32}\.access$/;
 /** NOTEBOOK_NAME を書かないときの帳面の名前。 */
 export const DEFAULT_NOTEBOOK = "me";
 
@@ -49,6 +51,7 @@ export const DEFAULT_NOTEBOOK = "me";
 const EXAMPLE_TEAM_DOMAIN = "example.cloudflareaccess.com";
 const EXAMPLE_AUDIENCE = /^0{64}$/;
 const EXAMPLE_QWEN_HOST = "192.0.2.1";
+const EXAMPLE_CLIENT_ID = /^0{32}\.access$/;
 
 export function readConfig(vars: { readonly TIME_ZONE?: unknown; readonly NOTEBOOK_NAME?: unknown }): AppConfig {
   const { TIME_ZONE: timeZone, NOTEBOOK_NAME: notebook = DEFAULT_NOTEBOOK } = vars;
@@ -77,6 +80,22 @@ export function readAccessConfig(vars: { readonly ACCESS_TEAM_DOMAIN?: unknown; 
     throw new ConfigError("ACCESS_AUD is still the example value. Set the AUD of your own Access app");
   }
   return { issuer: `https://${teamDomain}`, audience };
+}
+
+/**
+ * 日報の GET /api/report を読んでよい、Access のサービストークンの Client ID。書かなければ null で、どのサービストークンも通さない。
+ * Client ID は秘密ではないが、自分の環境の値なので wrangler.jsonc にだけ書く。Client Secret は日報の仕組みの側にだけ置く。
+ */
+export function readReportClient(vars: { readonly ACCESS_REPORT_CLIENT_ID?: unknown }): string | null {
+  const { ACCESS_REPORT_CLIENT_ID: clientId } = vars;
+  if (clientId === undefined) return null;
+  if (typeof clientId !== "string" || !CLIENT_ID.test(clientId)) {
+    throw new ConfigError("Write ACCESS_REPORT_CLIENT_ID as the service token's Client ID (<32 hex digits>.access)");
+  }
+  if (EXAMPLE_CLIENT_ID.test(clientId)) {
+    throw new ConfigError("ACCESS_REPORT_CLIENT_ID is still the example value. Set the Client ID of your own service token");
+  }
+  return clientId;
 }
 
 /** Anthropic の API に送る設定。鍵は secret の ANTHROPIC_API_KEY にしか置かない。 */

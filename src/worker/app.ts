@@ -19,6 +19,7 @@ export interface Env extends LlmEnv, TranscriberEnv {
   readonly NOTEBOOK_NAME?: unknown;
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
+  readonly ACCESS_REPORT_CLIENT_ID?: unknown;
   /** 手元の入口（dev.ts）だけが読む。Claude への頼みを、手元の偽の LLM に送る。 */
   readonly ANTHROPIC_BASE_URL?: unknown;
   /** 手元の入口（dev.ts）だけが読む。録音の文字起こしを、手元の偽の whisper に送る。 */
@@ -35,6 +36,8 @@ const STATUS = {
   signIn: 401,
   /** ほかのページから来た。 */
   foreignPage: 403,
+  /** Access の JWT は正しいが、この経路には通さない。サービストークンで読めるのは、決めたものの GET /api/report だけ。 */
+  forbidden: 403,
   notFound: 404,
   methodNotAllowed: 405,
   badRequest: 400,

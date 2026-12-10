@@ -29,6 +29,10 @@
     // 例の値のままなら、/api は 500 の misconfigured を返す。
     "ACCESS_TEAM_DOMAIN": "example.cloudflareaccess.com",
     "ACCESS_AUD": "0000000000000000000000000000000000000000000000000000000000000000",
+    // 日報の仕組みが GET /api/report を読むときの、Access のサービストークンの Client ID。
+    // サービストークンで通れるのは、ここに書いたものの GET /api/report だけ。書かなければ、どのサービストークンも 403。
+    // Client Secret は日報の仕組みの側にだけ置き、ここにも secret にも入れない。
+    // "ACCESS_REPORT_CLIENT_ID": "00000000000000000000000000000000.access",
     // カードの文を作る Claude のモデル。短い文を 10 組作るだけなので、速くて安い Haiku にしている。
     // 鍵は secret の ANTHROPIC_API_KEY に置き、ここには書かない。
     "CLAUDE_MODEL": "claude-haiku-5-5",

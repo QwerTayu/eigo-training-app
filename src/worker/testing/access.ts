@@ -50,6 +50,7 @@ export class FakeAccess {
     const payload = {
       iss: `https://${this.teamDomain}`,
       aud: [this.audience],
+      email: "someone@example.com",
       sub: "me",
       type: "app",
       iat: now,
@@ -58,6 +59,12 @@ export class FakeAccess {
       ...claims,
     };
     return new SignJWT(payload).setProtectedHeader({ alg, kid: key.kid, typ: "JWT" }).sign(key.privateKey);
+  }
+
+  /** サービストークンで通ったリクエストに Access が付ける JWT。email と nbf がなく、sub は空で、common_name が Client ID。 */
+  serviceToken(clientId: string, options: TokenOptions = {}): Promise<string> {
+    const claims = { email: undefined, nbf: undefined, sub: "", common_name: clientId, ...options.claims };
+    return this.token({ ...options, claims });
   }
 }
 
