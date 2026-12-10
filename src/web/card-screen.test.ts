@@ -117,6 +117,13 @@ describe("batchText と levelChangeText", () => {
     expect(batchText({ ...input, fromMistakes: true })).toBe("ふつう（B1）で、録音で間違いの多い「過去形」と、「現在形」を練習する文を 10 組作る。");
   });
 
+  test("言えなかった言い回しを混ぜてもらうなら、その数を書く", () => {
+    expect(batchText({ ...input, missed: ["push back", "by card"] })).toBe(
+      "ふつう（B1）で、「過去形」と「現在形」を練習する文を 10 組作る。最近言えなかった言い回し 2 つも、場面に合えば使う。",
+    );
+    expect(batchText({ ...input, missed: [] })).toBe("ふつう（B1）で、「過去形」と「現在形」を練習する文を 10 組作る。");
+  });
+
   test("難しさを変えたときだけ、変えたわけと新しい難しさを知らせる", () => {
     expect(levelChangeText(input)).toBeNull();
     expect(levelChangeText({ ...input, levelChange: "harder" })).toBe("言えたが 8 割以上だったので、難しさを「ふつう」に上げた");

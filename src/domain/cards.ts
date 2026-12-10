@@ -93,6 +93,11 @@ export interface GenerateCardsInput {
   readonly levelChange: LevelChange;
   /** `grammar` の最初の文法を、録音の添削の間違いが多いので選んだか。 */
   readonly fromMistakes: boolean;
+  /**
+   * 最近カードで言えなかった言い回しの、多いものから。いくつかの文で使ってもらう。
+   * この欄を足す前に並べた仕事にはない。
+   */
+  readonly missed?: readonly string[];
 }
 
 /** 文を作る仕事の結果。`skipped` は、前からある英文と同じだったので入れなかった数。 */

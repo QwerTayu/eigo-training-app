@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { CardReply } from "../domain/again-reasons.ts";
+import { type CardReply, MISSED_TO_REUSE, missedRanking, type ReasonedAnswer } from "../domain/again-reasons.ts";
 import {
   type CardAttempt,
   type CardCheck,
@@ -519,6 +519,7 @@ export class Notebook extends DurableObject<Env> {
    *
    * 難しさは、設定の難しさから始め、その難しさで作ったカードへの答えを見て 1 段ずつ変え、変えたら設定にも書く。
    * 文法は、設定の単元か、文法ごとの答えから選ぶ。単元を決めていなければ、直近の録音の添削で間違いの多い文法を先にする。
+   * 直近にカードで言えなかった言い回しは、多いものから MISSED_TO_REUSE まで、作る文で使ってもらう。
    *
    * `replaceUnseen` なら、並べる前に、まだ一度も答えていないカードを捨てる。答えたカードと、録音の間違いから作ったカードは残す。
    * 終わっていない仕事を返すときは、捨てない。
@@ -540,7 +541,8 @@ export class Notebook extends DurableObject<Env> {
       }
       const { level, change } = nextLevel(settings.level, this.#levelAnswers(settings.level));
       if (change !== null) this.replaceSettings({ ...settings, level });
-      const weak = unit === null ? weakGrammar(this.#correctedSince(addDays(today, 1 - MISTAKE_WINDOW_DAYS)), today) : null;
+      const recentFrom = addDays(today, 1 - MISTAKE_WINDOW_DAYS);
+      const weak = unit === null ? weakGrammar(this.#correctedSince(recentFrom), today) : null;
       const input: GenerateCardsInput = {
         scenes,
         count: CARDS_PER_BATCH,
@@ -548,6 +550,9 @@ export class Notebook extends DurableObject<Env> {
         grammar: chooseGrammar(unit, this.#grammarAnswers(), weak),
         levelChange: change,
         fromMistakes: weak !== null,
+        missed: missedRanking(this.#reasonedSince(recentFrom), today)
+          .slice(0, MISSED_TO_REUSE)
+          .map(({ phrase }) => phrase),
       };
       [job] = this.#jobs(
         "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES ('generateCards', 'queued', ?, ?, 0, ?) RETURNING *",
@@ -847,6 +852,14 @@ export class Notebook extends DurableObject<Env> {
       )
       .toArray()
       .flatMap((row) => (isGrammarId(row.grammar) ? [{ ...toAnswer(row), grammar: row.grammar }] : []));
+  }
+
+  /** `from` の日からの、わけを付けたもう一度。古い順。 */
+  #reasonedSince(from: Day): ReasonedAnswer[] {
+    return this.#sql
+      .exec<{ day: string; reason: string }>("SELECT day, reason FROM card_answers WHERE reason IS NOT NULL AND day >= ? ORDER BY id", from)
+      .toArray()
+      .map(({ day, reason }) => ({ day: day as Day, reason: JSON.parse(reason) }));
   }
 
   /** `from` の日からの、添削した録音。古い順。 */

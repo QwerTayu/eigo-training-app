@@ -39,12 +39,16 @@ export function afterAnswer(session: CardSession, cardId: CardId, result: Review
   return result === "said" ? { ...session, queue: rest, cleared: session.cleared + 1 } : { ...session, queue: [...rest, card] };
 }
 
-/** 文を作っている間に出す、作る文の難しさと文法。録音の間違いが多いので選んだ文法は、そう書く。 */
-export function batchText({ level, grammar, count, fromMistakes }: GenerateCardsInput): string {
+/**
+ * 文を作っている間に出す、作る文の難しさと文法。録音の間違いが多いので選んだ文法は、そう書く。
+ * 言えなかった言い回しを混ぜてもらうなら、その数も書く。
+ */
+export function batchText({ level, grammar, count, fromMistakes, missed = [] }: GenerateCardsInput): string {
   const { name, cefr } = LEVEL_INFO[level];
   const names = grammar.map((id) => `「${grammarOf(id).name}」`);
   const patterns = fromMistakes ? `録音で間違いの多い${names.join("と、")}` : names.join("と");
-  return `${name}（${cefr}）で、${patterns}を練習する文を ${count} 組作る。`;
+  const reuse = missed.length === 0 ? "" : `最近言えなかった言い回し ${missed.length} つも、場面に合えば使う。`;
+  return `${name}（${cefr}）で、${patterns}を練習する文を ${count} 組作る。${reuse}`;
 }
 
 /** 答えに合わせて難しさを変えたときの知らせ。変えていなければ null。 */

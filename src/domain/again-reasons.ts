@@ -1,6 +1,7 @@
 // もう一度のわけ。カードの画面で「もう一度」を押したあとに、自分で 1 つ選ぶ。選ばずに飛ばしてもよい。
 // 言えなかった語と言い回しは、次に作る文に混ぜてもらい、記録の画面に並べる。文法の間違いは、記録の画面の間違いの表に数える。
-import { isMistakeCategory, type MistakeCategory } from "./mistakes.ts";
+import { addDays, type Day } from "./day.ts";
+import { isMistakeCategory, MISTAKE_WINDOW_DAYS, type MistakeCategory } from "./mistakes.ts";
 import { InvalidInput, readRecord, readText } from "./parse.ts";
 
 /**
@@ -73,4 +74,42 @@ function parseAgainReason(value: unknown): AgainReason {
     default:
       throw new InvalidInput('Set reason.kind to "words", "grammar" or "slow"');
   }
+}
+
+/** わけを付けたもう一度 1 回。 */
+export interface ReasonedAnswer {
+  readonly day: Day;
+  readonly reason: AgainReason;
+}
+
+/** 言えなかった言い回しと、言えなかった回数。 */
+export interface MissedPhrase {
+  readonly phrase: string;
+  readonly count: number;
+}
+
+/** 次に作る文に混ぜてもらう、言えなかった言い回しの数。1 回に作る 10 組の半分まで。 */
+export const MISSED_TO_REUSE = 5;
+
+/** 直近 MISTAKE_WINDOW_DAYS 日に入る日か。今日の分も入れる。 */
+function isRecent(day: Day, today: Day): boolean {
+  return day <= today && day >= addDays(today, 1 - MISTAKE_WINDOW_DAYS);
+}
+
+/** 同じ言い回しかを見分ける鍵。大文字と小文字、引用符の形の違いは同じと見る。 */
+const phraseKey = (phrase: string) => phrase.normalize("NFKC").toLowerCase().replace(/[‘’]/g, "'");
+
+/**
+ * 直近 MISTAKE_WINDOW_DAYS 日に言えなかった言い回しの、多い順。同じ数なら、最後に言えなかったのが新しい順。
+ * 1 回の答えの中に同じ言い回しが 2 つあっても 1 回と数え、書き方はいちばん新しいものにする。
+ * `answers` は古い順で、期間の外のものが混ざっていてよい。
+ */
+export function missedRanking(answers: readonly ReasonedAnswer[], today: Day): MissedPhrase[] {
+  const counted = new Map<string, { phrase: string; count: number; last: number }>();
+  answers.forEach(({ day, reason }, at) => {
+    if (reason.kind !== "words" || !isRecent(day, today)) return;
+    const once = new Map(reason.missed.map((phrase) => [phraseKey(phrase), phrase]));
+    for (const [key, phrase] of once) counted.set(key, { phrase, count: (counted.get(key)?.count ?? 0) + 1, last: at });
+  });
+  return [...counted.values()].sort((a, b) => b.count - a.count || b.last - a.last).map(({ phrase, count }) => ({ phrase, count }));
 }

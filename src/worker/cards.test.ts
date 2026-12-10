@@ -329,6 +329,29 @@ describe("答えに合わせた難しさと文法", () => {
     expect((await enqueue()).input).toMatchObject({ level: "normal", levelChange: null });
   });
 
+  test("最近言えなかった言い回しは、多いものから 5 つまで、次の 10 組で使うよう LLM に渡す", async () => {
+    const first = await generated();
+    const missed = [["push back", "the"], ["the"], ["on time", "by card"], ["the", "push back"], ["get in"], ["to go"]];
+    for (const [i, card] of first.queue.entries()) {
+      const phrases = missed[i];
+      await reply(card.id, phrases ? { result: "again", reason: { kind: "words", missed: phrases } } : { result: "said" });
+    }
+    const queued = await enqueue();
+    expect(queued.input.missed).toEqual(["the", "push back", "to go", "get in", "on time"]);
+    await finished(queued.id);
+    const user = String((fake.requests.at(-1)?.body.messages as { content: string }[] | undefined)?.[0]?.content);
+    expect(user).toContain(`"reuse":${JSON.stringify(queued.input.missed)}`);
+  });
+
+  test("言えなかった言い回しがなければ、何も渡さない", async () => {
+    const first = await generated();
+    for (const card of first.queue) await reply(card.id, { result: "again", reason: { kind: "slow" } });
+    const queued = await enqueue();
+    expect(queued.input.missed).toEqual([]);
+    await finished(queued.id);
+    expect(String((fake.requests.at(-1)?.body.messages as { content: string }[] | undefined)?.[0]?.content)).not.toContain("reuse");
+  });
+
   test("単元を決めていれば、答えに関わらずその文法で作る", async () => {
     const first = await generated();
     for (const card of first.queue) await answer(card.id, "said");

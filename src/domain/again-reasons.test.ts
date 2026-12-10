@@ -1,6 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { englishWords, missedPhrases, parseCardReply } from "./again-reasons.ts";
+import { type AgainReason, englishWords, missedPhrases, missedRanking, parseCardReply, type ReasonedAnswer } from "./again-reasons.ts";
+import { addDays, type Day } from "./day.ts";
 import { InvalidInput } from "./parse.ts";
+
+const TODAY = "2026-12-10" as Day;
+const words = (day: Day, ...missed: string[]): ReasonedAnswer => ({ day, reason: { kind: "words", missed } });
+const other = (day: Day, reason: AgainReason): ReasonedAnswer => ({ day, reason });
 
 describe("englishWords", () => {
   test("空白で区切り、語の前後の記号を外す。語の中の ' と - は残し、記号だけのものは札にしない", () => {
@@ -76,5 +81,39 @@ describe("parseCardReply", () => {
       { result: "again", reason: { kind: "words", missed: Array.from({ length: 21 }, () => "a") } },
     ];
     for (const value of bad) expect(() => parseCardReply(value), JSON.stringify(value).slice(0, 80)).toThrow(InvalidInput);
+  });
+});
+
+describe("missedRanking", () => {
+  test("直近 4 週の言えなかった言い回しを、多い順に数える。同じ数なら、最後に言えなかったのが新しい順", () => {
+    const answers = [
+      words(addDays(TODAY, -3), "push back", "the"),
+      words(addDays(TODAY, -2), "by card"),
+      other(addDays(TODAY, -2), { kind: "slow" }),
+      other(addDays(TODAY, -1), { kind: "grammar", category: "article" }),
+      words(addDays(TODAY, -1), "push back"),
+      words(TODAY, "the"),
+      words(TODAY, "on time"),
+    ];
+    expect(missedRanking(answers, TODAY)).toEqual([
+      { phrase: "the", count: 2 },
+      { phrase: "push back", count: 2 },
+      { phrase: "on time", count: 1 },
+      { phrase: "by card", count: 1 },
+    ]);
+  });
+
+  test("大文字と小文字、引用符の形だけ違うものは同じに数え、いちばん新しい書き方で出す。1 回の答えの中の 2 つ目は数えない", () => {
+    const answers = [words(addDays(TODAY, -1), "I’m", "Could you", "could you"), words(TODAY, "I'm", "the", "the")];
+    expect(missedRanking(answers, TODAY)).toEqual([
+      { phrase: "I'm", count: 2 },
+      { phrase: "the", count: 1 },
+      { phrase: "could you", count: 1 },
+    ]);
+  });
+
+  test("27 日前までを数え、28 日前と、今日より後の日は数えない", () => {
+    const answers = [words(addDays(TODAY, -28), "too old"), words(addDays(TODAY, -27), "kept"), words(addDays(TODAY, 1), "tomorrow")];
+    expect(missedRanking(answers, TODAY)).toEqual([{ phrase: "kept", count: 1 }]);
   });
 });

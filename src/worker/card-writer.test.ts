@@ -87,6 +87,17 @@ describe("cardRequest", () => {
     });
   });
 
+  test("最近言えなかった言い回しがあれば reuse として渡し、新しい文で使うよう頼む。なければ何も足さない", () => {
+    const reuse = cardRequest({ ...INPUT, missed: ["push back", "by card"] }, []).user;
+    expect(reuse).toContain(JSON.stringify({ scenes: INPUT.scenes, avoid: [], reuse: ["push back", "by card"] }));
+    expect(reuse).toContain('could not come up with the words and phrases in "reuse"');
+    for (const input of [{ ...INPUT, missed: [] }, INPUT]) {
+      const user = cardRequest(input, []).user;
+      expect(user).toContain(JSON.stringify({ scenes: INPUT.scenes, avoid: [] }));
+      expect(user).not.toContain("reuse");
+    }
+  });
+
   test("難しさごとに、目安の語数を変える", () => {
     expect(cardRequest({ ...INPUT, level: "normal" }, []).user).toContain("CEFR B1. Write each English sentence in about 6 to 12 words");
     expect(cardRequest({ ...INPUT, level: "hard" }, []).user).toContain("CEFR B2. Write each English sentence in about 8 to 16 words");

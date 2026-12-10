@@ -34,6 +34,9 @@ const LEVEL_STYLE: Readonly<Record<Level, string>> = {
   hard: "one or two sentences; less common words are fine when a fluent speaker would use them",
 };
 
+/** 最近言えなかった言い回しを、新しい文でもう一度言ってもらう頼み。 */
+const REUSE = `On recent cards, the learner could not come up with the words and phrases in "reuse". Use each of them in one card where it fits a scene naturally, in a new sentence, so the learner says it again. Skip any that do not fit the scenes or the level.`;
+
 const MAX_JA = 80;
 const MAX_EN = 160;
 const MAX_RULE = 60;
@@ -41,8 +44,11 @@ const MAX_PHRASE = 40;
 const MAX_PHRASE_JA = 30;
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
-/** `avoid` は、もう帳面にある英文。同じ文を作らないように見せる。 */
-export function cardRequest({ scenes, count, level, grammar }: GenerateCardsInput, avoid: readonly string[]): LlmRequest {
+/**
+ * `avoid` は、もう帳面にある英文。同じ文を作らないように見せる。
+ * 最近言えなかった言い回し（`missed`）があれば `reuse` として見せ、場面に合うものを 1 つずつ、新しい文で使ってもらう。
+ */
+export function cardRequest({ scenes, count, level, grammar, missed = [] }: GenerateCardsInput, avoid: readonly string[]): LlmRequest {
   const { cefr, words } = LEVEL_INFO[level];
   const [main, mixed] = grammar;
   const patterns = grammar.map((id) => `- ${id}: ${grammarOf(id).prompt}`).join("\n");
@@ -56,7 +62,8 @@ export function cardRequest({ scenes, count, level, grammar }: GenerateCardsInpu
       `Write ${count} cards.`,
       `Level: CEFR ${cefr}. Write each English sentence in about ${words[0]} to ${words[1]} words: ${LEVEL_STYLE[level]}.`,
       `Grammar patterns:\n${patterns}\n${share}`,
-      JSON.stringify({ scenes, avoid }),
+      ...(missed.length === 0 ? [] : [REUSE]),
+      JSON.stringify(missed.length === 0 ? { scenes, avoid } : { scenes, avoid, reuse: missed }),
     ].join("\n\n"),
     schema: {
       type: "object",
