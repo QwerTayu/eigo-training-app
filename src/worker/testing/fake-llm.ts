@@ -1,5 +1,5 @@
 // 手元とテストで使う、偽の LLM と偽の whisper。本物の LLM と Workers AI には、どこにも送らない。127.0.0.1 だけで待つ。
-// - Anthropic の POST /v1/messages と Ollama の POST /api/chat に、決まったカードか、決まった添削で答える。
+// - Anthropic の POST /v1/messages と Ollama の POST /api/chat に、決まったカードか、決まった添削か、決まった確かめで答える。
 // - POST /whisper に、Workers AI の whisper と同じ形で答える。音の大きいところに、決まった文の語を並べる。
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
@@ -166,6 +166,20 @@ export function correctionAnswer({ rewrite, mistakes, phrases }: Feedback): unkn
   };
 }
 
+/** 偽の LLM が、確かめで最初のカードに返す、文法の間違いのわけ。 */
+export const FAKE_JUDGE_REASON = "見本と同じ形に直す。";
+
+/** カードの確かめの答え。最初のカードは文法の間違いにして見本の英語に直し、ほかのカードは通じたことにする。 */
+export function judgeAnswer(cards: readonly { readonly index: number; readonly model: string }[]): unknown {
+  return {
+    cards: cards.map(({ index, model }) =>
+      index === 0
+        ? { index, verdict: "grammar-mistake", corrected: model, reason: FAKE_JUDGE_REASON, category: "tense" }
+        : { index, verdict: "ok", corrected: "", reason: "", category: "none" },
+    ),
+  };
+}
+
 /** 場面を順に回して並べる。1 回分の CARDS_PER_BATCH 枚で、どの場面も出る。 */
 const ROUND_ROBIN: readonly FakeCard[] = [0, 1, 2, 3].flatMap((i) =>
   DEFAULT_SETTINGS.scenes.flatMap((scene) => {
@@ -219,6 +233,7 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
     const text = () => {
       if (answer?.kind === "text") return answer.text;
       if (isCorrection(body)) return JSON.stringify(correctionAnswer(FAKE_FEEDBACK));
+      if (isJudging(body)) return JSON.stringify(judgeAnswer(judgedCards(body)));
       return JSON.stringify({ cards: nextCards(enumOf(body, "scene"), enumOf(body, "grammar")) });
     };
     const model = typeof body.model === "string" ? body.model : "fake";
@@ -260,6 +275,24 @@ function schemaOf(body: Readonly<Record<string, unknown>>): unknown {
 /** 添削を頼まれたか。添削の Schema には rewrite がある。 */
 function isCorrection(body: Readonly<Record<string, unknown>>): boolean {
   return (schemaOf(body) as { properties?: { rewrite?: unknown } } | undefined)?.properties?.rewrite !== undefined;
+}
+
+/** カードの確かめを頼まれたか。確かめの Schema のカードには verdict がある。 */
+function isJudging(body: Readonly<Record<string, unknown>>): boolean {
+  const schema = schemaOf(body) as { properties?: { cards?: { items?: { properties?: { verdict?: unknown } } } } } | undefined;
+  return schema?.properties?.cards?.items?.properties?.verdict !== undefined;
+}
+
+/** 確かめを頼まれたカード。頼みの最後の user の文が、`{ cards: [...] }` の JSON。 */
+function judgedCards(body: Readonly<Record<string, unknown>>): { index: number; model: string }[] {
+  const messages = Array.isArray(body.messages) ? (body.messages as { role?: unknown; content?: unknown }[]) : [];
+  const user = messages.findLast(({ role }) => role === "user")?.content;
+  try {
+    const { cards } = JSON.parse(String(user)) as { cards?: { index: number; model: string }[] };
+    return cards ?? [];
+  } catch {
+    return [];
+  }
 }
 
 /** 頼みの JSON Schema にある、カードの欄の選び方の一覧。場面がなければ見本の場面、文法がなければ空。 */
