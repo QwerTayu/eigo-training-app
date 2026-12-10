@@ -151,4 +151,37 @@ describe.skipIf(!existsSync(CHROME))("カードの画面", () => {
       await page.browserContext().close();
     }
   });
+
+  test("残りが 1 枚のカードをもう一度にすると、表に戻ってめくるへフォーカスが移り、答えは 1 回だけ残る", { timeout: 60_000 }, async () => {
+    const page = await openCards([SHORT], VIEWPORTS[0] ?? { width: 390, height: 844 });
+    /** 答えが届き、画面が答えのあとの形になるまで待ってから、見えているものを読む。 */
+    const after = async (answers: number) => {
+      await expect.poll(() => notebook.answers.length).toBe(answers);
+      await page.evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+      return JSON.parse(
+        String(
+          await page.evaluate(`JSON.stringify({
+            english: document.querySelector(".flash-en") !== null,
+            buttons: [...document.querySelectorAll("main button")].map(({ textContent }) => textContent).filter((text) => text !== "設定"),
+            focused: document.activeElement?.textContent ?? null,
+          })`),
+        ),
+      );
+    };
+    await page.click(".next");
+    await page.waitForSelector(".flash-en");
+    await page.click(".answers .answer");
+    expect(await after(1)).toEqual({ english: false, buttons: ["めくる"], focused: "めくる" });
+    expect(notebook.answers).toEqual([{ cardId: SHORT.id, result: "again" }]);
+
+    await page.click(".next");
+    await page.waitForSelector(".flash-en");
+    await page.click(".answers .next");
+    await page.waitForSelector(".status");
+    expect(notebook.answers).toEqual([
+      { cardId: SHORT.id, result: "again" },
+      { cardId: SHORT.id, result: "said" },
+    ]);
+    await page.browserContext().close();
+  });
 });

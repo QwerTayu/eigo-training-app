@@ -36,6 +36,8 @@ export function Cards() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [judgeShown, setJudgeShown] = useJudgeShown();
+  /** 答えた回数。残りが 1 枚で同じカードをまた出すときも、出し直したと分かるようにする。 */
+  const [turn, setTurn] = useState(0);
   // 設定の画面の「カードの画面の設定で変える」は、`#cards/settings` で開く。
   const [settingsOpen, setSettingsOpen] = useState(() => location.hash === CARD_SETTINGS_HASH);
   const visible = useVisible();
@@ -84,7 +86,7 @@ export function Cards() {
   useEffect(() => {
     if (focusNext.current) flipButton.current?.focus({ preventScroll: true });
     focusNext.current = false;
-  }, [card?.id]);
+  }, [card?.id, turn]);
 
   useEffect(() => {
     if (!settingsOpen && settingsWasOpen.current) settingsButton.current?.focus({ preventScroll: true });
@@ -106,6 +108,9 @@ export function Cards() {
     if (load.kind !== "ready") return;
     practice.touch(true);
     focusNext.current = true;
+    // 次のカードを表から出す。残りが 1 枚で「もう一度」にしたときは、同じカードを表に戻す。
+    setFlipped(null);
+    setTurn((count) => count + 1);
     const ticket = ++answered.current;
     const before = load.session;
     setLoad({ kind: "ready", session: afterAnswer(before, card.id, result) });
