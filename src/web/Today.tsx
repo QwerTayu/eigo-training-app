@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { TodayView } from "../domain/today.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchToday } from "./api.ts";
-import { dailyNote, formatDay, range } from "./format.ts";
+import { dailyNote, formatDay, nextReason, range } from "./format.ts";
 import { CheckIcon, PlusIcon } from "./icons.tsx";
 import { PracticeSheet } from "./PracticeSheet.tsx";
 import { ACTIVITY } from "./practice-sheet.ts";
@@ -112,7 +112,9 @@ export function Today() {
 }
 
 function Page({ view, onOpen }: { view: TodayView; onOpen: Open }) {
-  const next = view.daily.find(({ item, met }) => !item.optional && !met)?.item;
+  const { next } = view;
+  const activity = next?.item.cadence === "daily" ? next.item.activity : undefined;
+  const reason = next?.reason && <small>{nextReason(next.reason)}</small>;
   return (
     <>
       <header class="masthead">
@@ -196,13 +198,15 @@ function Page({ view, onOpen }: { view: TodayView; onOpen: Open }) {
         </section>
       )}
 
-      {next?.activity ? (
-        <a class="next stock" href={ACTIVITY[next.activity].hash}>
-          {ACTIVITY[next.activity].next}
+      {activity ? (
+        <a class="next stock" href={ACTIVITY[activity].hash}>
+          {ACTIVITY[activity].next}
+          {reason}
         </a>
       ) : next ? (
-        <button type="button" class="next stock" aria-haspopup="dialog" onClick={(event) => onOpen(next.id, event.currentTarget)}>
-          次は{next.label}
+        <button type="button" class="next stock" aria-haspopup="dialog" onClick={(event) => onOpen(next.item.id, event.currentTarget)}>
+          次は{next.item.label}
+          {reason}
         </button>
       ) : (
         <p class="done-note">
