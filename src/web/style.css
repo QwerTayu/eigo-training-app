@@ -393,6 +393,8 @@ h1 {
   flex-direction: column;
   padding: 7px 16px;
   line-height: 1.25;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .next > small {
