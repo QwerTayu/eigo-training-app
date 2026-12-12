@@ -16,6 +16,7 @@ import {
   picksOf,
   readSourceInput,
   sheetNote,
+  withChoice,
 } from "./practice-sheet.ts";
 
 const [shadowing, , review, talk] = parseMenu(sample);
@@ -31,6 +32,13 @@ describe("minuteChoices", () => {
 
   test("記録できる上限より多い分は出さない", () => {
     expect(minuteChoices({ kind: "minutes", min: 600 })).toEqual([595, 600]);
+  });
+});
+
+describe("withChoice", () => {
+  test("測った分数が札になければ後ろに足し、あれば並びを変えない", () => {
+    expect(withChoice([5, 10, 15, 20], 8)).toEqual([5, 10, 15, 20, 8]);
+    expect(withChoice([5, 10, 15, 20], 15)).toEqual([5, 10, 15, 20]);
   });
 });
 

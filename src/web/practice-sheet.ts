@@ -24,6 +24,11 @@ export function minuteChoices({ min }: MinutesTarget): number[] {
   return [min - 5, min, min + 5, min + 10, min + 15].filter((minutes) => minutes >= 1 && minutes <= MAX_AMOUNT).slice(0, 4);
 }
 
+/** ストップウォッチで測った分数が下の札になければ、後ろに足した札の並び。手で選び直せる。 */
+export function withChoice(choices: readonly number[], minutes: number): number[] {
+  return choices.includes(minutes) ? [...choices] : [...choices, minutes];
+}
+
 /** シートの見出しの下の一言。`毎日 10 分、今日は 10 分 済み`、`今週 1 / 1〜2 回` */
 export function sheetNote(progress: Progress): string {
   if ("count" in progress) return `今週 ${progress.count} / ${range(progress.item.target)} 回`;

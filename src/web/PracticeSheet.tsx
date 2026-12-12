@@ -20,7 +20,20 @@ import {
   readSourceInput,
   sheetNote,
   unitOf,
+  withChoice,
 } from "./practice-sheet.ts";
+import { useVisible } from "./practice-time.ts";
+import {
+  clockText,
+  elapsedOf,
+  loadWatch,
+  minutesOf,
+  type Stopwatch,
+  saveWatch,
+  startWatch,
+  stopWatch,
+  type WatchStorage,
+} from "./stopwatch.ts";
 
 /** 教材の候補を探している間に、様子を見に行く間。 */
 const POLL_MS = 3000;
@@ -50,7 +63,11 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   const closeButton = useRef<HTMLButtonElement>(null);
   const urlField = useRef<HTMLInputElement>(null);
   const dayLine = useRef<HTMLParagraphElement>(null);
-  const [minutes, setMinutes] = useState(item.target.min);
+  // 止めたストップウォッチがあれば、その分数から始める。
+  const [minutes, setMinutes] = useState(() => {
+    const watch = daily ? loadWatch(browserStorage, item.id) : null;
+    return watch && watch.startedAt === null ? minutesOf(watch.elapsedMs) : item.target.min;
+  });
   const [url, setUrl] = useState("");
   const [memo, setMemo] = useState("");
   /** 書いた教材の難しさの感想。押さなければ null で、教材と一緒に記録に付ける。 */
@@ -151,8 +168,9 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
     const source = sourceOrStop();
     if (source === undefined) return;
     const failure = await apply(() => logPractice(item.id, amount, source === null ? null : { source, difficulty }));
-    if (failure) setStatus(FAILURE_TEXT[failure]);
-    else onLogged(`${item.label} ${amount} ${unit}を記録した`);
+    if (failure) return setStatus(FAILURE_TEXT[failure]);
+    saveWatch(browserStorage, item.id, null);
+    onLogged(`${item.label} ${amount} ${unit}を記録した`);
   };
 
   /** 録音の画面へ、書いた教材を渡す。URL の形が違えば進まない。 */
@@ -385,11 +403,13 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
           </a>
         )}
 
+        {daily && <Watch itemId={item.id} onStop={setMinutes} />}
+
         {item.cadence === "daily" && (
           <fieldset class="amounts">
             <legend class="field-label">やった分数</legend>
             <div class="chips">
-              {minuteChoices(item.target).map((choice) => (
+              {withChoice(minuteChoices(item.target), minutes).map((choice) => (
                 <label class="chip" key={choice}>
                   <input
                     type="radio"
@@ -420,5 +440,73 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
         </p>
       </div>
     </dialog>
+  );
+}
+
+/** ストップウォッチを覚えておく、この端末のブラウザ。 */
+const browserStorage: WatchStorage = () => localStorage;
+
+/**
+ * 時間を測る欄。始めた時刻と止めるまでの長さを練習ごとに覚えるので、シートを閉じても、アプリを閉じても数え続ける。
+ * 画面に出す数は、シートを開いて画面が見えている間だけ、1 秒ごとに書き換える。止めると、やった分数に入れる。
+ */
+function Watch({ itemId, onStop }: { itemId: string; onStop: (minutes: number) => void }) {
+  const [watch, setWatch] = useState(() => loadWatch(browserStorage, itemId));
+  const [now, setNow] = useState(Date.now);
+  const first = useRef<HTMLButtonElement>(null);
+  const visible = useVisible();
+  const running = watch !== null && watch.startedAt !== null;
+  const elapsed = watch === null ? 0 : elapsedOf(watch, now);
+
+  // 見えるようになったらすぐに、それからは次の秒の変わり目ごとに書き換える。
+  useEffect(() => {
+    if (visible) setNow(Date.now());
+  }, [visible]);
+  useEffect(() => {
+    if (!running || !visible) return;
+    const timer = setTimeout(() => setNow(Date.now()), 1000 - (elapsed % 1000) + 10);
+    return () => clearTimeout(timer);
+  }, [running, visible, now]);
+
+  const change = (next: Stopwatch | null, at: number) => {
+    setWatch(next);
+    setNow(at);
+    saveWatch(browserStorage, itemId, next);
+  };
+
+  const toggle = () => {
+    const at = Date.now();
+    if (watch === null || watch.startedAt === null) return change(startWatch(watch, at), at);
+    const stopped = stopWatch(watch, at);
+    change(stopped, at);
+    onStop(minutesOf(stopped.elapsedMs));
+  };
+
+  /** やり直すと、このボタンは消える。フォーカスを始めるボタンへ移す。 */
+  const reset = () => {
+    change(null, Date.now());
+    first.current?.focus();
+  };
+
+  return (
+    <section class="watch" aria-labelledby="sheet-watch-title">
+      <h3 id="sheet-watch-title" class="field-label">
+        時間を測る
+      </h3>
+      <p class="watch-clock" role="timer" data-running={String(running)}>
+        {clockText(elapsed)}
+      </p>
+      <div class="watch-buttons">
+        <button type="button" ref={first} class="plain stock" onClick={toggle}>
+          {watch === null ? "始める" : running ? "止める" : "続ける"}
+        </button>
+        {watch !== null && (
+          <button type="button" class="plain stock" onClick={reset}>
+            やり直す
+          </button>
+        )}
+      </div>
+      {(watch === null || running) && <p class="hint">止めると、やった分数に入る。</p>}
+    </section>
   );
 }

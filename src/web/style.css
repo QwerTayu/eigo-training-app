@@ -2420,6 +2420,38 @@ html:has(.sheet[open]) {
   margin: 2px 0 0 -10px;
 }
 
+/* 時間を測る欄。時計は桁をそろえ、ボタンは同じ幅で並べる。 */
+.watch {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.watch h3 {
+  margin: 0;
+}
+
+.watch-clock {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 48px;
+  font-weight: 500;
+  line-height: 1.1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-buttons {
+  display: grid;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
+  gap: 10px;
+}
+
+.watch-buttons .plain {
+  min-height: 48px;
+}
+
 /* やった分数。丸い札の形の、1 つだけ選ぶもの。選んだ札を --ink の地にする。 */
 .amounts {
   margin: 0;
@@ -2441,6 +2473,11 @@ html:has(.sheet[open]) {
   justify-content: center;
   font-size: 16px;
   cursor: pointer;
+}
+
+/* ストップウォッチの分数を足して 5 つになったら、375px の幅の 1 行に収まるよう狭める。 */
+.amounts .chips:has(> :nth-child(5)) .chip {
+  min-width: 56px;
 }
 
 .amounts .chip:has(input:checked) {

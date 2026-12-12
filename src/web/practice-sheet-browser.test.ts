@@ -14,6 +14,7 @@ import type { MaterialsView } from "../domain/materials.ts";
 import { parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import type { SourceUrl } from "../domain/sources.ts";
+import type { NextSignals } from "../domain/suggest.ts";
 import { todayView } from "../domain/today.ts";
 import { CHROME } from "../../tools/chrome.ts";
 
@@ -42,32 +43,36 @@ const MATERIALS: MaterialsView = {
   canAsk: true,
 };
 
+/** 復習のカードが 12 枚たまった帳面。今日の画面は、カードの練習をすすめる。 */
+const DUE_CARDS: NextSignals = { dueCards: 12, lastDone: {}, lastRecorded: TODAY, lastMistake: null, lastMeasured: TODAY };
+
 const TYPES: Readonly<Record<string, string>> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 const SHOTS = process.env.SHEET_SHOTS;
 
 let browser: Browser;
 let server: Server;
 let base: string;
+/** 今日の画面の答えを決める、帳面の数。テストごとに入れ替える。 */
+let signals: NextSignals = DUE_CARDS;
 
 beforeAll(async () => {
   if (!existsSync(CHROME)) return;
   const web = mkdtempSync(join(tmpdir(), "eigo-sheet-"));
   const config = fileURLToPath(new URL("../../vite.config.ts", import.meta.url));
   await build({ configFile: config, logLevel: "error", build: { outDir: web, emptyOutDir: true } });
-  const today = todayView({
-    menu: parseMenu(sample),
-    today: TODAY,
-    entries: [],
-    practiced: new Set(),
-    signals: { dueCards: 12, lastDone: {}, lastRecorded: TODAY, lastMistake: null, lastMeasured: TODAY },
-  });
   server = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? "/", "http://127.0.0.1");
     const reply = (status: number, value: unknown) => {
       response.writeHead(status, { "content-type": "application/json" });
       response.end(JSON.stringify(value));
     };
-    if (pathname === "/api/today") return reply(200, today);
+    if (pathname === "/api/today") {
+      return reply(200, todayView({ menu: parseMenu(sample), today: TODAY, entries: [], practiced: new Set(), signals }));
+    }
+    // 記録は残さず、今日の画面を返すだけ。
+    if (pathname === "/api/log" && request.method === "POST") {
+      return reply(200, todayView({ menu: parseMenu(sample), today: TODAY, entries: [], practiced: new Set(), signals }));
+    }
     if (pathname === "/api/sources/shadowing") return reply(200, { sources: [] });
     if (pathname === "/api/materials/shadowing") return reply(200, MATERIALS);
     // Service Worker は入れない。テストごとに、組み立てた画面をそのまま読む。
@@ -93,19 +98,40 @@ afterAll(async () => {
   server?.close();
 });
 
-/** シャドーイングのシートを開き、教材の候補が出るまで待つ。外への読み込みは止める。 */
-async function openSheet(viewport: { width: number; height: number }): Promise<Page> {
-  const context = await browser.createBrowserContext();
-  const page = await context.newPage();
-  await page.setRequestInterception(true);
-  page.on("request", (request) => void (request.url().startsWith(base) ? request.continue() : request.abort()));
-  await page.setViewport({ ...viewport, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  await page.goto(`${base}/`);
+/**
+ * 今日の画面を開く。外への読み込みは止める。
+ * 端末の時計は、localStorage の `test.offset` の分だけ進めて見せる。読み込み直しても、進めたまま。
+ */
+async function openToday(viewport: { width: number; height: number }, page?: Page): Promise<Page> {
+  if (!page) {
+    const context = await browser.createBrowserContext();
+    page = await context.newPage();
+    await page.setRequestInterception(true);
+    page.on("request", (request) => void (request.url().startsWith(base) ? request.continue() : request.abort()));
+    await page.setViewport({ ...viewport, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await page.evaluateOnNewDocument(`{
+      const real = Date.now.bind(Date);
+      Date.now = () => real() + Number(localStorage.getItem("test.offset") ?? 0);
+    }`);
+    await page.goto(`${base}/`);
+  } else {
+    await page.reload();
+  }
   await page.waitForSelector('.item[data-item="shadowing"]');
-  await page.click('.item[data-item="shadowing"]');
-  await page.waitForSelector(".finds li");
   return page;
 }
+
+/** シャドーイングのシートを開き、教材の候補が出るまで待つ。`page` を渡すと、読み込み直してから開く。 */
+async function openSheet(viewport: { width: number; height: number }, page?: Page): Promise<Page> {
+  const opened = await openToday(viewport, page);
+  await opened.click('.item[data-item="shadowing"]');
+  await opened.waitForSelector(".finds li");
+  return opened;
+}
+
+/** 端末の時計を `ms` だけ進める。 */
+const advance = (page: Page, ms: number) =>
+  page.evaluate(`localStorage.setItem("test.offset", String(Number(localStorage.getItem("test.offset") ?? 0) + ${ms}))`);
 
 /** 開く動きが終わってから、`selector` を真ん中に寄せて撮る。 */
 async function shoot(page: Page, name: string, selector: string): Promise<void> {
@@ -225,5 +251,134 @@ describe.skipIf(!existsSync(CHROME))("練習のシート", () => {
       expect(layout.height, size).toBeGreaterThanOrEqual(44);
       await page.browserContext().close();
     }
+  });
+});
+
+describe.skipIf(!existsSync(CHROME))("今日の画面のすすめるボタン", () => {
+  const LONG_REASON: NextSignals = { ...DUE_CARDS, dueCards: 0, lastRecorded: "2026-12-06" as Day, lastMistake: "word-choice" };
+
+  test("わけをボタンの中に 1 行添え、折り返しても画面からはみ出さず、知らせと重ならない", { timeout: 60_000 }, async () => {
+    for (const [name, given, label, reason] of [
+      ["cards", DUE_CARDS, "カードの続きから", "復習のカードが 12 枚たまっている"],
+      ["recording", LONG_REASON, "録音の画面へ", "録音から 4 日空いている。前は語の選び方の間違いが多かった"],
+    ] as const) {
+      signals = given;
+      const page = await openToday({ width: 375, height: 667 });
+      // 記録したあとの知らせを、本物の形で置く。
+      await page.evaluate(`document.querySelector('[role="status"]').innerHTML = '<div class="toast"><span>シャドーイング 10 分を記録した</span></div>'`);
+      await shoot(page, `next-${name}-375x667`, ".next");
+      const layout = await measure<{ texts: string[]; height: number; inside: boolean; toastAbove: boolean; noScroll: boolean }>(
+        page,
+        `const next = document.querySelector(".next");
+        const box = next.getBoundingClientRect();
+        const small = next.querySelector("small").getBoundingClientRect();
+        return {
+          texts: [next.firstChild.textContent, next.querySelector("small").textContent],
+          height: box.height,
+          inside: small.left >= box.left && small.right <= box.right && small.bottom <= box.bottom,
+          toastAbove: document.querySelector(".toast").getBoundingClientRect().bottom <= box.top,
+          noScroll: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+        };`,
+      );
+      expect(layout, name).toMatchObject({ texts: [label, reason], inside: true, toastAbove: true, noScroll: true });
+      expect(layout.height, name).toBeGreaterThanOrEqual(56);
+      await page.browserContext().close();
+    }
+    signals = DUE_CARDS;
+  });
+});
+
+describe.skipIf(!existsSync(CHROME))("時間を測る欄", () => {
+  const MINUTE = 60_000;
+  const clock = (page: Page) => page.$eval(".watch-clock", (element) => element.textContent);
+  const buttons = (page: Page) => page.$$eval(".watch-buttons button", (all) => all.map((button) => button.textContent));
+  const chips = (page: Page) =>
+    measure<{ labels: string[]; checked: string | null }>(
+      page,
+      `const chips = [...document.querySelectorAll(".amounts .chip")];
+      return {
+        labels: chips.map((chip) => chip.firstChild.nextSibling.textContent),
+        checked: chips.find((chip) => chip.querySelector("input").checked)?.firstChild.nextSibling.textContent ?? null,
+      };`,
+    );
+
+  test("やった分数の上に置き、時計は桁をそろえ、ボタンは同じ幅で 44px 以上、画面からはみ出さない", { timeout: 60_000 }, async () => {
+    const page = await openSheet({ width: 375, height: 667 });
+    await shoot(page, "watch-idle-375x667", ".watch");
+    await page.click(".watch-buttons button");
+    await advance(page, 7 * MINUTE + 42_000);
+    await page.waitForFunction(`/^07:4[2-5]$/.test(document.querySelector(".watch-clock").textContent)`);
+    await shoot(page, "watch-running-375x667", ".watch");
+    const layout = await measure<{ above: boolean; font: string; numeric: string; widths: number[]; heights: number[]; noScroll: boolean }>(
+      page,
+      `const buttons = [...document.querySelectorAll(".watch-buttons button")].map((button) => button.getBoundingClientRect());
+      const clock = getComputedStyle(document.querySelector(".watch-clock"));
+      return {
+        above: document.querySelector(".watch").getBoundingClientRect().bottom <= document.querySelector(".amounts").getBoundingClientRect().top,
+        font: clock.fontFamily,
+        numeric: clock.fontVariantNumeric,
+        widths: buttons.map(({ width }) => Math.round(width)),
+        heights: buttons.map(({ height }) => height),
+        noScroll: document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+      };`,
+    );
+    expect(await buttons(page)).toEqual(["止める", "やり直す"]);
+    expect(layout).toMatchObject({ above: true, numeric: "tabular-nums", noScroll: true });
+    expect(layout.font).toMatch(/^"Geist Mono"/);
+    expect(new Set(layout.widths).size).toBe(1);
+    for (const height of layout.heights) expect(height).toBeGreaterThanOrEqual(44);
+    await page.browserContext().close();
+  });
+
+  test("閉じても読み込み直しても数え続け、止めると近い分を札に足して選び、記録のボタンに出す", { timeout: 60_000 }, async () => {
+    let page = await openSheet({ width: 375, height: 667 });
+    expect(await clock(page)).toBe("00:00");
+    expect(await buttons(page)).toEqual(["始める"]);
+    await page.click(".watch-buttons button");
+
+    // アプリを閉じている間に 7 分 42 秒たった。
+    await advance(page, 7 * MINUTE + 42_000);
+    page = await openSheet({ width: 375, height: 667 }, page);
+    expect(await clock(page)).toMatch(/^07:4[2-5]$/);
+    expect(await buttons(page)).toEqual(["止める", "やり直す"]);
+
+    await page.click(".watch-buttons button");
+    expect(await buttons(page)).toEqual(["続ける", "やり直す"]);
+    expect(await chips(page)).toEqual({ labels: ["5", "10", "15", "20", "8"], checked: "8" });
+    expect(await page.$eval(".sheet .next", (button) => button.textContent)).toBe("終わった、8 分を記録");
+    // 足した札も、375px の幅の 1 行に並べる。
+    expect(await measure<number>(page, `return new Set([...document.querySelectorAll(".amounts .chip")].map((chip) => chip.getBoundingClientRect().top)).size`)).toBe(1);
+    await shoot(page, "watch-stopped-375x667", ".amounts");
+    const stopped = await clock(page);
+
+    // 止めている間は数えない。読み込み直しても、止めた分数から始める。
+    await advance(page, 5 * MINUTE);
+    page = await openSheet({ width: 375, height: 667 }, page);
+    expect(await clock(page)).toBe(stopped);
+    expect(await chips(page)).toEqual({ labels: ["5", "10", "15", "20", "8"], checked: "8" });
+
+    // 手で選び直せる。続けると、止めたところから数える。
+    await page.click(".amounts .chip:nth-child(2)");
+    expect(await page.$eval(".sheet .next", (button) => button.textContent)).toBe("終わった、10 分を記録");
+    await page.click(".watch-buttons button");
+    await advance(page, 18_000);
+    await page.waitForFunction(`/^08:0[0-3]$/.test(document.querySelector(".watch-clock").textContent)`);
+
+    // やり直すと 0 に戻り、始めるボタンへフォーカスを移す。
+    await page.click(".watch-buttons button:nth-child(2)");
+    expect(await clock(page)).toBe("00:00");
+    expect(await buttons(page)).toEqual(["始める"]);
+    expect(await page.evaluate(`document.activeElement.textContent`)).toBe("始める");
+    expect(await page.evaluate(`localStorage.getItem("stopwatch.shadowing")`)).toBeNull();
+
+    // 記録すると、その練習のストップウォッチを消す。
+    await page.click(".watch-buttons button");
+    await advance(page, 3 * MINUTE);
+    await page.click(".watch-buttons button");
+    expect(await page.evaluate(`localStorage.getItem("stopwatch.shadowing")`)).not.toBeNull();
+    await page.click(".sheet .next");
+    await page.waitForSelector("dialog.sheet", { hidden: true });
+    expect(await page.evaluate(`localStorage.getItem("stopwatch.shadowing")`)).toBeNull();
+    await page.browserContext().close();
   });
 });
