@@ -16,7 +16,7 @@ const minutes = (on: Day, itemId: string, amount: number): LogEntry => ({ id: ne
 
 /** `on` を今日とした今日の画面。`practiced` は分を記録した日。 */
 const viewOf = (on: Day, entries: readonly LogEntry[], practiced: readonly Day[] = entries.map(({ day }) => day)) =>
-  todayView({ menu, today: on, entries, practiced: new Set(practiced) });
+  todayView({ menu, today: on, entries, practiced: new Set(practiced), signals: { dueCards: 0, lastDone: {}, lastRecorded: null, lastMistake: null, lastMeasured: null } });
 
 const numbers = (wordsPerMinute: number): SpeechNumbers => ({ words: wordsPerMinute, speakingSeconds: 60, wordsPerMinute, silences: 2 });
 

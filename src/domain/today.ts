@@ -1,5 +1,6 @@
 import { addDays, type Day, weekStart } from "./day.ts";
 import type { DailyItem, Menu, PracticeItem, WeeklyItem } from "./menu.ts";
+import { type NextSignals, type Suggestion, suggestNext } from "./suggest.ts";
 
 /** 記録 1 件。`unit` は、記録したときの練習の数え方。 */
 export interface LogEntry {
@@ -40,6 +41,8 @@ export interface TodayView {
   readonly streak: number;
   readonly daily: readonly DailyProgress[];
   readonly weekly: readonly WeeklyProgress[];
+  /** 下のボタンですすめる練習。null なら、今日の目標に届いている。 */
+  readonly next: Suggestion | null;
 }
 
 /** 任意でない毎日の練習の、下の分数の合計。 */
@@ -69,6 +72,7 @@ export function todayView(input: {
   readonly today: Day;
   readonly entries: readonly LogEntry[];
   readonly practiced: ReadonlySet<Day>;
+  readonly signals: NextSignals;
 }): TodayView {
   const { menu, today } = input;
   const monday = weekStart(today);
@@ -82,22 +86,26 @@ export function todayView(input: {
       null,
     );
 
+  const daily = menu
+    .filter((item): item is DailyItem => item.cadence === "daily")
+    .map((item) => {
+      const minutes = sum(ofToday, item.id, "minutes");
+      return { item, minutes, met: minutes >= item.target.min, lastEntry: lastEntry(item.id) };
+    });
+  const weekly = menu
+    .filter((item): item is WeeklyItem => item.cadence === "weekly")
+    .map((item) => {
+      const count = sum(thisWeek, item.id, "times");
+      return { item, count, met: count >= item.target.min, lastEntry: lastEntry(item.id) };
+    });
+
   return {
     today,
     minutes: ofToday.reduce((total, { unit, amount }) => (unit === "minutes" ? total + amount : total), 0),
     goal: dailyGoal(menu),
     streak: streak(input.practiced, today),
-    daily: menu
-      .filter((item): item is DailyItem => item.cadence === "daily")
-      .map((item) => {
-        const minutes = sum(ofToday, item.id, "minutes");
-        return { item, minutes, met: minutes >= item.target.min, lastEntry: lastEntry(item.id) };
-      }),
-    weekly: menu
-      .filter((item): item is WeeklyItem => item.cadence === "weekly")
-      .map((item) => {
-        const count = sum(thisWeek, item.id, "times");
-        return { item, count, met: count >= item.target.min, lastEntry: lastEntry(item.id) };
-      }),
+    daily,
+    weekly,
+    next: suggestNext({ today, daily, weekly }, input.signals),
   };
 }

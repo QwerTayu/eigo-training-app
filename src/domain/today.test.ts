@@ -48,7 +48,7 @@ describe("streak", () => {
 
 describe("todayView", () => {
   const view = (entries: readonly LogEntry[], practiced = days()) =>
-    todayView({ menu, today: WEDNESDAY, entries, practiced });
+    todayView({ menu, today: WEDNESDAY, entries, practiced, signals: { dueCards: 0, lastDone: {}, lastRecorded: null, lastMistake: null, lastMeasured: null } });
 
   test("何も記録していなければ、メニューの順に 0 が並ぶ", () => {
     const empty = view([]);

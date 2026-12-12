@@ -77,6 +77,7 @@ import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
+import { mostCommonMistake, type NextSignals } from "../domain/suggest.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
 import { parseWav } from "../domain/wav.ts";
 import type { Env } from "./app.ts";
@@ -385,7 +386,33 @@ export class Notebook extends DurableObject<Env> {
         .toArray()
         .map(({ day }) => day as Day),
     );
-    return todayView({ menu: this.menu(), today, entries, practiced });
+    return todayView({ menu: this.menu(), today, entries, practiced, signals: this.#nextSignals(today) });
+  }
+
+  /** 下のボタンですすめる練習を決めるのに、今日までの帳面から読むもの。 */
+  #nextSignals(today: Day): NextSignals {
+    const lastDone = this.#sql
+      .exec<{ item_id: string; day: string }>("SELECT item_id, MAX(day) AS day FROM logs WHERE day <= ? GROUP BY item_id", today)
+      .toArray();
+    const [due] = this.#sql
+      .exec<{ count: number }>("SELECT COUNT(*) AS count FROM card_reviews WHERE due <= ? AND reviewed_on <> ?", today, today)
+      .toArray();
+    const [recorded] = this.#sql
+      .exec<{ any: string | null; measured: string | null }>(
+        "SELECT MAX(day) AS any, MAX(CASE WHEN mode = 'measured' THEN day END) AS measured FROM recordings WHERE day <= ?",
+        today,
+      )
+      .toArray();
+    const [corrected] = this.#sql
+      .exec<{ feedback: string }>("SELECT feedback FROM recordings WHERE day <= ? AND feedback IS NOT NULL ORDER BY id DESC LIMIT 1", today)
+      .toArray();
+    return {
+      dueCards: due?.count ?? 0,
+      lastDone: Object.fromEntries(lastDone.map(({ item_id, day }) => [item_id, day as Day])),
+      lastRecorded: (recorded?.any ?? null) as Day | null,
+      lastMistake: mostCommonMistake(corrected ? toFeedback(corrected.feedback) : null),
+      lastMeasured: (recorded?.measured ?? null) as Day | null,
+    };
   }
 
   /** 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。教材と感想は、どの練習の記録にも付けられる。 */

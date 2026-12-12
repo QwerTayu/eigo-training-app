@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { addDays, type Day, dayAt, parseDay, weekStart } from "./day.ts";
+import { addDays, type Day, dayAt, daysBetween, parseDay, weekStart } from "./day.ts";
 
 const day = (value: string) => parseDay(value) ?? expect.unreachable(value);
 
@@ -24,6 +24,15 @@ describe("addDays", () => {
   test("月と年をまたぐ", () => {
     expect(addDays(day("2026-12-31"), 1)).toBe("2027-01-01");
     expect(addDays(day("2027-03-01"), -1)).toBe("2027-02-28");
+  });
+});
+
+describe("daysBetween", () => {
+  test("月と年をまたいで日数を数え、前の日なら負にする", () => {
+    expect(daysBetween(day("2026-12-30"), day("2027-01-02"))).toBe(3);
+    expect(daysBetween(day("2028-02-28"), day("2028-03-01"))).toBe(2);
+    expect(daysBetween(day("2026-12-09"), day("2026-12-09"))).toBe(0);
+    expect(daysBetween(day("2026-12-09"), day("2026-12-02"))).toBe(-7);
   });
 });
 

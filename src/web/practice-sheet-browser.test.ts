@@ -54,7 +54,13 @@ beforeAll(async () => {
   const web = mkdtempSync(join(tmpdir(), "eigo-sheet-"));
   const config = fileURLToPath(new URL("../../vite.config.ts", import.meta.url));
   await build({ configFile: config, logLevel: "error", build: { outDir: web, emptyOutDir: true } });
-  const today = todayView({ menu: parseMenu(sample), today: TODAY, entries: [], practiced: new Set() });
+  const today = todayView({
+    menu: parseMenu(sample),
+    today: TODAY,
+    entries: [],
+    practiced: new Set(),
+    signals: { dueCards: 12, lastDone: {}, lastRecorded: TODAY, lastMistake: null, lastMeasured: TODAY },
+  });
   server = createServer((request, response) => {
     const { pathname } = new URL(request.url ?? "/", "http://127.0.0.1");
     const reply = (status: number, value: unknown) => {

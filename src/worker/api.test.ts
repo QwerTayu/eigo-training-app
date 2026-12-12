@@ -49,6 +49,58 @@ describe("GET /api/today", () => {
     expect(first.weekly.map(({ item, count }) => [item.label, count])).toEqual([["英語で人と話す", 0]]);
   });
 
+  test("下のボタンですすめる練習とわけを、帳面の録音・カード・記録から決めて返す", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    const on = today();
+    try {
+      // まだ録音していない。
+      expect((await view(await send("/api/today"))).next).toMatchObject({
+        item: { id: "record-review" },
+        reason: { kind: "recordingGap", days: null, mistake: null },
+      });
+
+      // 4 日前に、測る録音と練習の録音をして、練習の録音で冠詞を 2 つ間違えた。
+      const mistake = { said: "a", better: "b", why: "c", category: "article", grammar: null, sentence: null };
+      const feedback = JSON.stringify({ rewrite: "", mistakes: [mistake, mistake], phrases: [] });
+      await storage.exec(
+        `INSERT INTO recordings (day, created_at, topic_id, topic_title, mode, duration_ms, feedback)
+         VALUES (?, 0, 't', 'Topic', 'measured', 60000, NULL), (?, 1, 't', 'Topic', 'practice', 60000, ?)`,
+        addDays(on, -4),
+        addDays(on, -4),
+        feedback,
+      );
+      expect((await view(await send("/api/today"))).next).toMatchObject({
+        item: { id: "record-review" },
+        reason: { kind: "recordingGap", days: 4, mistake: "article" },
+      });
+
+      // 期日の来た復習のカードが 10 枚ある。今日もう答えたカードは数えない。
+      for (let i = 0; i < 11; i++) {
+        await storage.exec(
+          "INSERT INTO cards (id, scene, ja, en, en_key, created_at) VALUES (?, 's', 'ja', ?, ?, 0)",
+          1000 + i,
+          `Card ${i}.`,
+          `card ${i}`,
+        );
+        await storage.exec(
+          "INSERT INTO card_reviews (card_id, box, due, reviewed_on, reviewed_at, introduced_on) VALUES (?, 1, ?, ?, 0, ?)",
+          1000 + i,
+          on,
+          i === 0 ? on : addDays(on, -1),
+          addDays(on, -1),
+        );
+      }
+      expect((await view(await send("/api/today"))).next).toMatchObject({
+        item: { id: "ja-to-en" },
+        reason: { kind: "dueCards", cards: 10 },
+      });
+    } finally {
+      await storage.exec("DELETE FROM card_reviews");
+      await storage.exec("DELETE FROM cards");
+      await storage.exec("DELETE FROM recordings");
+    }
+  });
+
   test("答えはキャッシュさせない", async () => {
     const response = await send("/api/today");
     expect(response.headers.get("Cache-Control")).toBe("no-store");
