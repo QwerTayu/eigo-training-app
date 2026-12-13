@@ -13,13 +13,22 @@ import type { Day } from "../domain/day.ts";
 import type { MaterialsView } from "../domain/materials.ts";
 import { parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
-import type { SourceUrl } from "../domain/sources.ts";
+import type { ItemSourcesView, SourceUrl } from "../domain/sources.ts";
 import type { NextSignals } from "../domain/suggest.ts";
 import { todayView } from "../domain/today.ts";
 import { CHROME } from "../../tools/chrome.ts";
 
 const TODAY = "2026-12-10" as Day;
 const CANDIDATE_URLS = ["https://example.com/talks/1", "https://example.com/podcast/2"];
+
+/** 前に使った教材。1 つはメモがあり、1 つは URL だけ。 */
+const SOURCE_URLS = ["https://example.com/past/1", "https://example.com/past/2"];
+const SOURCES: ItemSourcesView = {
+  sources: [
+    { url: SOURCE_URLS[0] as SourceUrl, memo: "A past episode", days: 3, lastDay: "2026-12-09" as Day, difficulty: "right" },
+    { url: SOURCE_URLS[1] as SourceUrl, memo: null, days: 1, lastDay: "2026-12-01" as Day, difficulty: null },
+  ],
+};
 
 const MATERIALS: MaterialsView = {
   job: null,
@@ -73,7 +82,7 @@ beforeAll(async () => {
     if (pathname === "/api/log" && request.method === "POST") {
       return reply(200, todayView({ menu: parseMenu(sample), today: TODAY, entries: [], practiced: new Set(), signals }));
     }
-    if (pathname === "/api/sources/shadowing") return reply(200, { sources: [] });
+    if (pathname === "/api/sources/shadowing") return reply(200, SOURCES);
     if (pathname === "/api/materials/shadowing") return reply(200, MATERIALS);
     // Service Worker は入れない。テストごとに、組み立てた画面をそのまま読む。
     if (pathname.startsWith("/api/") || pathname === "/sw.js") return reply(404, { reason: "notFound" });
@@ -146,6 +155,49 @@ async function measure<T>(page: Page, body: string): Promise<T> {
   return JSON.parse(String(await page.evaluate(`JSON.stringify((() => { ${body} })())`))) as T;
 }
 
+/** 行の「開く」の形と、真ん中を押したときに行のボタンと「開く」のそれぞれに届くかを測る。 */
+const openRows = (page: Page, selector: string) =>
+  measure<unknown[]>(
+    page,
+    `return [...document.querySelectorAll(${JSON.stringify(selector)})].map((row) => {
+      const button = row.querySelector("button");
+      const link = row.querySelector("a");
+      const at = (element) => {
+        element.scrollIntoView({ block: "center" });
+        const box = element.getBoundingClientRect();
+        return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest("a, button") === element;
+      };
+      const box = link.getBoundingClientRect();
+      const row_ = row.getBoundingClientRect();
+      return {
+        text: link.textContent,
+        href: link.getAttribute("href"),
+        target: link.target,
+        rel: link.rel,
+        insideButton: link.closest("button") !== null,
+        buttonReached: at(button),
+        linkReached: at(link),
+        bigEnough: box.width >= 44 && box.height >= 44,
+        rightOfButton: box.left >= button.getBoundingClientRect().right,
+        inRow: box.right <= row_.right + 10.5 && box.right <= document.documentElement.clientWidth,
+      };
+    });`,
+  );
+
+/** 押すと新しいタブで開く「開く」の、行の見込み。 */
+const opensAt = (href: string) => ({
+  text: "開く",
+  href,
+  target: "_blank",
+  rel: "noopener noreferrer",
+  insideButton: false,
+  buttonReached: true,
+  linkReached: true,
+  bigEnough: true,
+  rightOfButton: true,
+  inRow: true,
+});
+
 const VIEWPORTS = [
   { width: 375, height: 667 },
   { width: 390, height: 844 },
@@ -157,46 +209,67 @@ describe.skipIf(!existsSync(CHROME))("練習のシート", () => {
       const size = `${viewport.width}x${viewport.height}`;
       const page = await openSheet(viewport);
       await shoot(page, `candidates-${size}`, ".finds");
-      const rows = await measure<unknown[]>(
-        page,
-        `return [...document.querySelectorAll(".finds li")].map((row) => {
-          const button = row.querySelector("button");
-          const link = row.querySelector("a");
-          const at = (element) => {
-            element.scrollIntoView({ block: "center" });
-            const box = element.getBoundingClientRect();
-            return document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest("a, button") === element;
-          };
-          const box = link.getBoundingClientRect();
-          const row_ = row.getBoundingClientRect();
-          return {
-            text: link.textContent,
-            href: link.getAttribute("href"),
-            target: link.target,
-            rel: link.rel,
-            insideButton: link.closest("button") !== null,
-            buttonReached: at(button),
-            linkReached: at(link),
-            bigEnough: box.width >= 44 && box.height >= 44,
-            rightOfButton: box.left >= button.getBoundingClientRect().right,
-            inRow: box.right <= row_.right + 10.5 && box.right <= document.documentElement.clientWidth,
-          };
-        });`,
-      );
-      const expected = CANDIDATE_URLS.map((href) => ({
-        text: "開く",
-        href,
-        target: "_blank",
-        rel: "noopener noreferrer",
-        insideButton: false,
-        buttonReached: true,
-        linkReached: true,
-        bigEnough: true,
-        rightOfButton: true,
-        inRow: true,
-      }));
+      const rows = await openRows(page, ".finds li");
+      const expected = CANDIDATE_URLS.map(opensAt);
       expect(rows, size).toEqual(expected);
       expect(await measure<boolean>(page, "return document.documentElement.scrollWidth <= document.documentElement.clientWidth"), size).toBe(true);
+      await page.browserContext().close();
+    }
+  });
+
+  test("前に使った教材の行にも、右の端に「開く」を置き、真ん中を押せば、それぞれ行のボタンと開くに届く", { timeout: 60_000 }, async () => {
+    for (const viewport of VIEWPORTS) {
+      const size = `${viewport.width}x${viewport.height}`;
+      const page = await openSheet(viewport);
+      await shoot(page, `past-${size}`, ".picks:not(.finds)");
+      expect(await openRows(page, ".picks:not(.finds) li"), size).toEqual(SOURCE_URLS.map(opensAt));
+      expect(await measure<boolean>(page, "return document.documentElement.scrollWidth <= document.documentElement.clientWidth"), size).toBe(true);
+      await page.browserContext().close();
+    }
+  });
+
+  test("URL の欄に形の合った URL があれば、貼り付けの代わりに、その URL を開く「開く」を欄の右に置く", { timeout: 60_000 }, async () => {
+    for (const viewport of VIEWPORTS) {
+      const size = `${viewport.width}x${viewport.height}`;
+      const page = await openSheet(viewport);
+      expect(await page.$(".url-open"), size).toBeNull();
+
+      await page.click(".picks:not(.finds) li:nth-child(1) button");
+      await page.waitForSelector(".url-open");
+      await shoot(page, `url-open-${size}`, ".source-line");
+      const link = await measure<{ text: string; href: string; target: string; rel: string; bigEnough: boolean; besideField: boolean; reached: boolean }>(
+        page,
+        `const link = document.querySelector(".url-open");
+        const field = document.querySelector("#sheet-url").getBoundingClientRect();
+        link.scrollIntoView({ block: "center" });
+        const box = link.getBoundingClientRect();
+        return {
+          text: link.textContent,
+          href: link.getAttribute("href"),
+          target: link.target,
+          rel: link.rel,
+          bigEnough: box.width >= 44 && box.height >= 44,
+          besideField: box.left >= field.right && box.right <= document.documentElement.clientWidth,
+          reached: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest("a") === link,
+        };`,
+      );
+      expect(link, size).toEqual({
+        text: "開く",
+        href: SOURCE_URLS[0],
+        target: "_blank",
+        rel: "noopener noreferrer",
+        bigEnough: true,
+        besideField: true,
+        reached: true,
+      });
+
+      // 形の違う URL にすると「開く」は消え、欄を空けると前に使った教材の行に戻る。
+      await page.$eval("#sheet-url", (input) => {
+        const field = input as unknown as { value: string; dispatchEvent(event: unknown): void };
+        field.value = "example.com/no-scheme";
+        field.dispatchEvent(new (globalThis as unknown as { Event: new (type: string, init: unknown) => unknown }).Event("input", { bubbles: true }));
+      });
+      await page.waitForFunction(`document.querySelector(".url-open") === null`);
       await page.browserContext().close();
     }
   });
@@ -205,10 +278,10 @@ describe.skipIf(!existsSync(CHROME))("練習のシート", () => {
     const page = await openSheet(VIEWPORTS[0] ?? { width: 375, height: 667 });
     // 新しいタブは開かせず、押したものだけを残す。
     await page.evaluate(`document.addEventListener("click", (event) => {
-      const link = event.target.closest("a.find-open");
+      const link = event.target.closest("a.row-open");
       if (link) { event.preventDefault(); window.opened = link.href; }
     }, true)`);
-    await page.click(".finds li:nth-child(1) .find-open");
+    await page.click(".finds li:nth-child(1) .row-open");
     expect(await page.evaluate("window.opened")).toBe(CANDIDATE_URLS[0]);
     expect(await page.$eval("#sheet-url", (input) => (input as unknown as { value: string }).value)).toBe("");
     expect(await page.$$(".finds li")).toHaveLength(2);

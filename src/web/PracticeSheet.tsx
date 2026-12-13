@@ -290,7 +290,12 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                   setDifficulty(null);
                 }}
               />
-              {canPaste && (
+              {/* 形の合った URL があれば、貼り付けの代わりに、新しいタブで開く「開く」を置く。 */}
+              {typedUrl !== null ? (
+                <a class="plain stock paste url-open" href={typedUrl} target="_blank" rel="noopener noreferrer" aria-label="教材を開く">
+                  開く
+                </a>
+              ) : canPaste && (
                 <button type="button" class="plain stock paste" onClick={() => void paste()}>
                   貼り付け
                 </button>
@@ -346,11 +351,20 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 </h3>
                 <ul>
                   {picksOf(sources, today).map(({ source, title, note }) => (
-                    <li key={source.url}>
+                    <li key={source.url} class="opens">
                       <button type="button" onClick={() => pick(source)}>
                         <span class="recent-title source-title">{title}</span>
                         <span class="recent-note">{note}</span>
                       </button>
+                      <a
+                        class="text-button row-open"
+                        href={source.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${title}を開く`}
+                      >
+                        開く
+                      </a>
                     </li>
                   ))}
                 </ul>
@@ -364,14 +378,14 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 {materials?.found && materials.found.candidates.length > 0 && (
                   <ul>
                     {materials.found.candidates.map((candidate) => (
-                      <li key={candidate.url} class="find">
+                      <li key={candidate.url} class="opens">
                         <button type="button" onClick={() => pickCandidate(candidate)}>
                           <span class="recent-title find-title">{candidate.title}</span>
                           <span class="recent-note">{candidateNote(candidate)}</span>
                           {candidate.reason !== "" && <span class="find-reason">{candidate.reason}</span>}
                         </button>
                         <a
-                          class="text-button find-open"
+                          class="text-button row-open"
                           href={candidate.url}
                           target="_blank"
                           rel="noopener noreferrer"

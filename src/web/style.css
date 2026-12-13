@@ -2369,21 +2369,26 @@ html:has(.sheet[open]) {
   margin-top: 8px;
 }
 
-/* 候補の行は、押すと欄に入れるボタンと、右の端の、新しいタブで開く「開く」を並べる。線は行に引く。 */
-.picks li.find {
+/* 前に使った教材と候補の行は、押すと欄に入れるボタンと、右の端の、新しいタブで開く「開く」を並べる。線は行に引く。 */
+.picks li.opens {
   display: flex;
   align-items: stretch;
   gap: 4px;
   border-bottom: 1px solid var(--rule);
 }
 
-.picks li.find button {
+.picks li.opens button {
   flex: 1 1 auto;
   min-width: 0;
   border-bottom: 0;
 }
 
-.find-open {
+/* URL の欄の右の「開く」。貼り付けと同じ形で、同じ場所に出す。 */
+.url-open {
+  justify-content: center;
+}
+
+.row-open {
   flex-shrink: 0;
   min-width: 56px;
   margin-right: -10px;
