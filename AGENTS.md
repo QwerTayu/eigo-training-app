@@ -12,7 +12,7 @@
   - 環境の値は、git に入れない `wrangler.jsonc` に置く。`wrangler.example.jsonc` とテストには、`example.com`、`192.0.2.1`、`example.cloudflareaccess.com`、0 が 64 個の AUD のような例の値を書く。
   - 自分のメニューは、設定の画面（か `PUT /api/menu`）で帳面に入れる。`src/domain/sample-menu.json` は、誰のものでもない見本のままにする。
   - 自分のカードの場面と録音のお題は、設定の画面（か `PUT /api/settings`）で帳面に入れる。`src/domain/settings.ts` の `DEFAULT_SETTINGS` は、誰のものでもない見本のままにする。
-- **秘密の値は Worker の secret だけに置く。** `wrangler secret put` に標準入力で渡し、コマンドの引数・ファイル・ログに出さない。今使う secret は、カードの文と添削を Claude に頼む `ANTHROPIC_API_KEY` だけ。使わない secret は宣言しない。
+- **秘密の値は Worker の secret だけに置く。** `wrangler secret put` に標準入力で渡し、コマンドの引数・ファイル・ログに出さない。今使う secret は、カードの文と添削を Claude に頼む `ANTHROPIC_API_KEY` と、通知を送る `VAPID_PRIVATE_KEY`（`npm run vapid-keys` が作って入れる）だけ。使わない secret は宣言しない。
 - **本物の LLM と Workers AI には、手元からもテストからも送らない。** 手元では `npm run fake-llm` の偽の LLM と偽の whisper に、テストでは `src/worker/testing/fake-llm.ts` に答えさせる。
 - **`/api` は、Access の JWT を確かめてから通す。** workers.dev とプレビューの URL は Access を通らないので出さない。データを変えるリクエストは、同じ origin のページからだけ受ける。
   - JWT に `email` があればログインした人で、どの経路にも通す。`common_name` があれば Access のサービストークンで、vars の `ACCESS_REPORT_CLIENT_ID` のトークンの `GET /api/report` だけを通し、ほかは `403` にする。どちらもない JWT も `403`。日報の答えには、文字にしたものと添削の文を入れない。
@@ -43,6 +43,7 @@
 - LLM と文字起こしの答えは外から来たデータとして扱い、入口（`src/worker/card-writer.ts`、`src/worker/coach.ts`、`src/worker/transcriber.ts`）で確かめて型に直す。形が違えば、投げずに仕事をわけ付き（`JobFailure`）で失敗にする。LLM は `src/worker/llm.ts` の `Llm` の形で頼み、Claude は fetch、Qwen は Workers VPC の `MESH` バインディング越しに送る。`MESH` は手元で動かないので、`npm run dev` は `--local` で動かす。
 - 録音は、画面が 16 kHz・モノラル・16 ビットの WAV に直して送る。Worker は WAV だけを受け、長さは標本の数で確かめる（1 秒から 3 分）。音は帳面の `recording_audio` に 1 MB ごとに置き、文字にできたら消す。R2 は使わない。
 - 文字起こしは `src/worker/transcriber.ts` の `Transcriber` の形で頼む。今は Workers AI の whisper（`AI` バインディング）で、30 秒以下に切って送り、語の時刻を録音の始まりからに直してつなぐ。手元の whisper.cpp などに替えるときは、`Transcriber` をもう 1 つ作り、`Notebook.transcriber()` で選ぶ。`AI` バインディングも手元では動かないので、手元の入口は `WHISPER_URL` の偽の whisper に送る。
+- 通知は Web Push で送る。本文の包み方（RFC 8291）と VAPID の名乗り（RFC 8292）は `src/worker/web-push.ts` が WebCrypto だけで行い、ライブラリは使わない。送り先は、決めた push サービスの https の URL だけを受け、端末ごとに帳面の `push_subscriptions` に置く。cron が 5 分ごとに `scheduled` を起こし、Worker が日と時刻を決めて `Notebook.remind()` に渡す。いつ何を送るかは `src/domain/reminders.ts` が決め、扱った時刻は `reminders_sent` に書いてから送るので、2 度は送らない。手元の入口は、通知を偽の push サービスに送る。
 - 入口は 2 つある。`src/worker/index.ts` は本番の入口で、Access の JWT を確かめる。`src/worker/dev.ts` は `npm run dev` だけが使い、Access を通らない代わりに、127.0.0.1 のこのページからのリクエストだけを通す。
 - 画面は Preact・TypeScript・Vite。Service Worker（`src/sw`）は画面の外枠だけを取っておき、`/api` と `/cdn-cgi/` には手を出さない。
 - 設定の画面（`src/web/Settings.tsx`）は欄ごとに保存する。設定は、送る直前に帳面の設定を読み、その欄だけを入れ替えて `PUT /api/settings` に送る。書きかけと送る形の行き来は `src/web/settings-form.ts`。お題と練習の id は画面が乱数で作り、変えさせない。消したお題や練習の id を使い回すと、前の録音や記録が新しいものに付くため。

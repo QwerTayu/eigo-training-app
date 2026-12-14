@@ -68,13 +68,20 @@ Access のアプリケーションは、最初のデプロイの前に作る。W
 
 5. `wrangler.example.jsonc` の `AI` のバインディングを、`wrangler.jsonc` にも残す。録音は Workers AI（`@cf/openai/whisper-large-v3-turbo`）で文字にし、録音の長さの分だけ使った量に数えられる。バインディングがなければ、録音を文字にする仕事は `misconfigured` で失敗する。
 6. Qwen に頼むなら、Cloudflare Mesh の網にあるマシンで Ollama を動かし、`QWEN_URL` にその Mesh の IPv4 とポートを、`QWEN_MODEL` にモデルを書く。Worker は VPC のバインディング `MESH` を通って届く。Mesh は IP でしか届けないので、`QWEN_URL` には名前でなくアドレスを書く。`QWEN_URL` が例の値のままで Qwen を選ぶと、`POST /api/cards/generate` は `500` の `misconfigured` を返す。
-7. `npx wrangler deploy` でデプロイする。
-8. 門番が効いているかを確かめる。プライベートウィンドウで開くと、Access のログインの画面が出る。ログインせずに `curl https://<名前>/api/today` を送っても、アプリには届かない。
-9. 自分のメニュー・録音のお題・よく使う固有名詞・教材の候補の好み・カードの場面を入れる。アプリを開き、「今日」の画面の右上の「設定」で書き換え、欄ごとに「保存する」を押す。見本のお題と練習は、消してから自分のものを足す。
+7. 今日の目標に届いていない日の通知を使うなら、送り主の鍵（VAPID）を作る。次のコマンドが鍵を作り、秘密鍵を secret の `VAPID_PRIVATE_KEY` に標準入力で入れ、公開鍵だけを出す。公開鍵を `wrangler.jsonc` の `VAPID_PUBLIC_KEY` に、連絡先（`https://` の URL か `mailto:`）を `VAPID_SUBJECT` に書く。`triggers` の cron が 5 分ごとに Worker を起こし、設定の時刻を過ぎて目標に届いていなければ、通知を受け取る端末に送る。`VAPID_PUBLIC_KEY` を書かなければ、通知は使わない。
 
-10. iPhone の Safari でアプリを開き、共有のメニューから「ホーム画面に追加」を選ぶ。「録音」の画面が初めてマイクを使ってよいか聞いたら、許す。
+	```sh
+	npm run vapid-keys
+	```
 
-secret は `ANTHROPIC_API_KEY` だけを使う。workers.dev とプレビューの URL は Access を通らないので、`workers_dev` と `preview_urls` は `false` のままにする。
+8. `npx wrangler deploy` でデプロイする。
+9. 門番が効いているかを確かめる。プライベートウィンドウで開くと、Access のログインの画面が出る。ログインせずに `curl https://<名前>/api/today` を送っても、アプリには届かない。
+10. 自分のメニュー・録音のお題・よく使う固有名詞・教材の候補の好み・カードの場面を入れる。アプリを開き、「今日」の画面の右上の「設定」で書き換え、欄ごとに「保存する」を押す。見本のお題と練習は、消してから自分のものを足す。
+
+11. iPhone の Safari でアプリを開き、共有のメニューから「ホーム画面に追加」を選ぶ。「録音」の画面が初めてマイクを使ってよいか聞いたら、許す。
+12. 通知を使うなら、ホーム画面から開いたアプリの「設定」の「通知」で時刻を書いて保存し、「この端末で通知を受け取る」を押して許す。「試しに送る」で届くかを確かめる。iPhone は、ホーム画面から開いたときだけ通知を受け取れる。
+
+secret は `ANTHROPIC_API_KEY` と、通知を使うときの `VAPID_PRIVATE_KEY` を使う。workers.dev とプレビューの URL は Access を通らないので、`workers_dev` と `preview_urls` は `false` のままにする。
 
 ## メニューの形
 

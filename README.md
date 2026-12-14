@@ -68,13 +68,20 @@ Create the Access application before the first deploy. The custom domain is publ
 
 5. Keep the `AI` binding from `wrangler.example.jsonc` in `wrangler.jsonc`. The Worker transcribes recordings with Workers AI (`@cf/openai/whisper-large-v3-turbo`), which bills by the minute of audio. Without the binding, a recording's transcription fails with `misconfigured`.
 6. To use Qwen, run Ollama on a machine in your Cloudflare Mesh network and set its Mesh IPv4 address and port in `QWEN_URL` and the model in `QWEN_MODEL`. The Worker reaches it through the `MESH` VPC network binding. Mesh routes by IP only, so `QWEN_URL` takes an address, not a host name. While `QWEN_URL` is still the example value, choosing Qwen makes `POST /api/cards/generate` answer `500` with `misconfigured`.
-7. Deploy with `npx wrangler deploy`.
-8. Check the gate. Open the hostname in a private window, and Access should ask you to sign in. `curl https://<hostname>/api/today` without a sign-in should not reach the app.
-9. Enter your own menu, recording topics, proper nouns, material preferences and card scenes. Open the app, tap 設定 at the top right of the 今日 screen, edit each section and press 保存する in that section. Delete the sample topics and items, then add your own.
+7. To get a notification on days you are behind your daily goal, create the sender's keys (VAPID). The command below creates them, stores the private key as the `VAPID_PRIVATE_KEY` secret through standard input, and prints only the public key. Set the public key in `VAPID_PUBLIC_KEY` in `wrangler.jsonc`, and a contact (an `https://` URL or a `mailto:` address) in `VAPID_SUBJECT`. The cron in `triggers` wakes the Worker every 5 minutes. When a time from the settings has passed and the daily goal is not met, the Worker notifies every device that turned notifications on. Without `VAPID_PUBLIC_KEY`, the app sends no notifications.
 
-10. On the iPhone, open the app in Safari and choose **Add to Home Screen** from the share menu. Allow the microphone when the 録音 screen first asks for it.
+	```sh
+	npm run vapid-keys
+	```
 
-The only secret is `ANTHROPIC_API_KEY`. `workers_dev` and `preview_urls` stay `false` because those URLs do not pass Access.
+8. Deploy with `npx wrangler deploy`.
+9. Check the gate. Open the hostname in a private window, and Access should ask you to sign in. `curl https://<hostname>/api/today` without a sign-in should not reach the app.
+10. Enter your own menu, recording topics, proper nouns, material preferences and card scenes. Open the app, tap 設定 at the top right of the 今日 screen, edit each section and press 保存する in that section. Delete the sample topics and items, then add your own.
+
+11. On the iPhone, open the app in Safari and choose **Add to Home Screen** from the share menu. Allow the microphone when the 録音 screen first asks for it.
+12. To get notifications, open the app from the Home Screen, write the times under 通知 in 設定 and save them, then press この端末で通知を受け取る and allow notifications. Press 試しに送る to check that one arrives. An iPhone receives notifications only when the app is opened from the Home Screen.
+
+The secrets are `ANTHROPIC_API_KEY`, and `VAPID_PRIVATE_KEY` when you use notifications. `workers_dev` and `preview_urls` stay `false` because those URLs do not pass Access.
 
 ## Menu format
 
