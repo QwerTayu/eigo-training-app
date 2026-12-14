@@ -48,3 +48,38 @@ async function cacheFirst(request: Request): Promise<Response> {
   await keep(request, response);
   return response;
 }
+
+/** Worker が送った通知を出す。本文は domain の ReminderMessage の形で、tag が同じ通知は前のものを置き換える。 */
+self.addEventListener("push", (event) => {
+  const message = readMessage(event.data);
+  event.waitUntil(self.registration.showNotification(message.title, { body: message.body, tag: message.tag, data: { url: "/" } }));
+});
+
+/** 通知を押したら、開いている画面を前に出し、なければ今日の画面を開く。 */
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    (async () => {
+      const [open] = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      if (open) return void (await open.focus());
+      await self.clients.openWindow("/");
+    })(),
+  );
+});
+
+/** 届いた本文を読む。形が違っても、通知は出す（iPhone は、通知を出さない push を続けると止める）。 */
+function readMessage(data: PushMessageData | null): { title: string; body: string; tag: string } {
+  const fallback = { title: "英語の練習", body: "今日の練習を開く", tag: "daily-reminder" };
+  try {
+    const value: unknown = data?.json();
+    if (typeof value !== "object" || value === null) return fallback;
+    const { title, body, tag } = value as Record<string, unknown>;
+    return {
+      title: typeof title === "string" ? title : fallback.title,
+      body: typeof body === "string" ? body : fallback.body,
+      tag: typeof tag === "string" ? tag : fallback.tag,
+    };
+  } catch {
+    return fallback;
+  }
+}
