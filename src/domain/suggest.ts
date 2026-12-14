@@ -1,7 +1,7 @@
 // 今日の画面の下のボタンで、次にどの練習をすすめるかと、そのわけを決める。
 import { type Day, daysBetween, weekdayOf } from "./day.ts";
 import type { Activity, DailyItem, PracticeItem } from "./menu.ts";
-import { MISTAKE_CATEGORIES, type MistakeCategory } from "./mistakes.ts";
+import { categoryName, MISTAKE_CATEGORIES, type MistakeCategory } from "./mistakes.ts";
 import type { Feedback } from "./recordings.ts";
 import type { DailyProgress, WeeklyProgress } from "./today.ts";
 
@@ -102,4 +102,22 @@ export function mostCommonMistake(feedback: Feedback | null): MistakeCategory | 
   }
   const [most] = MISTAKE_CATEGORIES.map(({ id }) => ({ id, count: counts.get(id) ?? 0 })).sort((a, b) => b.count - a.count);
   return most && most.count >= MISTAKES_TO_NAME ? most.id : null;
+}
+
+/** 下のボタンと通知に添える、すすめるわけの一言。`復習のカードが 12 枚たまっている` */
+export function nextReason(reason: NextReason): string {
+  switch (reason.kind) {
+    case "dueCards":
+      return `復習のカードが ${reason.cards} 枚たまっている`;
+    case "recordingGap": {
+      const gap = reason.days === null ? "まだ録音していない" : `録音から ${reason.days} 日空いている`;
+      return reason.mistake === null ? gap : `${gap}。前は${categoryName(reason.mistake)}の間違いが多かった`;
+    }
+    case "weeklyBehind":
+      return `今週あと ${reason.left} 回、残り ${reason.daysLeft} 日`;
+    case "measuredDue":
+      return reason.days === null ? "まだ測る録音をしていない" : `前に測ってから ${Math.floor(reason.days / 7)} 週たった`;
+    case "gap":
+      return reason.days === null ? "まだやっていない" : `前にやってから ${reason.days} 日空いている`;
+  }
 }

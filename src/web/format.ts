@@ -1,7 +1,5 @@
 import { type Day, weekdayOf } from "../domain/day.ts";
 import type { MinutesTarget, TimesTarget } from "../domain/menu.ts";
-import { categoryName } from "../domain/mistakes.ts";
-import type { NextReason } from "../domain/suggest.ts";
 import type { DailyProgress } from "../domain/today.ts";
 
 const WEEKDAYS = ["月", "火", "水", "木", "金", "土", "日"];
@@ -30,20 +28,4 @@ export function dailyNote({ item, minutes, met }: DailyProgress): string {
   return item.optional ? `任意、${range(item.target)} 分` : `${range(item.target)} 分`;
 }
 
-/** 下のボタンに添える、すすめるわけの一言。`復習のカードが 12 枚たまっている` */
-export function nextReason(reason: NextReason): string {
-  switch (reason.kind) {
-    case "dueCards":
-      return `復習のカードが ${reason.cards} 枚たまっている`;
-    case "recordingGap": {
-      const gap = reason.days === null ? "まだ録音していない" : `録音から ${reason.days} 日空いている`;
-      return reason.mistake === null ? gap : `${gap}。前は${categoryName(reason.mistake)}の間違いが多かった`;
-    }
-    case "weeklyBehind":
-      return `今週あと ${reason.left} 回、残り ${reason.daysLeft} 日`;
-    case "measuredDue":
-      return reason.days === null ? "まだ測る録音をしていない" : `前に測ってから ${Math.floor(reason.days / 7)} 週たった`;
-    case "gap":
-      return reason.days === null ? "まだやっていない" : `前にやってから ${reason.days} 日空いている`;
-  }
-}
+export { nextReason } from "../domain/suggest.ts";
