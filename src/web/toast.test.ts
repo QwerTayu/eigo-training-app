@@ -24,6 +24,8 @@ test.skipIf(!existsSync(CHROME))("知らせは、画面の下のボタンに重�
     await tab.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
     for (const [screen, bottom] of Object.entries(SCREENS)) {
       await tab.setContent(page(bottom));
+      // 知らせは下から出てくる動きがあるので、動き終えてから測る。動いている途中に測ると、忙しいときに位置がずれて落ちた。
+      await tab.evaluate("Promise.all(document.getAnimations().map(({ finished }) => finished))");
       const seen = JSON.parse(
         String(
           await tab.evaluate(`(() => {
