@@ -2137,6 +2137,52 @@ h1 {
   align-self: flex-start;
 }
 
+/* 通知の時刻。時刻の欄と、右の端の「外す」を 1 行に並べ、行を --rule の線で区切る。 */
+.reminder-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--rule);
+}
+
+.reminder-rows li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.reminder-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.reminder-time {
+  width: 8.5em;
+  font-family: var(--mono);
+}
+
+.reminder-line .text-button {
+  margin-right: -10px;
+}
+
+/* この端末で受け取るかどうか。受け取っていれば、試しに送ると止めるを同じ幅で並べる。 */
+.push-state {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.push-buttons {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.push-start {
+  margin-top: 4px;
+}
+
 /* 保存。変えたところがあるときだけ押せ、押せる「保存する」は墨の地にする。 */
 .save-bar {
   display: flex;

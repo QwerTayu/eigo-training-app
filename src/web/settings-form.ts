@@ -191,3 +191,23 @@ function whole(text: string): number | null {
   const digits = text.normalize("NFKC").trim();
   return /^\d{1,4}$/.test(digits) ? Number(digits) : null;
 }
+
+/** 書きかけの通知の時刻。id は画面の行の名前で、帳面には送らない。時刻は `<input type="time">` の値のまま。 */
+export interface ReminderDraft {
+  readonly id: string;
+  readonly time: string;
+}
+
+export const reminderDrafts = (times: readonly string[]): ReminderDraft[] => times.map((time, i) => ({ id: `r${i}`, time }));
+
+/** 通知の時刻の、直すところ。空の時刻と、同じ時刻の 2 つ目。 */
+export function reminderProblems(rows: readonly ReminderDraft[]): RowProblems<"time"> {
+  const seen = new Set<string>();
+  const problems = new Map<string, { time: string }>();
+  for (const { id, time } of rows) {
+    if (time === "") problems.set(id, { time: "時刻を書く" });
+    else if (seen.has(time)) problems.set(id, { time: "同じ時刻が、上にもある" });
+    seen.add(time);
+  }
+  return problems;
+}

@@ -18,8 +18,10 @@ import {
   type Settings,
   type Topic,
 } from "../domain/settings.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchSettings, resetRecords, saveMenu, saveSettings } from "./api.ts";
+import { MAX_REMINDERS, parseReminderTimes } from "../domain/reminders.ts";
+import { FAILURE_TEXT, type Failure, failureOf, fetchMenu, fetchPushKey, fetchSettings, resetRecords, saveMenu, saveSettings, sendTestPush } from "./api.ts";
 import { ArrowIcon, ChevronIcon } from "./icons.tsx";
+import { type PushState, readPushState, startPush, stopPush } from "./push.ts";
 import {
   type ItemDraft,
   type ItemField,
@@ -33,6 +35,9 @@ import {
   move,
   newId,
   newItem,
+  type ReminderDraft,
+  reminderDrafts,
+  reminderProblems,
   removeItem,
   type RowProblems,
   sceneProblems,
@@ -95,6 +100,7 @@ export function SettingsScreen() {
             <TopicsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <TermsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <MenuSection menu={load.menu} onSaved={onMenu} notify={setNotice} />
+            <RemindersSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <MaterialsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <CardsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <ProviderSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
@@ -184,7 +190,7 @@ async function saveSlices(part: Partial<Settings>, onSaved: (settings: Settings)
 }
 
 /** 設定のうち 1 つの欄を送る。 */
-async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
+async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider" | "reminders">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
   return (await saveSlices({ [key]: value }, onSaved))[key];
 }
 
@@ -636,6 +642,153 @@ const RESET_KEEPS = [
 ];
 
 /** 試しに付けた記録を消して、始め直す。消す前に、消えるものと残るものをシートで見せて確かめる。 */
+/** 通知の欄。時刻は設定として帳面に保存し、受け取るかどうかは端末ごとに決める。 */
+function RemindersSection({ settings, onSaved, notify }: SettingsProps) {
+  const form = useForm<ReminderDraft[]>("reminders", reminderDrafts(settings.reminders), notify);
+  const rows = form.draft;
+  const problems = reminderProblems(rows);
+  const shown = form.checked ? problems : new Map<string, { time?: string }>();
+  const full = rows.length >= MAX_REMINDERS;
+  const persist = async () => reminderDrafts(await saveSlice("reminders", parseReminderTimes(rows.map(({ time }) => time), "reminders"), onSaved));
+
+  const add = () => {
+    if (full) return;
+    const row = { id: `n${crypto.randomUUID().slice(0, 8)}`, time: "" };
+    form.setDraft([...rows, row]);
+    focusSoon(`reminder-${row.id}-time`);
+  };
+
+  return (
+    <section class="settings-group" aria-labelledby="reminders-title">
+      <h2 id="reminders-title">通知</h2>
+      <p class="hint">書いた時刻に、今日の目標に届いていなければ、通知を受け取る端末に知らせる。届いていれば送らない。時刻から 5 分ほど遅れて届くことがある。</p>
+      {rows.length > 0 && (
+        <ul class="reminder-rows">
+          {rows.map((row, i) => {
+            const problem = shown.get(row.id)?.time;
+            const id = `reminder-${row.id}-time`;
+            return (
+              <li key={row.id}>
+                <div class="reminder-line">
+                  <label class="visually-hidden" for={id}>
+                    時刻 {i + 1}
+                  </label>
+                  <input
+                    id={id}
+                    class="text reminder-time"
+                    type="time"
+                    value={row.time}
+                    aria-invalid={problem === undefined ? undefined : "true"}
+                    aria-describedby={problem === undefined ? undefined : `${id}-problem`}
+                    onInput={(event) => form.setDraft(rows.with(i, { ...row, time: event.currentTarget.value }))}
+                  />
+                  <button
+                    type="button"
+                    class="text-button"
+                    aria-label={`${row.time === "" ? `時刻 ${i + 1}` : row.time}を外す`}
+                    onClick={() => {
+                      form.setDraft(rows.filter(({ id: other }) => other !== row.id));
+                      focusSoon("reminder-add");
+                    }}
+                  >
+                    外す
+                  </button>
+                </div>
+                {problem !== undefined && (
+                  <p class="problem" id={`${id}-problem`}>
+                    {problem}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <button type="button" id="reminder-add" class="plain stock add-row" aria-disabled={full} onClick={add}>
+        {full ? `時刻は ${MAX_REMINDERS} つまで` : "時刻を足す"}
+      </button>
+      <SaveBar form={form} onSave={() => form.save(firstProblem("reminder", problems), persist, "通知の時刻")} />
+      <PushDevice notify={notify} />
+    </section>
+  );
+}
+
+type Device = { readonly kind: "loading" } | { readonly kind: "noKey" } | { readonly kind: "failed" } | { readonly kind: "ready"; readonly key: string; readonly state: PushState };
+
+const DEVICE_NOTE: Readonly<Record<"unsupported" | "notInstalled" | "denied" | "noKey" | "failed", string>> = {
+  unsupported: "このブラウザでは通知を受け取れない。",
+  notInstalled: "Safari の共有のメニューからホーム画面に追加し、ホーム画面から開くと、通知を受け取れる。",
+  denied: "通知を許していない。設定のアプリの「通知」で、このアプリの通知を許す。",
+  noKey: "Worker に通知の鍵がない。wrangler.jsonc の VAPID_PUBLIC_KEY と secret の VAPID_PRIVATE_KEY を入れる。",
+  failed: "この端末の通知の状態を読めなかった。読み込み直す。",
+};
+
+/** この端末で通知を受け取るか。受け取っていれば、試しに送るか止められる。 */
+function PushDevice({ notify }: { notify: Notify }) {
+  const [device, setDevice] = useState<Device>({ kind: "loading" });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const { publicKey } = await fetchPushKey();
+      if (publicKey === null) return setDevice({ kind: "noKey" });
+      setDevice({ kind: "ready", key: publicKey, state: await readPushState(publicKey) });
+    })().catch(() => setDevice({ kind: "failed" }));
+  }, []);
+
+  const act = async (run: () => Promise<PushState | null>, failed: string) => {
+    if (busy || device.kind !== "ready") return;
+    setBusy(true);
+    try {
+      const state = await run();
+      if (state !== null) setDevice({ ...device, state });
+    } catch (error) {
+      notify(`${failed}。${FAILURE_TEXT[failureOf(error)]}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (device.kind === "loading") return null;
+  if (device.kind !== "ready") return <p class="hint">{DEVICE_NOTE[device.kind]}</p>;
+  const { key, state } = device;
+  if (state.kind === "unsupported" || state.kind === "notInstalled" || state.kind === "denied") return <p class="hint">{DEVICE_NOTE[state.kind]}</p>;
+  if (state.kind === "off") {
+    return (
+      <>
+        <button type="button" class="next stock push-start" aria-disabled={busy} onClick={() => void act(() => startPush(key), "通知を受け取れるようにできなかった")}>
+          この端末で通知を受け取る
+        </button>
+        <p class="hint">押すと、通知を許すか聞かれる。</p>
+      </>
+    );
+  }
+  if (state.kind !== "on") return null;
+  const { subscription } = state;
+  const test = async () => {
+    const { result } = await sendTestPush(subscription.endpoint);
+    if (result === "sent") notify("試しの通知を送った");
+    else if (result === "gone") {
+      notify("この端末には届かなくなっていた。もう一度、受け取るを押す");
+      return { kind: "off" } as const;
+    } else notify("試しの通知を送れなかった。少したってから、もう一度");
+    return null;
+  };
+  return (
+    <>
+      <p class="push-state">この端末に届く</p>
+      <div class="push-buttons">
+        <button type="button" class="plain stock" aria-disabled={busy} onClick={() => void act(test, "試しの通知を送れなかった")}>
+          試しに送る
+        </button>
+        <button type="button" class="plain stock" aria-disabled={busy} onClick={() => void act(() => stopPush(subscription), "通知を止められなかった")}>
+          止める
+        </button>
+      </div>
+    </>
+  );
+}
+
 function RecordsSection({ notify }: { notify: Notify }) {
   const [asking, setAsking] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);

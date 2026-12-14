@@ -40,7 +40,7 @@ export class ApiError extends Error {
 /** 送る本文。JSON にするものか、そのまま送るもの（録音の WAV）。 */
 type Body = { readonly json: unknown } | { readonly bytes: Uint8Array<ArrayBuffer>; readonly type: string };
 
-type Method = "POST" | "PUT";
+type Method = "POST" | "PUT" | "DELETE";
 
 /** 自分の Worker の答えなので、形は T のとおりに届く。 */
 async function call<T>(path: string, write?: { readonly body: Body; readonly keepalive: boolean; readonly method: Method }): Promise<T> {
@@ -56,6 +56,8 @@ async function call<T>(path: string, write?: { readonly body: Body; readonly kee
   const response = await fetch(path, init).catch(() => {
     throw new ApiError("offline");
   });
+  // 204 は本文のない答え（通知の端末の登録と解除）。
+  if (response.status === 204) return undefined as T;
   if (response.ok) return (await response.json()) as T;
   const { reason } = (await response.json().catch(() => ({}))) as { reason?: unknown };
   throw new ApiError(KNOWN_REASONS.has(reason) ? (reason as Failure) : "failed");
@@ -134,6 +136,14 @@ export const fetchMaterials = (itemId: string) => read<MaterialsView>(`/api/mate
 /** 教材の候補を探すよう頼む。`asked` は押して頼んだか。そうでなければ、探すときだけ探す。 */
 export const findMaterials = (itemId: string, asked: boolean) =>
   write<MaterialsView>(`/api/materials/${encodeURIComponent(itemId)}/find`, { asked });
+/** 通知の送り主の公開鍵。Worker が通知を使わない設定なら null。 */
+export const fetchPushKey = () => read<{ readonly publicKey: string | null }>("/api/push");
+/** この端末を通知の送り先にする。`subscription` は `PushSubscription.toJSON()`。 */
+export const savePushSubscription = (subscription: unknown) => write<void>("/api/push/subscription", subscription, { method: "PUT" });
+/** この端末を通知の送り先から外す。 */
+export const deletePushSubscription = (endpoint: string) => write<void>("/api/push/subscription", { endpoint }, { method: "DELETE" });
+/** この端末に、試しの通知を送ってもらう。 */
+export const sendTestPush = (endpoint: string) => write<{ readonly result: "sent" | "gone" | "failed" }>("/api/push/test", { endpoint });
 /** メニューを丸ごと入れ替える。前の記録は消えない。 */
 export const saveMenu = (menu: Menu) => write<Menu>("/api/menu", menu, { method: "PUT" });
 
