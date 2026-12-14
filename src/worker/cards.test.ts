@@ -25,8 +25,18 @@ afterAll(async () => {
   await app?.close();
   await fake?.close();
 });
+/** 空にする前に、待つ長さの上限。止めたままにした仕事（偽の LLM で止めたものなど）は、これを過ぎたら待たない。 */
+const DRAIN_MS = 3000;
+
 beforeEach(async () => {
   const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+  // 前のテストが並べたまま終えた仕事が、空にしたあとでカードを書き込まないよう、動いている仕事が終わるのを待つ。
+  // 待たないと、空にする間に終わった仕事の書き込みが後から残り、次のテストのカードが 10 枚多くなることがあった。
+  for (const end = Date.now() + DRAIN_MS; Date.now() < end; ) {
+    const [open] = (await storage.exec("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued', 'running')")) as { n: number }[];
+    if ((open?.n ?? 0) === 0) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
   for (const table of ["card_answers", "card_reviews", "cards", "jobs", "settings", "logs", "menu"]) {
     await storage.exec(`DELETE FROM ${table}`);
   }
