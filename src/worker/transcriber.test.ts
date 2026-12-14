@@ -44,8 +44,11 @@ describe("chunkBounds", () => {
   });
 });
 
+/** 長い録音を切って WAV にし直すテストは重い。ほかのテストと一緒に流して忙しいときにも、5 秒の既定で切れないようにする。 */
+const HEAVY = { timeout: 30_000 };
+
 describe("whisper", () => {
-  test("30 秒以下に切った WAV を英語として順に送り、語の時刻を録音の始まりからに直してつなぐ", async () => {
+  test("30 秒以下に切った WAV を英語として順に送り、語の時刻を録音の始まりからに直してつなぐ", HEAVY, async () => {
     const inputs: WhisperInput[] = [];
     const transcriber = whisper(async (input) => {
       inputs.push(input);
