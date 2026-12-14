@@ -49,7 +49,14 @@ const RESULT: RecordingView = {
     speech: { transcript: "There is two people in the park.", numbers: { words: 40, speakingSeconds: 45, wordsPerMinute: 53, silences: 1 } },
     feedback: {
       rewrite: "There are two people in the park.",
-      mistakes: [],
+      mistakes: Array.from({ length: 4 }, (_, i) => ({
+        said: `there is two people ${i}`,
+        better: `there are two people ${i}`,
+        why: "主語が複数なので、be 動詞は are にする。長めのわけで、行を折り返させる。",
+        category: "agreement" as const,
+        grammar: null,
+        sentence: null,
+      })),
       phrases: [],
       missed: [
         { en: "a man walking a dog", ja: "犬の散歩をしている男の人" },
@@ -178,6 +185,30 @@ describe.skipIf(!existsSync(CHROME))("絵のお題", () => {
     await shoot(page, "picture-recording", ".stage");
     const bottom = await page.$eval("main .next", (element) => element.getBoundingClientRect().bottom);
     expect(bottom).toBeLessThanOrEqual(667);
+    await page.browserContext().close();
+  });
+
+  test("添削のわけと日本語の一言は、下のタブの帯に重ならず、帯の下に隠れる", { timeout: 60_000 }, async () => {
+    const page = await open("#recording/3");
+    await page.waitForSelector(".mistakes .why-note");
+    // わけの一言が帯の高さに来るまで下げてから、帯の真ん中に何があるかを見る。
+    const result = JSON.parse(
+      String(
+        await page.evaluate(`JSON.stringify((() => {
+          const notes = [...document.querySelectorAll(".review .why-note")];
+          const covered = [];
+          for (const note of notes) {
+            const tabs = document.querySelector(".tabs").getBoundingClientRect();
+            window.scrollBy(0, note.getBoundingClientRect().top - tabs.top - 4);
+            const bar = document.querySelector(".tabs").getBoundingClientRect();
+            const hit = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2);
+            if (!hit?.closest(".tabs")) covered.push(note.textContent);
+          }
+          return { notes: notes.length, positions: [...new Set(notes.map((note) => getComputedStyle(note).position))], covered };
+        })())`),
+      ),
+    );
+    expect(result).toEqual({ notes: 6, positions: ["static"], covered: [] });
     await page.browserContext().close();
   });
 

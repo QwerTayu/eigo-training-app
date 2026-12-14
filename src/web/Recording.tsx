@@ -701,7 +701,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                           <ins>{better}</ins>
                           <span class="visually-hidden">に直す</span>
                         </p>
-                        <p class="why">
+                        <p class="why-note">
                           {category !== null && <span class="kind">{categoryName(category)}</span>}
                           {why}
                         </p>
@@ -718,7 +718,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                     {feedback.missed.map(({ en, ja }, i) => (
                       <li key={i}>
                         <p lang="en">{en}</p>
-                        <p class="why">{ja}</p>
+                        <p class="why-note">{ja}</p>
                       </li>
                     ))}
                   </ul>
@@ -731,7 +731,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                     {feedback.phrases.map(({ en, ja }, i) => (
                       <li key={i}>
                         <p lang="en">{en}</p>
-                        <p class="why">{ja}</p>
+                        <p class="why-note">{ja}</p>
                       </li>
                     ))}
                   </ul>

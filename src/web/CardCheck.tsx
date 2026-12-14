@@ -185,7 +185,7 @@ function CheckItem({ card, verdict }: { card: CheckedCard; verdict: CardVerdict 
         {verdict.verdict === "grammar-mistake" && <span class="kind">{categoryName(verdict.category)}</span>}
         <span>自分の答え：{card.result === "said" ? "言えた" : "もう一度"}</span>
       </p>
-      {(verdict.verdict === "grammar-mistake" || verdict.verdict === "meaning-off") && verdict.reason && <p class="why">{verdict.reason}</p>}
+      {(verdict.verdict === "grammar-mistake" || verdict.verdict === "meaning-off") && verdict.reason && <p class="why-note">{verdict.reason}</p>}
       {verdict.returned && <p class="check-returned">もう一度に戻した。カードの画面に、また出る</p>}
       <p class="check-model">
         見本 <span lang="en">{card.en}</span>
