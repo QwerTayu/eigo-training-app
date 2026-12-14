@@ -4,6 +4,7 @@
 // - web search の道具を付けた POST /v1/messages に、決まった検索の答えで答え、候補を抜き出す頼みに、決まった候補で答える。
 // - GET・HEAD /link?url=<URL> に、教材の候補のリンクの確かめの答えをする。YouTube の oEmbed には FAKE_VIDEOS の動画だけ、
 //   ほかのサイトには example.com だけを、あるものとして答える。
+// - POST /push?endpoint=<送り先> に、push サービスの代わりに答える。送り先に /gone を含めば 410、ほかは 201。
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -315,6 +316,12 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
       outgoing.writeHead(status, { "content-type": "application/json" });
       outgoing.end(JSON.stringify(value));
     };
+    // 偽の push サービス。送り先に /gone を含めば、端末が通知を止めたとして 410、ほかは受けたとして 201。
+    if (incoming.method === "POST" && path.startsWith("/push?")) {
+      const endpoint = new URLSearchParams(path.slice("/push?".length)).get("endpoint") ?? "";
+      outgoing.writeHead(endpoint.includes("/gone") ? 410 : 201);
+      return outgoing.end();
+    }
     if (path.startsWith("/link?")) {
       const { status, body: linked } = linkAnswer(new URLSearchParams(path.slice("/link?".length)).get("url") ?? "");
       return reply(status, linked);

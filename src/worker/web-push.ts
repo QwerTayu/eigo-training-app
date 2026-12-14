@@ -1,5 +1,6 @@
 // Web Push で、端末に通知を送る。本文は RFC 8291（aes128gcm）で包み、送り主は RFC 8292（VAPID）で名乗る。
 // 包むのも名乗るのも WebCrypto だけで行い、ライブラリは使わない。
+import { InvalidInput, readRecord } from "../domain/parse.ts";
 
 /** 端末が `PushManager.subscribe()` で出した、送り先と鍵。 */
 export interface PushSubscription {
@@ -186,4 +187,33 @@ export async function sendPush(
   } catch {
     return { kind: "failed", status: null };
   }
+}
+
+/** 送り先にしてよい push サービス。端末のブラウザが選ぶものだけで、ほかの URL には送らない。 */
+const PUSH_HOSTS = ["push.apple.com", "fcm.googleapis.com", "push.services.mozilla.com", "notify.windows.com"];
+const MAX_ENDPOINT = 1024;
+
+/** 送り先の URL を確かめる。https で、決めた push サービスのものだけを受ける。 */
+export function parseEndpoint(value: unknown, path: string): string {
+  if (typeof value !== "string" || value.length > MAX_ENDPOINT || !URL.canParse(value)) {
+    throw new InvalidInput(`Write ${path} as a URL of up to ${MAX_ENDPOINT} characters`);
+  }
+  const url = new URL(value);
+  const known = PUSH_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`));
+  if (url.protocol !== "https:" || !known || url.username !== "" || url.password !== "" || url.port !== "") {
+    throw new InvalidInput(`Set ${path} to an https URL of a known push service`);
+  }
+  return value;
+}
+
+/** `PushSubscription.toJSON()` の形を確かめて型に直す。鍵は、長さと形まで見る。 */
+export function parseSubscription(value: unknown): PushSubscription {
+  const { endpoint, keys } = readRecord(value, "the subscription");
+  const { p256dh, auth } = readRecord(keys, "keys");
+  const p256dhBytes = typeof p256dh === "string" && /^[A-Za-z0-9_-]{87}$/.test(p256dh) ? fromBase64Url(p256dh) : null;
+  if (p256dhBytes === null || p256dhBytes.length !== 65 || p256dhBytes[0] !== 4) {
+    throw new InvalidInput("Set keys.p256dh to the uncompressed P-256 public key in base64url");
+  }
+  if (typeof auth !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(auth)) throw new InvalidInput("Set keys.auth to 16 bytes in base64url");
+  return { endpoint: parseEndpoint(endpoint, "endpoint"), p256dh: p256dh as string, auth };
 }

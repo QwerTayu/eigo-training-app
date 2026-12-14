@@ -5,6 +5,7 @@ import {
   readAccessConfig,
   readClaudeConfig,
   readConfig,
+  readPushConfig,
   readQwenConfig,
   readReportClient,
 } from "./config.ts";
@@ -119,6 +120,43 @@ describe("readQwenConfig", () => {
       undefined,
     ]) {
       expect(() => readQwenConfig({ QWEN_URL, QWEN_MODEL: "qwen-test:8b" }), String(QWEN_URL)).toThrow(ConfigError);
+    }
+  });
+});
+
+describe("readPushConfig", () => {
+  const publicKey = `B${"A".repeat(86)}`;
+  const privateKey = "a".repeat(43);
+
+  test("公開鍵がなければ null で、通知は使わない", () => {
+    expect(readPushConfig({})).toBeNull();
+  });
+
+  test("公開鍵・秘密鍵・連絡先がそろえば、秘密鍵の前後の空白を落として返す", () => {
+    expect(readPushConfig({ VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: ` ${privateKey}\n`, VAPID_SUBJECT: "https://example.com" })).toEqual({
+      publicKey,
+      privateKey,
+      subject: "https://example.com",
+    });
+    expect(readPushConfig({ VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: "mailto:me@example.com" })?.subject).toBe(
+      "mailto:me@example.com",
+    );
+  });
+
+  test("形の違う鍵、秘密鍵のない設定、http の連絡先は ConfigError にし、文に値を入れない", () => {
+    const cases = [
+      { VAPID_PUBLIC_KEY: "short", VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: "https://example.com" },
+      { VAPID_PUBLIC_KEY: publicKey, VAPID_SUBJECT: "https://example.com" },
+      { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: `${privateKey}=`, VAPID_SUBJECT: "https://example.com" },
+      { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: "http://example.com" },
+    ];
+    for (const vars of cases) {
+      expect(() => readPushConfig(vars)).toThrow(ConfigError);
+      try {
+        readPushConfig(vars);
+      } catch (error) {
+        expect(String(error)).not.toContain(privateKey);
+      }
     }
   });
 });

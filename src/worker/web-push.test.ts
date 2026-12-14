@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { encryptPayload, fromBase64Url, type Jwk, type KeyPair, sendPush, toBase64Url, vapidAuthorization } from "./web-push.ts";
+import { InvalidInput } from "../domain/parse.ts";
+import { encryptPayload, fromBase64Url, type Jwk, type KeyPair, parseSubscription, sendPush, toBase64Url, vapidAuthorization } from "./web-push.ts";
 
 // RFC 8291 の付録 A の値。
 const RFC = {
@@ -98,5 +99,29 @@ describe("sendPush", () => {
       throw new Error("offline");
     };
     expect(await sendPush(target, {}, keys, Date.now(), { fetch: broken })).toEqual({ kind: "failed", status: null });
+  });
+});
+
+describe("parseSubscription", () => {
+  const good = { endpoint: "https://web.push.apple.com/QGuQyavXutnMH", keys: { p256dh: RFC.uaPublic, auth: RFC.auth } };
+
+  test("決めた push サービスの https の送り先と、形の合った鍵を受ける", () => {
+    expect(parseSubscription(good)).toEqual({ endpoint: good.endpoint, p256dh: RFC.uaPublic, auth: RFC.auth });
+    expect(parseSubscription({ ...good, endpoint: "https://fcm.googleapis.com/fcm/send/abc" }).endpoint).toBe("https://fcm.googleapis.com/fcm/send/abc");
+  });
+
+  test("ほかの送り先、http、利用者名や番号付きの送り先、形の違う鍵は断る", () => {
+    const bad = [
+      { ...good, endpoint: "https://example.com/push" },
+      { ...good, endpoint: "https://push.apple.com.example.com/x" },
+      { ...good, endpoint: "http://web.push.apple.com/x" },
+      { ...good, endpoint: "https://user@web.push.apple.com/x" },
+      { ...good, endpoint: "https://web.push.apple.com:8443/x" },
+      { ...good, keys: { p256dh: RFC.uaPublic.slice(1), auth: RFC.auth } },
+      { ...good, keys: { p256dh: `A${RFC.uaPublic.slice(1)}`, auth: RFC.auth } },
+      { ...good, keys: { p256dh: RFC.uaPublic, auth: "short" } },
+      { endpoint: good.endpoint },
+    ];
+    for (const value of bad) expect(() => parseSubscription(value), JSON.stringify(value)).toThrow(InvalidInput);
   });
 });

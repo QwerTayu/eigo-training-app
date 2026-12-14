@@ -139,3 +139,30 @@ function isTimeZone(name: string): boolean {
     return false;
   }
 }
+
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const SUBJECT = /^(https:\/\/[^\s]+|mailto:[^\s@]+@[^\s@]+)$/;
+
+/**
+ * 通知を送る鍵（VAPID）。VAPID_PUBLIC_KEY を書かなければ null で、通知は使わない。
+ * 公開鍵と連絡先は vars に、秘密鍵は secret の VAPID_PRIVATE_KEY にだけ置く。
+ */
+export function readPushConfig(vars: {
+  readonly VAPID_PUBLIC_KEY?: unknown;
+  readonly VAPID_PRIVATE_KEY?: unknown;
+  readonly VAPID_SUBJECT?: unknown;
+}): { readonly publicKey: string; readonly privateKey: string; readonly subject: string } | null {
+  const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = vars;
+  if (publicKey === undefined) return null;
+  // 非圧縮の公開鍵は 65 バイトで、base64url では 87 文字。秘密鍵の d は 32 バイトで 43 文字。
+  if (typeof publicKey !== "string" || publicKey.length !== 87 || !BASE64URL.test(publicKey)) {
+    throw new ConfigError("Set VAPID_PUBLIC_KEY to the uncompressed P-256 public key in base64url (87 characters)");
+  }
+  if (typeof privateKey !== "string" || privateKey.trim().length !== 43 || !BASE64URL.test(privateKey.trim())) {
+    throw new ConfigError("Set the VAPID_PRIVATE_KEY secret with wrangler secret put (the P-256 private key d in base64url)");
+  }
+  if (typeof subject !== "string" || !SUBJECT.test(subject)) {
+    throw new ConfigError("Set VAPID_SUBJECT to an https:// URL or a mailto: address");
+  }
+  return { publicKey, privateKey: privateKey.trim(), subject };
+}

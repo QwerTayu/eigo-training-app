@@ -75,6 +75,7 @@ import {
 } from "../domain/recordings.ts";
 import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
+import { type ClockTime, dueReminder, type ReminderMessage, reminderOf, testReminderOf } from "../domain/reminders.ts";
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
 import { mostCommonMistake, type NextSignals } from "../domain/suggest.ts";
@@ -84,11 +85,12 @@ import type { Env } from "./app.ts";
 import { type JudgeItem, judgeRequest, parseJudgments } from "./card-judge.ts";
 import { cardRequest, parseCardDrafts } from "./card-writer.ts";
 import { correctionRequest, parseFeedback } from "./coach.ts";
-import { ConfigError, readClaudeConfig } from "./config.ts";
+import { ConfigError, readClaudeConfig, readPushConfig } from "./config.ts";
 import { JobFailure } from "./job-failure.ts";
 import { claudeSearch, connect, type Llm, type Send, type WebSearch } from "./llm.ts";
 import { checkCandidates, extractRequest, parseCandidateDrafts, searchRequest, sourceKey } from "./material-finder.ts";
 import { connectTranscriber, type Transcriber } from "./transcriber.ts";
+import { type PushResult, type PushSubscription, sendPush } from "./web-push.ts";
 
 /** 記録を変えたときの答え。断ったときは、わけだけを返す。 */
 export type Outcome = { readonly view: TodayView } | { readonly refused: "unknownItem" | "notUndoable" };
@@ -110,6 +112,14 @@ export type MaterialsOutcome =
 
 /** 通して録ったカードの録音を置いたときの答え。帳面にあるカードが 1 枚もなければ断る。 */
 export type CardCheckOutcome = { readonly view: CardCheckView } | { readonly refused: "unknownCard" };
+
+/** 試しの通知の結果。notSubscribed は、その送り先を帳面が知らない。gone は送り先が消えていたので、帳面からも消した。 */
+export type TestPushOutcome =
+  | { readonly result: "sent" | "gone" | "failed" }
+  | { readonly refused: "notSubscribed" | "pushOff" };
+
+/** 送った通知の記録を、この日数だけ残す。 */
+const KEEP_SENT_DAYS = 7;
 
 type LogRow = { id: number; day: string; item_id: string; unit: string; amount: number };
 
@@ -361,6 +371,15 @@ export class Notebook extends DurableObject<Env> {
       data BLOB NOT NULL,
       PRIMARY KEY (check_id, seq)
     )`);
+    // 通知を受け取る端末。endpoint は push サービスの送り先、p256dh と auth は本文を包む端末の鍵（どれも base64url）。
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
+      endpoint TEXT PRIMARY KEY,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    )`);
+    // 送ったか、目標に届いていて送らなかった通知の時刻。同じ日の同じ時刻を 2 度は扱わない。
+    this.#sql.exec("CREATE TABLE IF NOT EXISTS reminders_sent (day TEXT NOT NULL, time TEXT NOT NULL, PRIMARY KEY (day, time))");
     this.#sql.exec("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), value TEXT NOT NULL)");
     this.#sql.exec("INSERT OR IGNORE INTO settings (id, value) VALUES (1, ?)", JSON.stringify(DEFAULT_SETTINGS));
     // 録音のお題は、あとから設定に足した。お題のない前の形の設定には、見本のお題を入れる。
@@ -947,6 +966,79 @@ export class Notebook extends DurableObject<Env> {
   }
 
   /** 止まった仕事を片付け、並んだ仕事を 1 つ動かす。次に起きる時刻は、終わったあとの仕事の状態から決め直す。 */
+  /** 画面が端末を登録するときに使う、送り主の公開鍵。通知を使わない設定なら null。 */
+  pushKey(): string | null {
+    return readPushConfig(this.env)?.publicKey ?? null;
+  }
+
+  /** 端末を通知の送り先にする。同じ送り先なら、鍵を新しいものに替える。 */
+  subscribe(target: PushSubscription, now: number): void {
+    this.#sql.exec(
+      `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
+      target.endpoint,
+      target.p256dh,
+      target.auth,
+      now,
+    );
+  }
+
+  /** 端末を送り先から外す。知らない送り先なら、何もしない。 */
+  unsubscribe(endpoint: string): void {
+    this.#sql.exec("DELETE FROM push_subscriptions WHERE endpoint = ?", endpoint);
+  }
+
+  /** 「試しに送る」。今日の目標に届いていても、その端末にだけ送る。 */
+  async testPush(endpoint: string, today: Day, now: number): Promise<TestPushOutcome> {
+    const keys = readPushConfig(this.env);
+    if (keys === null) return { refused: "pushOff" };
+    const [target] = this.#subscriptions().filter((row) => row.endpoint === endpoint);
+    if (target === undefined) return { refused: "notSubscribed" };
+    const result = await this.#push(target, testReminderOf(this.today(today)), now);
+    return { result: result.kind };
+  }
+
+  /**
+   * cron が 5 分ごとに呼ぶ。今送る時刻があれば、その時刻を扱ったと書いてから、目標に届いていなければ、全部の端末に送る。
+   * 書いてから送るので、送っている間にもう一度呼ばれても、2 度は送らない。届かなかった端末にも送り直さない。
+   */
+  async remind(day: Day, time: ClockTime, now: number): Promise<void> {
+    const keys = readPushConfig(this.env);
+    if (keys === null) return;
+    this.#sql.exec("DELETE FROM reminders_sent WHERE day < ?", addDays(day, -KEEP_SENT_DAYS));
+    const sent = new Set(
+      this.#sql
+        .exec<{ time: string }>("SELECT time FROM reminders_sent WHERE day = ?", day)
+        .toArray()
+        .map((row) => row.time as ClockTime),
+    );
+    const due = dueReminder(this.settings().reminders, sent, time);
+    if (due === null) return;
+    this.#sql.exec("INSERT OR IGNORE INTO reminders_sent (day, time) VALUES (?, ?)", day, due);
+    const message = reminderOf(this.today(day));
+    if (message === null) return;
+    await Promise.all(this.#subscriptions().map((target) => this.#push(target, message, now)));
+  }
+
+  #subscriptions(): PushSubscription[] {
+    return this.#sql.exec<{ endpoint: string; p256dh: string; auth: string }>("SELECT endpoint, p256dh, auth FROM push_subscriptions").toArray().map((row) => ({ ...row }));
+  }
+
+  /** 1 つの端末に送る。送り先が消えていたら、帳面からも消す。 */
+  async #push(target: PushSubscription, message: ReminderMessage, now: number): Promise<PushResult> {
+    const keys = readPushConfig(this.env);
+    if (keys === null) return { kind: "failed", status: null };
+    const result = await sendPush(target, message, keys, now, { topic: message.tag, fetch: this.pushFetcher() });
+    if (result.kind === "gone") this.unsubscribe(target.endpoint);
+    if (result.kind === "failed") console.warn(`Couldn't send a notification: ${result.status ?? "no answer"}`);
+    return result;
+  }
+
+  /** 通知を push サービスに送る口。手元の入口（dev.ts）は、これを差し替えて偽の push サービスに送る。 */
+  protected pushFetcher(): typeof fetch {
+    return (input, init) => fetch(input, init);
+  }
+
   override async alarm(): Promise<void> {
     this.#reconcile(Date.now());
     const job = this.#claim(Date.now());

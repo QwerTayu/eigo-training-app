@@ -36,6 +36,7 @@ const send: Send = (url, init) => fetch(url, init);
  * - WHISPER_URL が手元の URL なら、録音の文字起こしを、その `/whisper` に送る（手元では AI のバインディングが動かない）。
  * - ANTHROPIC_BASE_URL が手元の URL なら、教材の候補の Web 検索もそこに送り、候補のリンクの確かめ（YouTube の oEmbed とほかのサイト）も、
  *   その `/link?url=<確かめる URL>` に送る。偽の LLM の作った候補のリンクを、本物の YouTube やサイトに聞きに行かない。
+ *   通知も、本物の push サービスではなく、その `/push?endpoint=<送り先>` に送る。
  * どれでもなければ、本番と同じにつなぐ。
  */
 export class Notebook extends DeployedNotebook {
@@ -55,6 +56,13 @@ export class Notebook extends DeployedNotebook {
   protected override linkFetcher(): Send {
     const fake = loopbackOrigin(this.env.ANTHROPIC_BASE_URL);
     return fake ? (url, init) => fetch(`${fake}/link?${new URLSearchParams({ url })}`, init) : super.linkFetcher();
+  }
+
+  protected override pushFetcher(): typeof fetch {
+    const fake = loopbackOrigin(this.env.ANTHROPIC_BASE_URL);
+    return fake
+      ? (input, init) => fetch(`${fake}/push?${new URLSearchParams({ endpoint: String(input) })}`, init)
+      : super.pushFetcher();
   }
 
   protected override transcriber(): Transcriber {

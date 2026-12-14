@@ -6,13 +6,15 @@ import type { JobId } from "../domain/jobs.ts";
 import { ITEM_ID, MAX_AMOUNT, parseMenu } from "../domain/menu.ts";
 import { InvalidInput, readInteger, readMatching, readRecord } from "../domain/parse.ts";
 import { MAX_RECORDING_MS, MIN_RECORDING_MS, type RecordingId } from "../domain/recordings.ts";
+import { clockAt } from "../domain/reminders.ts";
 import { parseSettings } from "../domain/settings.ts";
 import { parseSourceLog, parseSourceUrl } from "../domain/sources.ts";
 import { durationMs, parseWav, SAMPLE_RATE } from "../domain/wav.ts";
 import { ConfigError, readConfig } from "./config.ts";
 import type { LlmEnv } from "./llm.ts";
-import type { CardCheckOutcome, JobOutcome, MaterialsOutcome, Notebook, Outcome, RecordingOutcome } from "./notebook.ts";
+import type { CardCheckOutcome, JobOutcome, MaterialsOutcome, Notebook, Outcome, RecordingOutcome, TestPushOutcome } from "./notebook.ts";
 import type { TranscriberEnv } from "./transcriber.ts";
+import { parseEndpoint, parseSubscription } from "./web-push.ts";
 
 export interface Env extends LlmEnv, TranscriberEnv {
   /** wrangler.jsonc の vars。 */
@@ -21,6 +23,10 @@ export interface Env extends LlmEnv, TranscriberEnv {
   readonly ACCESS_TEAM_DOMAIN?: unknown;
   readonly ACCESS_AUD?: unknown;
   readonly ACCESS_REPORT_CLIENT_ID?: unknown;
+  /** 通知を送る鍵。公開鍵と連絡先は vars、秘密鍵は secret。 */
+  readonly VAPID_PUBLIC_KEY?: unknown;
+  readonly VAPID_PRIVATE_KEY?: unknown;
+  readonly VAPID_SUBJECT?: unknown;
   /** 手元の入口（dev.ts）だけが読む。Claude への頼みを、手元の偽の LLM に送る。 */
   readonly ANTHROPIC_BASE_URL?: unknown;
   /** 手元の入口（dev.ts）だけが読む。録音の文字起こしを、手元の偽の whisper に送る。 */
@@ -52,6 +58,10 @@ const STATUS = {
   notUndoable: 409,
   /** 教材の候補は、今日はもう探した。 */
   searchedToday: 409,
+  /** 試しに送る端末を、帳面が知らない。 */
+  notSubscribed: 404,
+  /** 通知の鍵（VAPID_PUBLIC_KEY）を設定していない。 */
+  pushOff: 409,
   misconfigured: 500,
   /** 答えられなかった。Access の公開鍵を取れないときも、ここに入る。 */
   unavailable: 503,
@@ -213,6 +223,24 @@ const ROUTES: readonly Route[] = [
       return Response.json(await notebook.report(day === null ? today : readReportDay(day, today), today));
     },
   }),
+  route("/api/push", { GET: async ({ notebook }) => Response.json({ publicKey: await notebook.pushKey() }) }),
+  route("/api/push/subscription", {
+    PUT: async ({ request, notebook }) => {
+      await notebook.subscribe(parseSubscription(await readBody(request)), Date.now());
+      return new Response(null, { status: 204 });
+    },
+    DELETE: async ({ request, notebook }) => {
+      const { endpoint } = readRecord(await readBody(request), "the body");
+      await notebook.unsubscribe(parseEndpoint(endpoint, "endpoint"));
+      return new Response(null, { status: 204 });
+    },
+  }),
+  route("/api/push/test", {
+    POST: async ({ request, notebook, today }) => {
+      const { endpoint } = readRecord(await readBody(request), "the body");
+      return answerPush(await notebook.testPush(parseEndpoint(endpoint, "endpoint"), today, Date.now()));
+    },
+  }),
   route("/api/history", { GET: async ({ notebook, today }) => Response.json(await notebook.history(today)) }),
   route("/api/settings", {
     GET: async ({ notebook }) => Response.json(await notebook.settings()),
@@ -253,6 +281,12 @@ export function createApp(admit: Admit): ExportedHandler<Env> {
       const fresh = new Response(response.body, response);
       for (const [name, value] of Object.entries(HEADERS)) fresh.headers.set(name, value);
       return fresh;
+    },
+    /** wrangler.jsonc の cron が 5 分ごとに起こす。今の日と時刻を決めて、帳面に通知を送らせる。 */
+    async scheduled(controller, env) {
+      const { timeZone, notebook: name } = readConfig(env);
+      const { day, time } = clockAt(controller.scheduledTime, timeZone);
+      await env.NOTEBOOK.get(env.NOTEBOOK.idFromName(name)).remind(day, time, Date.now());
     },
   };
 }
@@ -331,6 +365,11 @@ function answerJob(outcome: JobOutcome): Response {
 function answerMaterials(outcome: MaterialsOutcome): Response {
   if ("view" in outcome) return Response.json(outcome.view, { status: outcome.queued ? 202 : 200 });
   return "problem" in outcome ? refuse(outcome.refused, outcome.problem) : refuse(outcome.refused);
+}
+
+/** 試しの通知は、送れたかどうかを本文で返す。 */
+function answerPush(outcome: TestPushOutcome): Response {
+  return "result" in outcome ? Response.json(outcome) : refuse(outcome.refused);
 }
 
 function explainFailure(error: unknown): Response {
