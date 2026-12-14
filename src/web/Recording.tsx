@@ -27,6 +27,7 @@ import {
   retryRecording,
   sendRecording,
   skipPicture,
+  skipReview,
 } from "./api.ts";
 import { shortUrl } from "./format.ts";
 import { takeSource } from "./handoff.ts";
@@ -217,7 +218,7 @@ function Studio({
   async function send(topic: Topic, wav: Uint8Array<ArrayBuffer>) {
     setFlow({ step: "sending", topic, wav });
     try {
-      const view = await sendRecording(topic.id, wav, source?.url ?? null);
+      const view = await sendRecording(topic.id, wav, source?.url ?? null, shown(topic));
       onActivity(true);
       setFlow({ step: "choose" });
       location.hash = `#recording/${view.recording.id}`;
@@ -257,9 +258,10 @@ function Studio({
     };
   }, [wantsPicture, visible, picture?.picture?.id]);
 
+  /** 前の絵をもう一度出しているなら、それを飛ばして新しい絵に。ほかは、今の絵を外して別の絵を描く。 */
   const skip = async () => {
     try {
-      setPicture(await skipPicture());
+      setPicture(picture?.review ? await skipReview() : await skipPicture());
     } catch (error) {
       setNotice(`別の絵にできなかった。${FAILURE_TEXT[failureOf(error)]}`);
     }
@@ -514,8 +516,10 @@ function Stage({
 /** 絵のお題で、次に見せる絵。描いている間と描けなかったときは、絵の代わりに一言を出す。 */
 function PicturePanel({ view, onSkip }: { view: PictureView | null; onSkip: () => void }) {
   const picture = view?.picture ?? null;
+  const review = view?.review ?? null;
   return (
     <div class="picture-panel">
+      {review !== null && <p class="picture-again">{review.days} 日前の絵をもう一度</p>}
       {picture?.status === "ready" ? (
         <img class="picture" src={pictureUrl(picture.id)} alt={`説明する絵。${picture.scene}`} />
       ) : (
@@ -530,9 +534,14 @@ function PicturePanel({ view, onSkip }: { view: PictureView | null; onSkip: () =
           )}
         </div>
       )}
+      {review !== null && (
+        <p class="picture-note">
+          {review.missed.length > 0 ? `前に言わなかったものが ${review.missed.length} つある。録ったあと、今回言えたかを見る。` : "前の録音と、数を比べる。"}
+        </p>
+      )}
       {picture !== null && picture.status !== "drawing" && (
         <button type="button" class="text-button picture-skip" onClick={onSkip}>
-          別の絵にする
+          {review !== null ? "新しい絵にする" : "別の絵にする"}
         </button>
       )}
     </div>
@@ -650,6 +659,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
           </div>
         )}
         {recording.mode === "measured" && <p class="take-note">準備は頭の中で {PREP_SECONDS} 秒、録り直しなし</p>}
+        {view.repeatOf !== null && <p class="take-note">同じ絵の 2 回目。{view.repeatOf.days} 日前の録音と比べる</p>}
       </article>
       {recording.pictureId !== null && <img class="picture take-picture" src={pictureUrl(recording.pictureId)} alt="説明した絵" />}
       {recording.sourceUrl && (
@@ -711,9 +721,24 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                 )}
                 {view.cards > 0 && <p class="cards-made">{view.cards} つの言い方をカードにした。カードの画面で、新しいカードの先に出る</p>}
               </div>
+              {feedback.recalled !== undefined && feedback.recalled.length > 0 && (
+                <div class="review-block">
+                  <h3>前に言わなかったもの</h3>
+                  <ul class="phrases recalled">
+                    {feedback.recalled.map(({ en, ja, mentioned }, i) => (
+                      <li key={i} data-mentioned={String(mentioned)}>
+                        <p lang="en">{en}</p>
+                        <p class="why-note">
+                          {ja}・{mentioned ? "今回は言えた" : "まだ言っていない"}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {feedback.missed !== undefined && feedback.missed.length > 0 && (
                 <div class="review-block">
-                  <h3>絵にあって、言わなかったもの</h3>
+                  <h3>{feedback.recalled !== undefined ? "今回、絵にあって言わなかったもの" : "絵にあって、言わなかったもの"}</h3>
                   <ul class="phrases">
                     {feedback.missed.map(({ en, ja }, i) => (
                       <li key={i}>

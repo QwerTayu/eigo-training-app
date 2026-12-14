@@ -25,8 +25,22 @@ const RECORDINGS: RecordingsView = { topics: DEFAULT_SETTINGS.topics, recent: []
 const READY: PictureView = {
   picture: { id: 7 as PictureId, scene: "a city park on a sunny weekend", status: "ready", createdAt: 0 },
   job: null,
+  review: null,
 };
-const DRAWING: PictureView = { picture: { ...(READY.picture as NonNullable<PictureView["picture"]>), status: "drawing" }, job: null };
+const DRAWING: PictureView = { picture: { ...(READY.picture as NonNullable<PictureView["picture"]>), status: "drawing" }, job: null, review: null };
+/** 15 日前に説明した絵を、もう一度出すとき。 */
+const REVIEW: PictureView = {
+  ...READY,
+  review: {
+    recordingId: 3 as RecordingId,
+    days: 15,
+    missed: [
+      { en: "a man walking a dog", ja: "犬の散歩をしている男の人" },
+      { en: "next to the window", ja: "窓のそばに" },
+    ],
+  },
+};
+let reviewSkipped = 0;
 
 let browser: Browser;
 let server: Server;
@@ -67,8 +81,30 @@ const RESULT: RecordingView = {
   job: null,
   ordinal: null,
   previous: null,
+  repeatOf: null,
   cards: 0,
 } as RecordingView;
+
+/** 同じ絵の 2 回目の録音。前に言わなかったもののうち、1 つ目だけ今回言えた。 */
+const AGAIN: RecordingView = {
+  ...RESULT,
+  recording: {
+    ...RESULT.recording,
+    id: 4 as RecordingId,
+    feedback: {
+      rewrite: "A man is walking a dog.",
+      mistakes: [],
+      phrases: [],
+      missed: [{ en: "a red umbrella", ja: "赤い傘" }],
+      recalled: [
+        { en: "a man walking a dog", ja: "犬の散歩をしている男の人", mentioned: true },
+        { en: "next to the window", ja: "窓のそばに", mentioned: false },
+      ],
+    },
+  },
+  previous: { numbers: { words: 30, speakingSeconds: 45, wordsPerMinute: 40, silences: 3 }, mistakes: 4 },
+  repeatOf: { days: 15 },
+};
 
 beforeAll(async () => {
   if (!existsSync(CHROME)) return;
@@ -83,6 +119,12 @@ beforeAll(async () => {
     };
     if (pathname === "/api/recordings") return reply(200, RECORDINGS);
     if (pathname === "/api/recordings/3") return reply(200, RESULT);
+    if (pathname === "/api/recordings/4") return reply(200, AGAIN);
+    if (pathname === "/api/pictures/review/skip") {
+      reviewSkipped++;
+      current = READY;
+      return reply(200, current);
+    }
     if (pathname === "/api/pictures/current") return reply(200, current);
     if (pathname === "/api/pictures/skip") {
       skipped++;
@@ -122,6 +164,7 @@ afterAll(async () => {
 beforeEach(() => {
   current = READY;
   skipped = 0;
+  reviewSkipped = 0;
 });
 
 async function open(hash: string, viewport = { width: 375, height: 667 }): Promise<Page> {
@@ -223,6 +266,35 @@ describe.skipIf(!existsSync(CHROME))("絵のお題", () => {
     expect(block).toContain("a man walking a dog");
     expect(block).toContain("犬の散歩をしている男の人");
     await shoot(page, "picture-result", ".take-picture");
+    await page.browserContext().close();
+  });
+
+  test("前の絵をもう一度出すときは、何日前の絵かと前に言わなかったものの数を書き、「新しい絵にする」で飛ばす", { timeout: 60_000 }, async () => {
+    current = REVIEW;
+    const page = await open("#recording");
+    await choosePicture(page);
+    await page.waitForSelector(".picture-again");
+    await shoot(page, "picture-review", ".picture-panel");
+    expect(await page.$eval(".picture-again", (element) => element.textContent)).toBe("15 日前の絵をもう一度");
+    expect(await page.$eval(".picture-note", (element) => element.textContent)).toContain("前に言わなかったものが 2 つある");
+    expect(await page.$eval(".picture-skip", (element) => element.textContent)).toBe("新しい絵にする");
+    expect(await fits(page)).toBe(true);
+    await page.click(".picture-skip");
+    await page.waitForFunction(`!document.querySelector(".picture-again")`);
+    expect([reviewSkipped, skipped]).toEqual([1, 0]);
+    await page.browserContext().close();
+  });
+
+  test("同じ絵の 2 回目の結果に、何日前と比べたかと、前に言わなかったものを今回言えたかを出す", { timeout: 60_000 }, async () => {
+    const page = await open("#recording/4");
+    await page.waitForSelector(".recalled");
+    const notes = await page.$$eval(".take-note", (elements) => elements.map(({ textContent }) => textContent));
+    expect(notes).toContain("同じ絵の 2 回目。15 日前の録音と比べる");
+    const recalled = await page.$$eval(".recalled li", (elements) => elements.map((element) => element.textContent));
+    expect(recalled).toEqual(["a man walking a dog犬の散歩をしている男の人・今回は言えた", "next to the window窓のそばに・まだ言っていない"]);
+    const headings = await page.$$eval(".review-block h3", (elements) => elements.map(({ textContent }) => textContent));
+    expect(headings).toContain("今回、絵にあって言わなかったもの");
+    await shoot(page, "picture-again-result", ".recalled");
     await page.browserContext().close();
   });
 });

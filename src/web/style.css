@@ -2686,3 +2686,26 @@ html:has(.sheet[open]) {
 .take-picture {
   margin-top: 4px;
 }
+
+/* 前の絵をもう一度出すときの札と一言。札は録音の結果のお題の札と同じ、--paper2 の地。 */
+.picture-again {
+  margin: 0 0 4px;
+  padding: 3px 10px;
+  border-radius: 8px;
+  background: var(--paper2);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.picture-note {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+/* 前に言わなかったもののうち、まだ言っていないものは英語も --muted にする。言えたものは --ink のまま。 */
+.recalled li[data-mentioned="false"] p[lang="en"] {
+  color: var(--muted);
+}

@@ -121,8 +121,11 @@ export const logMinutes = (itemId: string, minutes: number, source: Source | nul
 export const fetchRecordings = () => read<RecordingsView>("/api/recordings");
 export const fetchRecording = (id: RecordingId) => read<RecordingView>(`/api/recordings/${id}`);
 /** 録音（16 kHz・モノラルの WAV）を送る。文字にするのは、帳面が後で行う。`sourceUrl` があれば、録音に付ける。 */
-export function sendRecording(topicId: string, wav: Uint8Array<ArrayBuffer>, sourceUrl: SourceUrl | null) {
-  const query = new URLSearchParams(sourceUrl === null ? { topic: topicId } : { topic: topicId, source: sourceUrl });
+/** `pictureId` は、絵のお題で見せた絵。 */
+export function sendRecording(topicId: string, wav: Uint8Array<ArrayBuffer>, sourceUrl: SourceUrl | null, pictureId: PictureId | null = null) {
+  const query = new URLSearchParams({ topic: topicId });
+  if (sourceUrl !== null) query.set("source", sourceUrl);
+  if (pictureId !== null) query.set("picture", String(pictureId));
   return send<RecordingView>(`/api/recordings?${query}`, { bytes: wav, type: "audio/wav" }, false);
 }
 export const retryRecording = (id: RecordingId) => write<RecordingView>(`/api/recordings/${id}/retry`, {});
@@ -141,6 +144,8 @@ export const findMaterials = (itemId: string, asked: boolean) =>
 export const fetchPicture = () => read<PictureView>("/api/pictures/current");
 /** 今の絵を外して、次の絵を描き始める。 */
 export const skipPicture = () => write<PictureView>("/api/pictures/skip", {});
+/** もう一度出していた前の絵を飛ばし、新しい絵にする。 */
+export const skipReview = () => write<PictureView>("/api/pictures/review/skip", {});
 /** 絵のバイトの URL。`<img>` に渡す。 */
 export const pictureUrl = (id: PictureId) => `/api/pictures/${id}/image`;
 /** 通知の送り主の公開鍵。Worker が通知を使わない設定なら null。 */
