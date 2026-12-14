@@ -356,7 +356,10 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
       if (answer?.kind === "text") return answer.text;
       if (isCorrection(body)) {
         const answer = correctionAnswer(FAKE_FEEDBACK) as Record<string, unknown>;
-        return JSON.stringify(asksMissed(body) ? { ...answer, missed: FAKE_MISSED } : answer);
+        const withMissed = asksMissed(body) ? { ...answer, missed: FAKE_MISSED } : answer;
+        // 前に言わなかったものは、最初のものだけを今回言えたことにする。
+        const earlier = earlierMissedOf(body);
+        return JSON.stringify(earlier.length > 0 ? { ...withMissed, recalled: earlier.map((en, i) => ({ en, mentioned: i === 0 })) } : withMissed);
       }
       if (isJudging(body)) return JSON.stringify(judgeAnswer(judgedCards(body)));
       if (isExtracting(body)) return JSON.stringify(candidatesAnswer(body));
@@ -400,6 +403,19 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
 function schemaOf(body: Readonly<Record<string, unknown>>): unknown {
   const outputConfig = body.output_config as { format?: { schema?: unknown } } | undefined;
   return outputConfig?.format?.schema ?? body.format;
+}
+
+/** 同じ絵の 2 回目以降の添削で渡された、前に言わなかったものの英語。 */
+function earlierMissedOf(body: Readonly<Record<string, unknown>>): string[] {
+  const [message] = (body.messages as { content: unknown }[] | undefined) ?? [];
+  const content = message?.content;
+  const text = typeof content === "string" ? content : Array.isArray(content) ? String((content.at(-1) as { text?: unknown } | undefined)?.text ?? "") : "";
+  try {
+    const user = JSON.parse(text) as { earlierMissed?: { en: string }[] };
+    return (user.earlierMissed ?? []).map(({ en }) => en);
+  } catch {
+    return [];
+  }
 }
 
 /** 絵を説明する録音の添削で、言わなかったものも頼まれたか。 */

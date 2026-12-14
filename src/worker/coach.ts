@@ -2,7 +2,7 @@
 import { GRAMMAR, isGrammarId } from "../domain/grammar.ts";
 import { fitsLevel } from "../domain/level.ts";
 import { isMistakeCategory, MISTAKE_CATEGORIES } from "../domain/mistakes.ts";
-import type { Feedback, Mistake, Phrase } from "../domain/recordings.ts";
+import type { Feedback, Mistake, Phrase, Recalled } from "../domain/recordings.ts";
 import { JobFailure } from "./job-failure.ts";
 import { isRecord, type JsonSchema, type LlmRequest } from "./llm.ts";
 
@@ -37,6 +37,12 @@ const PICTURE_SYSTEM = `
 This talk describes the attached picture. The topic is the scene of the picture. Judge the English the same way as above, and also return:
 - missed: one to three of the most noticeable things in the picture that the learner did not mention: a person's or an animal's action, a main object, or where something is. Leave out small details. "en" is a short English expression for it as a fluent speaker would say it when describing the picture, such as "a man walking a dog" or "next to the window". "ja" is what it is in Japanese. If the learner mentioned all the main things, return an empty list.`;
 
+/** 同じ絵の 2 回目以降で、前に言わなかったものを今回言えたかも確かめてもらう指示。 */
+const RECALL_SYSTEM = `
+
+The learner described this same picture before. "earlierMissed" lists things they did not mention then. Also return:
+- recalled: one item for each entry of earlierMissed, in the same order. "en" is that entry's "en" copied exactly. "mentioned" is true if the learner mentioned that thing this time in any words, even with mistakes, and false if not.`;
+
 const MAX_REWRITE = 4000;
 const MAX_MISSED = 3;
 const MAX_ENGLISH = 300;
@@ -49,6 +55,17 @@ const MAX_SENTENCE_JA = 80;
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
 const STRING = { type: "string" } as const;
+/** 前に言わなかったものを、今回言えたか。 */
+const RECALLED = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: { en: STRING, mentioned: { type: "boolean" } },
+    required: ["en", "mentioned"],
+    additionalProperties: false,
+  },
+} as const;
+
 /** 英語の言い方と、その日本語の並び。表現と、絵で言わなかったものに使う。 */
 const PHRASES = {
   type: "array",
@@ -69,11 +86,15 @@ export function correctionRequest(
   transcript: string,
   names: readonly string[],
   image?: NonNullable<LlmRequest["image"]>,
+  earlierMissed: readonly Phrase[] = [],
 ): LlmRequest {
+  const recall = image !== undefined && earlierMissed.length > 0;
   const missed = image === undefined ? {} : { missed: PHRASES };
+  const recalled = recall ? { recalled: RECALLED } : {};
+  const required = ["rewrite", "mistakes", "phrases", ...(image === undefined ? [] : ["missed"]), ...(recall ? ["recalled"] : [])];
   return {
-    system: image === undefined ? SYSTEM : SYSTEM + PICTURE_SYSTEM,
-    user: JSON.stringify({ topic, transcript, names }),
+    system: image === undefined ? SYSTEM : SYSTEM + PICTURE_SYSTEM + (recall ? RECALL_SYSTEM : ""),
+    user: JSON.stringify(recall ? { topic, transcript, names, earlierMissed: earlierMissed.map(({ en }) => ({ en })) } : { topic, transcript, names }),
     ...(image === undefined ? {} : { image }),
     schema: {
       type: "object",
@@ -98,8 +119,9 @@ export function correctionRequest(
         },
         phrases: PHRASES,
         ...missed,
+        ...recalled,
       },
-      required: image === undefined ? ["rewrite", "mistakes", "phrases"] : ["rewrite", "mistakes", "phrases", "missed"],
+      required,
       additionalProperties: false,
     } satisfies JsonSchema,
   };
@@ -111,7 +133,7 @@ export function correctionRequest(
  * 間違いの種類が分からなければ other、文法が分からなければ null にする。
  * カードにする文は、長すぎるか、英文と日本語のどちらかが使えなければ null にして、間違いは残す。
  */
-export function parseFeedback(text: string): Feedback {
+export function parseFeedback(text: string, earlierMissed: readonly Phrase[] = []): Feedback {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -129,7 +151,21 @@ export function parseFeedback(text: string): Feedback {
     phrases: (value.phrases as unknown[]).flatMap(readPhrase).slice(0, MAX_PHRASES),
   };
   // 絵で言わなかったものは、絵を見せた頼みの答えにだけある。形の違うものは落とす。
-  return Array.isArray(value.missed) ? { ...feedback, missed: (value.missed as unknown[]).flatMap(readPhrase).slice(0, MAX_MISSED) } : feedback;
+  const withMissed = Array.isArray(value.missed) ? { ...feedback, missed: (value.missed as unknown[]).flatMap(readPhrase).slice(0, MAX_MISSED) } : feedback;
+  const recalled = readRecalled(value.recalled, earlierMissed);
+  return recalled.length > 0 ? { ...withMissed, recalled } : withMissed;
+}
+
+/** 前に言わなかったものを、前の順に並べ、答えの mentioned を付ける。答えにないものは落とす。 */
+function readRecalled(value: unknown, earlierMissed: readonly Phrase[]): Recalled[] {
+  if (!Array.isArray(value)) return [];
+  const answers = new Map(
+    value.flatMap((item: unknown) => (isRecord(item) && typeof item.en === "string" && typeof item.mentioned === "boolean" ? [[item.en.trim(), item.mentioned] as const] : [])),
+  );
+  return earlierMissed.flatMap((phrase) => {
+    const mentioned = answers.get(phrase.en);
+    return mentioned === undefined ? [] : [{ ...phrase, mentioned }];
+  });
 }
 
 function readMistake(item: unknown): Mistake[] {

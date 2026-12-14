@@ -80,6 +80,32 @@ describe("絵を説明する録音の添削", () => {
   });
 });
 
+describe("同じ絵の 2 回目の添削", () => {
+  const image = { mediaType: "image/jpeg" as const, base64: "AAAA" };
+  const earlier = [
+    { en: "a man walking a dog", ja: "犬の散歩をしている男の人" },
+    { en: "next to the window", ja: "窓のそばに" },
+  ];
+
+  test("前に言わなかったものの英語を渡し、今回言えたかを答えるよう頼む。前の一覧がなければ頼まない", () => {
+    const request = correctionRequest("a park", "A man walks a dog.", [], image, earlier);
+    expect(JSON.parse(request.user).earlierMissed).toEqual([{ en: "a man walking a dog" }, { en: "next to the window" }]);
+    expect(request.system).toContain("earlierMissed");
+    expect(request.schema).toMatchObject({ required: ["rewrite", "mistakes", "phrases", "missed", "recalled"] });
+    expect(correctionRequest("a park", "x", [], image).schema).toMatchObject({ required: ["rewrite", "mistakes", "phrases", "missed"] });
+  });
+
+  test("答えを前の順に並べて日本語を付け、答えにないものと形の違うものは落とす", () => {
+    const answer = { rewrite: "A man is walking a dog.", mistakes: [], phrases: [], missed: [] };
+    const recalled = [{ en: "next to the window", mentioned: false }, { en: "a man walking a dog", mentioned: true }, { en: "x", mentioned: "yes" }];
+    expect(parseFeedback(JSON.stringify({ ...answer, recalled }), earlier).recalled).toEqual([
+      { ...earlier[0], mentioned: true },
+      { ...earlier[1], mentioned: false },
+    ]);
+    expect(parseFeedback(JSON.stringify(answer), earlier)).not.toHaveProperty("recalled");
+  });
+});
+
 describe("parseFeedback", () => {
   test("答えを添削に直す。前後の空白は落とし、カードにする文は英文と日本語の組にする", () => {
     const padded = { ...ANSWER, rewrite: `  ${ANSWER.rewrite} ` };

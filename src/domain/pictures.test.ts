@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { InvalidInput } from "./parse.ts";
-import { nextScene, picturePrompt } from "./pictures.ts";
+import { dueReview, nextScene, type PictureId, picturePrompt } from "./pictures.ts";
 import { DEFAULT_SETTINGS, parseSettings } from "./settings.ts";
 
 describe("nextScene", () => {
@@ -42,5 +42,22 @@ describe("絵の設定", () => {
       { ...DEFAULT_SETTINGS, pictureScenes: ["駅のホーム"] },
     ];
     for (const value of bad) expect(() => parseSettings(value)).toThrow(InvalidInput);
+  });
+});
+
+describe("dueReview", () => {
+  const DAY = 86_400_000;
+  const now = 100 * DAY;
+  const at = (daysAgo: number, id: number) => ({ pictureId: id as PictureId, usedAt: now - daysAgo * DAY });
+
+  test("新しい絵を 3 枚説明していて、14 日たった絵があれば、いちばん前に説明した絵を出す", () => {
+    expect(dueReview([at(15, 1), at(20, 2), at(5, 3)], 3, now)).toBe(2);
+  });
+
+  test("新しい絵がまだ 3 枚に足りないか、14 日たった絵がないか、60 日を過ぎた絵だけなら出さない", () => {
+    expect(dueReview([at(20, 1)], 2, now)).toBeNull();
+    expect(dueReview([at(13, 1)], 5, now)).toBeNull();
+    expect(dueReview([at(61, 1)], 5, now)).toBeNull();
+    expect(dueReview([], 5, now)).toBeNull();
   });
 });

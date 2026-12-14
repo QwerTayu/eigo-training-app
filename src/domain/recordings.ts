@@ -93,6 +93,16 @@ export interface Feedback {
    * 絵のお題でない録音と、これを足す前に添削した録音にはない。
    */
   readonly missed?: readonly Phrase[];
+  /**
+   * 同じ絵の前の録音で言わなかったものを、今回言えたか。同じ絵を 2 回目以降に説明した録音だけにある。
+   * `en`・`ja` は前の添削のまま。
+   */
+  readonly recalled?: readonly Recalled[];
+}
+
+/** 前に言わなかったものを、今回言えたか。 */
+export interface Recalled extends Phrase {
+  readonly mentioned: boolean;
 }
 
 /**
@@ -145,8 +155,13 @@ export interface RecordingView {
   readonly job: Job | null;
   /** 測る録音なら、このお題の何回目か。練習なら null。 */
   readonly ordinal: number | null;
-  /** 同じお題で同じ測り方の、1 つ前の録音。文字にできたものだけを見る。 */
+  /**
+   * 比べる 1 つ前の録音。文字にできたものだけを見る。同じ絵をもう一度説明した録音なら、その絵の前の録音。
+   * ほかは、同じお題で同じ測り方の録音。
+   */
   readonly previous: { readonly numbers: SpeechNumbers; readonly mistakes: number | null } | null;
+  /** 同じ絵をもう一度説明した録音なら、前に説明してから何日たったか。ほかは null。 */
+  readonly repeatOf: { readonly days: number } | null;
   /** この録音の添削の間違いから作ったカードの数。 */
   readonly cards: number;
 }

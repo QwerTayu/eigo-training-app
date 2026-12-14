@@ -75,7 +75,17 @@ import {
 } from "../domain/recordings.ts";
 import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
-import { KEEP_PICTURES, nextScene, type Picture, type PictureId, type PictureView, picturePrompt } from "../domain/pictures.ts";
+import {
+  daysSince,
+  dueReview,
+  KEEP_PICTURES,
+  nextScene,
+  type Picture,
+  type PictureId,
+  type PictureView,
+  picturePrompt,
+  REVIEW_WINDOW_DAYS,
+} from "../domain/pictures.ts";
 import { type ClockTime, dueReminder, type ReminderMessage, reminderOf, testReminderOf } from "../domain/reminders.ts";
 import { DEFAULT_SETTINGS, OLD_PICTURE_SCENES, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
@@ -389,6 +399,9 @@ export class Notebook extends DurableObject<Env> {
       used_at INTEGER,
       job_id INTEGER
     )`);
+    // もう一度説明したか、もう一度説明するのを飛ばした時刻。あとから足した列。
+    const pictureColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(pictures)").toArray().map(({ name }) => name));
+    if (!pictureColumns.has("reviewed_at")) this.#sql.exec("ALTER TABLE pictures ADD COLUMN reviewed_at INTEGER");
     // 通知を受け取る端末。endpoint は push サービスの送り先、p256dh と auth は本文を包む端末の鍵（どれも base64url）。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
       endpoint TEXT PRIMARY KEY,
@@ -791,13 +804,17 @@ export class Notebook extends DurableObject<Env> {
     durationMs: number,
     now: number,
     sourceUrl: SourceUrl | null = null,
+    pictureId: PictureId | null = null,
   ): Promise<RecordingOutcome> {
     this.#reconcile(now);
     const topic = this.settings().topics.find(({ id }) => id === topicId);
     if (!topic) return { refused: "unknownTopic" };
     const mode: RecordingMode = topic.measured ? "measured" : "practice";
-    const picture = topic.picture ? this.#currentPictureRow() : null;
-    if (topic.picture && picture?.status !== "ready") return { refused: "noPicture" };
+    // 見せた絵は、画面が送ってくる。今見せている絵（前の絵をもう一度出しているなら、その絵）と違えば断る。
+    const shown = topic.picture ? this.#pictureView(now) : null;
+    const picture = shown?.picture ?? null;
+    if (topic.picture && (picture?.status !== "ready" || (pictureId !== null && pictureId !== picture.id))) return { refused: "noPicture" };
+    const repeat = shown?.review != null;
     const id = this.ctx.storage.transactionSync(() => {
       const [row] = this.#sql
         .exec<{ id: number }>(
@@ -816,8 +833,9 @@ export class Notebook extends DurableObject<Env> {
       const recordingId = (row ?? expectRow()).id as RecordingId;
       this.#putAudio(AUDIO_TABLES.recording, recordingId, audio);
       this.#enqueueFor(recordingId, "transcribeRecording", "workersAi", now);
-      // 見せた絵は使ったことにし、次の絵を先に描いておく。
-      if (picture) {
+      // 前の絵をもう一度説明したなら、もう出さないことにする。新しい絵なら使ったことにし、次の絵を先に描いておく。
+      if (picture && repeat) this.#sql.exec("UPDATE pictures SET reviewed_at = ? WHERE id = ?", now, picture.id);
+      else if (picture) {
         this.#sql.exec("UPDATE pictures SET used_at = ? WHERE id = ?", now, picture.id);
         this.#drawNext(now);
       }
@@ -841,13 +859,16 @@ export class Notebook extends DurableObject<Env> {
       )
       .toArray()
       .map(toRecording);
-    const previous = earlier.findLast(({ speech }) => speech !== null);
+    // 同じ絵をもう一度説明した録音は、その絵の前の録音と比べる。
+    const samePicture = recording.pictureId === null ? undefined : earlier.findLast(({ pictureId }) => pictureId === recording.pictureId);
+    const previous = samePicture ?? earlier.findLast(({ speech }) => speech !== null);
     const [made] = this.#sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM cards WHERE recording_id = ?", id).toArray();
     return {
       recording,
       job: row.job_id === null ? null : this.job(row.job_id as JobId),
       ordinal: recording.mode === "measured" ? earlier.length + 1 : null,
       previous: previous?.speech ? { numbers: previous.speech.numbers, mistakes: mistakesOf(previous) } : null,
+      repeatOf: samePicture === undefined ? null : { days: daysSince(samePicture.createdAt, recording.createdAt) },
       cards: made?.n ?? 0,
     };
   }
@@ -1107,7 +1128,14 @@ export class Notebook extends DurableObject<Env> {
       this.ctx.storage.transactionSync(() => this.#drawNext(now));
       await this.#wake();
     }
-    return this.#pictureView();
+    return this.#pictureView(now);
+  }
+
+  /** 「新しい絵にする」。もう一度出していた前の絵を、もう出さないことにし、新しい絵を見せる。 */
+  skipReview(now: number): PictureView {
+    const review = this.#reviewNow(now);
+    if (review !== null) this.#sql.exec("UPDATE pictures SET reviewed_at = ? WHERE id = ?", now, review);
+    return this.#pictureView(now);
   }
 
   /** 「別の絵にする」。今の絵を外して、次の絵を描き始める。 */
@@ -1119,7 +1147,7 @@ export class Notebook extends DurableObject<Env> {
       this.#drawNext(now);
     });
     await this.#wake();
-    return this.#pictureView();
+    return this.#pictureView(now);
   }
 
   /** 絵のバイト。ないか、描けていないか、古くて消した絵なら null。 */
@@ -1141,11 +1169,56 @@ export class Notebook extends DurableObject<Env> {
     return { id: row.id as PictureId, scene: row.scene, status: row.status as Picture["status"], createdAt: row.created_at, jobId: row.job_id };
   }
 
-  #pictureView(): PictureView {
+  /**
+   * 次に見せる絵。前の絵をもう一度出すときは、その絵と、前の録音のこと。ほかは、外していないいちばん新しい絵。
+   */
+  #pictureView(now: number): PictureView {
+    const review = this.#reviewNow(now);
+    if (review !== null) {
+      const [picture] = this.#sql
+        .exec<{ id: number; scene: string; created_at: number; used_at: number }>("SELECT id, scene, created_at, used_at FROM pictures WHERE id = ?", review)
+        .toArray();
+      const [last] = this.#sql
+        .exec<{ id: number; feedback: string | null }>("SELECT id, feedback FROM recordings WHERE picture_id = ? ORDER BY id DESC LIMIT 1", review)
+        .toArray();
+      if (picture && last) {
+        return {
+          picture: { id: picture.id as PictureId, scene: picture.scene, status: "ready", createdAt: picture.created_at },
+          job: null,
+          review: {
+            recordingId: last.id as RecordingId,
+            days: daysSince(picture.used_at, now),
+            missed: (last.feedback === null ? null : toFeedback(last.feedback))?.missed ?? [],
+          },
+        };
+      }
+    }
     const row = this.#currentPictureRow();
-    if (!row) return { picture: null, job: null };
+    if (!row) return { picture: null, job: null, review: null };
     const { jobId, ...picture } = row;
-    return { picture, job: jobId === null ? null : this.job(jobId as JobId) };
+    return { picture, job: jobId === null ? null : this.job(jobId as JobId), review: null };
+  }
+
+  /**
+   * 今もう一度出す前の絵。録音に使い、まだもう一度出していない（飛ばしてもいない）、絵の残っている絵から選ぶ。
+   * 新しい絵を数えるのは、最後にもう一度出した（か飛ばした）時刻より後の、絵のお題の録音。
+   */
+  #reviewNow(now: number): PictureId | null {
+    const candidates = this.#sql
+      .exec<{ id: number; used_at: number }>(
+        `SELECT id, used_at FROM pictures p
+         WHERE reviewed_at IS NULL AND image IS NOT NULL AND used_at IS NOT NULL
+           AND EXISTS (SELECT 1 FROM recordings r WHERE r.picture_id = p.id)`,
+      )
+      .toArray()
+      .map(({ id, used_at }) => ({ pictureId: id as PictureId, usedAt: used_at }));
+    if (candidates.length === 0) return null;
+    const [since] = this.#sql
+      .exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM recordings WHERE picture_id IS NOT NULL AND created_at > (SELECT COALESCE(MAX(reviewed_at), 0) FROM pictures)",
+      )
+      .toArray();
+    return dueReview(candidates, since?.n ?? 0, now);
   }
 
   /** 次の絵の行を作り、描く仕事を並べる。場面は、いちばん長く描いていないもの。トランザクションの中で呼ぶ。 */
@@ -1178,9 +1251,14 @@ export class Notebook extends DurableObject<Env> {
       const { bytes, mediaType } = await this.painter().paint(picturePrompt(row.scene));
       this.#settle(job, () => {
         this.#sql.exec("UPDATE pictures SET status = 'ready', media_type = ?, image = ? WHERE id = ?", mediaType, bytes, pictureId);
+        // 新しい KEEP_PICTURES 枚と、もう一度説明するのを待っている絵のほかは、絵のバイトを消す。
         this.#sql.exec(
-          "UPDATE pictures SET image = NULL WHERE image IS NOT NULL AND id NOT IN (SELECT id FROM pictures WHERE image IS NOT NULL ORDER BY id DESC LIMIT ?)",
+          `UPDATE pictures SET image = NULL
+           WHERE image IS NOT NULL
+             AND id NOT IN (SELECT id FROM pictures WHERE image IS NOT NULL ORDER BY id DESC LIMIT ?)
+             AND NOT (reviewed_at IS NULL AND used_at > ? AND EXISTS (SELECT 1 FROM recordings r WHERE r.picture_id = pictures.id))`,
           KEEP_PICTURES,
+          Date.now() - REVIEW_WINDOW_DAYS * 86_400_000,
         );
         return { type: "succeed", at: Date.now(), result: { bytes: bytes.length } };
       });
@@ -1399,8 +1477,16 @@ export class Notebook extends DurableObject<Env> {
       // 絵を説明する録音は、絵も見せる。古くて絵を消していたら、絵なしで添削する。
       const painting = row.picture_id === null ? null : this.pictureImage(row.picture_id as PictureId);
       const image = painting === null ? undefined : { mediaType: painting.mediaType, base64: toBase64(painting.bytes) };
-      const request = correctionRequest(row.topic_title, row.transcript, this.settings().terms, image);
-      const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(request));
+      // 同じ絵の前の録音で言わなかったものがあれば、今回言えたかも確かめてもらう。
+      const [before] =
+        row.picture_id === null
+          ? []
+          : this.#sql
+              .exec<{ feedback: string | null }>("SELECT feedback FROM recordings WHERE picture_id = ? AND id < ? ORDER BY id DESC LIMIT 1", row.picture_id, recordingId)
+              .toArray();
+      const earlierMissed = (before?.feedback ? toFeedback(before.feedback) : null)?.missed ?? [];
+      const request = correctionRequest(row.topic_title, row.transcript, this.settings().terms, image, earlierMissed);
+      const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(request), earlierMissed);
       this.#settle(job, () => {
         this.#sql.exec("UPDATE recordings SET feedback = ? WHERE id = ?", JSON.stringify(feedback), recordingId);
         const drafts = mistakeDrafts({ id: recordingId, topicTitle: row.topic_title }, feedback.mistakes);

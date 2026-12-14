@@ -175,13 +175,15 @@ const ROUTES: readonly Route[] = [
       const query = new URL(request.url).searchParams;
       const topic = readMatching(query.get("topic"), "topic", ITEM_ID, "a topic id");
       const source = query.get("source");
+      const picture = query.get("picture");
+      const pictureId = picture === null ? null : (readInteger(Number(picture), "picture", 1, Number.MAX_SAFE_INTEGER) as PictureId);
       const audio = await readAudio(request, MAX_AUDIO);
       const length = durationMs(parseWav(audio));
       if (length < MIN_RECORDING_MS || length > MAX_RECORDING_MS + RECORDING_SLACK_MS) {
         throw new InvalidInput(`Keep the recording between ${MIN_RECORDING_MS / 1000} and ${MAX_RECORDING_MS / 1000} seconds`);
       }
       const sourceUrl = source === null ? null : parseSourceUrl(source, "source");
-      return answerRecording(await notebook.addRecording(today, topic, audio, length, Date.now(), sourceUrl));
+      return answerRecording(await notebook.addRecording(today, topic, audio, length, Date.now(), sourceUrl, pictureId));
     },
   }),
   route("/api/recordings/:id(\\d{1,15})", {
@@ -228,6 +230,7 @@ const ROUTES: readonly Route[] = [
   }),
   route("/api/pictures/current", { GET: async ({ notebook }) => Response.json(await notebook.currentPicture(Date.now())) }),
   route("/api/pictures/skip", { POST: async ({ notebook }) => Response.json(await notebook.skipPicture(Date.now())) }),
+  route("/api/pictures/review/skip", { POST: async ({ notebook }) => Response.json(await notebook.skipReview(Date.now())) }),
   route("/api/pictures/:id(\\d{1,15})/image", {
     GET: async ({ notebook, params }) => {
       const painting = await notebook.pictureImage(Number(params.id) as PictureId);

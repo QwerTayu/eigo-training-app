@@ -155,3 +155,73 @@ describe("絵のお題で録る", () => {
     expect((await json<RecordingView>(await upload(practice), 202)).recording.pictureId).toBeNull();
   });
 });
+
+describe("前の絵をもう一度説明する", () => {
+  const DAY = 86_400_000;
+
+  /** 新しい絵を 1 枚説明し、添削まで待つ。 */
+  async function describeNew(): Promise<RecordingView> {
+    const shown = (await drawn()).picture;
+    const queued = await json<RecordingView>(await send(`/api/recordings?topic=${PICTURE}&picture=${shown?.id}`, { method: "POST", body: TALK, type: "audio/wav" }), 202);
+    return settled(queued.recording.id);
+  }
+
+  /** 録音と絵の時刻を `days` 日前にずらす。 */
+  async function ageRecording(recording: RecordingView, days: number) {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    const at = Date.now() - days * DAY;
+    await storage.exec("UPDATE recordings SET created_at = ? WHERE id = ?", at, recording.recording.id);
+    await storage.exec("UPDATE pictures SET used_at = ? WHERE id = ?", at, recording.recording.pictureId);
+  }
+
+  test("新しい絵を 3 枚説明し、14 日たった絵があれば、その絵と前に言わなかったものを出す", async () => {
+    const first = await describeNew();
+    await describeNew();
+    const third = await describeNew();
+    expect((await json<PictureView>(await send("/api/pictures/current"))).review).toBeNull();
+    await ageRecording(first, 15);
+
+    const view = await json<PictureView>(await send("/api/pictures/current"));
+    expect(view.picture).toMatchObject({ id: first.recording.pictureId, status: "ready" });
+    expect(view.review).toEqual({ recordingId: first.recording.id, days: 15, missed: FAKE_MISSED });
+    expect(third.repeatOf).toBeNull();
+  });
+
+  test("もう一度説明すると、前の録音と比べ、前に言わなかったものを今回言えたかを残し、次は新しい絵に戻る", async () => {
+    const first = await describeNew();
+    await describeNew();
+    await describeNew();
+    await ageRecording(first, 15);
+    const next = await json<PictureView>(await send("/api/pictures/current"));
+
+    const queued = await json<RecordingView>(
+      await send(`/api/recordings?topic=${PICTURE}&picture=${next.picture?.id}`, { method: "POST", body: TALK, type: "audio/wav" }),
+      202,
+    );
+    const again = await settled(queued.recording.id);
+    expect(again.recording.pictureId).toBe(first.recording.pictureId);
+    expect(again.repeatOf).toEqual({ days: 15 });
+    expect(again.previous?.numbers).toEqual(first.recording.speech?.numbers);
+    expect(again.recording.feedback?.recalled).toEqual([
+      { ...FAKE_MISSED[0], mentioned: true },
+      { ...FAKE_MISSED[1], mentioned: false },
+    ]);
+    const after = await json<PictureView>(await send("/api/pictures/current"));
+    expect(after.review).toBeNull();
+    expect(after.picture?.id).not.toBe(first.recording.pictureId);
+  });
+
+  test("新しい絵にすると、その前の絵はもう出さない。今見せていない絵を付けた録音は 409 で断る", async () => {
+    const first = await describeNew();
+    await describeNew();
+    await describeNew();
+    await ageRecording(first, 15);
+    expect((await json<PictureView>(await send("/api/pictures/current"))).review).not.toBeNull();
+    const fresh = await json<PictureView>(await send("/api/pictures/review/skip", { method: "POST" }));
+    expect(fresh.review).toBeNull();
+    expect(fresh.picture?.id).not.toBe(first.recording.pictureId);
+    expect((await json<PictureView>(await send("/api/pictures/current"))).review).toBeNull();
+    const wrong = await send(`/api/recordings?topic=${PICTURE}&picture=${first.recording.pictureId}`, { method: "POST", body: TALK, type: "audio/wav" });
+    expect(await json(wrong, 409)).toEqual({ reason: "noPicture" });
+  });
+});
