@@ -2157,9 +2157,26 @@ h1 {
   gap: 12px;
 }
 
+/* 時刻は、枠も地も付けず、文字だけを出す。押すと iPhone の時刻のポップアップが開く。 */
 .reminder-time {
   width: 8.5em;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
   font-family: var(--mono);
+}
+
+.reminder-time:focus-visible {
+  outline: none;
+}
+
+.reminder-time::-webkit-calendar-picker-indicator {
+  display: none;
+}
+
+/* 直すところがあるときだけ、墨の下線を引く。 */
+.reminder-time[aria-invalid="true"] {
+  box-shadow: inset 0 -2px 0 var(--ink);
 }
 
 .reminder-line .text-button {

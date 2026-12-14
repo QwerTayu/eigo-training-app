@@ -661,8 +661,8 @@ function RemindersSection({ settings, onSaved, notify }: SettingsProps) {
     if (full) return;
     // 空の欄だと、押して時刻を選ぶまで何も出ないので、端末の今の時刻を入れておく。
     const row = { id: `n${crypto.randomUUID().slice(0, 8)}`, time: nowClock(Date.now()) };
+    // 時刻はもう入っているので、フォーカスは「時刻を足す」に残し、続けて足せるようにする。
     form.setDraft([...rows, row]);
-    focusSoon(`reminder-${row.id}-time`);
   };
 
   return (
