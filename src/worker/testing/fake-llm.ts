@@ -5,6 +5,7 @@
 // - GET・HEAD /link?url=<URL> に、教材の候補のリンクの確かめの答えをする。YouTube の oEmbed には FAKE_VIDEOS の動画だけ、
 //   ほかのサイトには example.com だけを、あるものとして答える。
 // - POST /push?endpoint=<送り先> に、push サービスの代わりに答える。送り先に /gone を含めば 410、ほかは 201。
+// - POST /paint に、Workers AI の FLUX と同じ形で、決まった JPEG（FAKE_PICTURE）を答える。描かせる文に FAIL を含めば 500。
 import { once } from "node:events";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -13,6 +14,9 @@ import type { GrammarId } from "../../domain/grammar.ts";
 import type { Feedback } from "../../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../../domain/settings.ts";
 import { parseWav } from "../../domain/wav.ts";
+
+/** 偽の FLUX が描く絵。JPEG の始まりと終わりだけを持つ、小さなバイトの並び。 */
+export const FAKE_PICTURE = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
 
 /** 決まった答えの代わりに、次の 1 回だけ返すもの。whisper の 2 つは次の whisper に、ほかは次の LLM への頼みに使う。 */
 export type FakeAnswer =
@@ -321,6 +325,10 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
       const endpoint = new URLSearchParams(path.slice("/push?".length)).get("endpoint") ?? "";
       outgoing.writeHead(endpoint.includes("/gone") ? 410 : 201);
       return outgoing.end();
+    }
+    if (incoming.method === "POST" && path === "/paint") {
+      if (String(body.prompt ?? "").includes("FAIL")) return reply(500, { error: "fake" });
+      return reply(200, { image: Buffer.from(FAKE_PICTURE).toString("base64") });
     }
     if (path.startsWith("/link?")) {
       const { status, body: linked } = linkAnswer(new URLSearchParams(path.slice("/link?".length)).get("url") ?? "");

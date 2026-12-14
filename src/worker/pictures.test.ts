@@ -1,0 +1,118 @@
+// 手元の入口を workerd で動かし、絵を説明するお題の絵を描いて見せ、録音に付けるところを確かめる。FLUX は偽物。
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { TestHarness } from "wrangler";
+import type { PictureView } from "../domain/pictures.ts";
+import type { RecordingView } from "../domain/recordings.ts";
+import { DEFAULT_SETTINGS } from "../domain/settings.ts";
+import { recordingOf } from "./testing/audio.ts";
+import { FAKE_PICTURE, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
+import { startApp } from "./testing/local.ts";
+
+const ORIGIN = "http://127.0.0.1:8787";
+const PICTURE = DEFAULT_SETTINGS.topics.find(({ picture }) => picture)?.id ?? "";
+const TALK = recordingOf([
+  [0.5, false],
+  [4, true],
+  [1, false],
+]);
+
+let app: TestHarness;
+let fake: FakeLlm;
+
+beforeAll(async () => {
+  fake = await startFakeLlm();
+  app = await startApp({ main: "src/worker/dev.ts", vars: { ANTHROPIC_BASE_URL: fake.url, WHISPER_URL: fake.url } });
+}, 60_000);
+afterAll(async () => {
+  await app.close();
+  await fake.close();
+});
+beforeEach(async () => {
+  const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+  for (const table of ["recording_audio", "recordings", "pictures", "jobs", "settings"]) await storage.exec(`DELETE FROM ${table}`);
+  await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+});
+
+function send(path: string, init: { method?: string; body?: Uint8Array | string; type?: string } = {}) {
+  const { method = "GET", body, type } = init;
+  const fromPage = method === "GET" ? { "Sec-Fetch-Site": "same-origin" } : { Origin: ORIGIN };
+  return app.getWorker().fetch(`${ORIGIN}${path}`, {
+    method,
+    headers: { "CF-Connecting-IP": "127.0.0.1", ...fromPage, ...(type ? { "Content-Type": type } : {}) },
+    ...(body === undefined ? {} : { body }),
+  });
+}
+
+async function json<T>(response: Response, status = 200): Promise<T> {
+  const body: unknown = await response.json();
+  expect(response.status, JSON.stringify(body).slice(0, 300)).toBe(status);
+  return body as T;
+}
+
+/** 今の絵が描き終わるまで待つ。alarm は本物なので、少し待つ。 */
+async function drawn(): Promise<PictureView> {
+  for (let i = 0; i < 200; i++) {
+    const view = await json<PictureView>(await send("/api/pictures/current"));
+    if (view.picture && view.picture.status !== "drawing") return view;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error("The picture wasn't drawn in time");
+}
+
+const upload = (topic: string) => send(`/api/recordings?topic=${topic}`, { method: "POST", body: TALK, type: "audio/wav" });
+
+async function setScenes(pictureScenes: string[]) {
+  const settings = await json<Record<string, unknown>>(await send("/api/settings"));
+  await json(await send("/api/settings", { method: "PUT", body: JSON.stringify({ ...settings, pictureScenes }), type: "application/json" }));
+}
+
+describe("/api/pictures", () => {
+  test("はじめて開くと、設定の最初の場面の絵を描き始め、描けたら絵のバイトを返す", async () => {
+    const first = await json<PictureView>(await send("/api/pictures/current"));
+    expect(first.picture).toMatchObject({ scene: DEFAULT_SETTINGS.pictureScenes[0], status: "drawing" });
+    expect(first.job?.kind).toBe("drawPicture");
+    const ready = await drawn();
+    expect(ready.picture).toMatchObject({ id: first.picture?.id, status: "ready" });
+    const image = await send(`/api/pictures/${ready.picture?.id}/image`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get("Content-Type")).toBe("image/jpeg");
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(FAKE_PICTURE);
+  });
+
+  test("別の絵にすると、今の絵を外し、次の場面の絵を描く", async () => {
+    const first = (await drawn()).picture;
+    const skipped = await json<PictureView>(await send("/api/pictures/skip", { method: "POST" }));
+    expect(skipped.picture).toMatchObject({ scene: DEFAULT_SETTINGS.pictureScenes[1], status: "drawing" });
+    expect(skipped.picture?.id).not.toBe(first?.id);
+  });
+
+  test("描けなかった絵は failed になり、仕事にわけが残る", async () => {
+    await setScenes(["a FAIL scene"]);
+    const view = await drawn();
+    expect(view.picture?.status).toBe("failed");
+    expect(view.job).toMatchObject({ status: "failed", error: { reason: "providerError" } });
+    expect((await send(`/api/pictures/${view.picture?.id}/image`)).status).toBe(404);
+  });
+});
+
+describe("絵のお題で録る", () => {
+  test("見せる絵がまだなければ 409 で断り、録音を置かない", async () => {
+    expect(await json(await upload(PICTURE), 409)).toEqual({ reason: "noPicture" });
+  });
+
+  test("描けた絵を録音に付けて使ったことにし、次の絵を先に描き始める", async () => {
+    const shown = (await drawn()).picture;
+    const view = await json<RecordingView>(await upload(PICTURE), 202);
+    expect(view.recording.pictureId).toBe(shown?.id);
+    const next = await json<PictureView>(await send("/api/pictures/current"));
+    expect(next.picture?.id).not.toBe(shown?.id);
+    expect(next.picture?.scene).toBe(DEFAULT_SETTINGS.pictureScenes[1]);
+    // 使った絵のバイトは、録音の結果から見られるように残す。
+    expect((await send(`/api/pictures/${shown?.id}/image`)).status).toBe(200);
+  });
+
+  test("絵のお題でない録音には、絵を付けない", async () => {
+    const practice = DEFAULT_SETTINGS.topics.find(({ measured, picture }) => !measured && !picture)?.id ?? "";
+    expect((await json<RecordingView>(await upload(practice), 202)).recording.pictureId).toBeNull();
+  });
+});

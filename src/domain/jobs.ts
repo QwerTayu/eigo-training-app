@@ -1,6 +1,7 @@
 import type { CardCheckJobInput, JudgeCardCheckResult } from "./card-checks.ts";
 import type { GenerateCardsInput, GenerateCardsResult } from "./cards.ts";
 import type { FindMaterialsInput, FindMaterialsResult } from "./materials.ts";
+import type { DrawPictureInput, DrawPictureResult } from "./pictures.ts";
 import type { CorrectRecordingResult, RecordingJobInput, SpeechNumbers, TranscriberName } from "./recordings.ts";
 import type { ProviderName } from "./settings.ts";
 
@@ -28,6 +29,8 @@ export interface JobKinds {
   readonly judgeCardCheck: { readonly input: CardCheckJobInput; readonly result: JudgeCardCheckResult; readonly provider: ProviderName };
   /** 教材の候補を Claude に Web で探してもらい、リンクを確かめる。Web 検索は Claude だけができるので、設定の LLM によらない。 */
   readonly findMaterials: { readonly input: FindMaterialsInput; readonly result: FindMaterialsResult; readonly provider: "claude" };
+  /** 絵を説明するお題の絵を、Workers AI に描いてもらう。 */
+  readonly drawPicture: { readonly input: DrawPictureInput; readonly result: DrawPictureResult; readonly provider: TranscriberName };
 }
 
 export type JobKind = keyof JobKinds;

@@ -6,6 +6,7 @@ import type { JobId } from "../domain/jobs.ts";
 import { ITEM_ID, MAX_AMOUNT, parseMenu } from "../domain/menu.ts";
 import { InvalidInput, readInteger, readMatching, readRecord } from "../domain/parse.ts";
 import { MAX_RECORDING_MS, MIN_RECORDING_MS, type RecordingId } from "../domain/recordings.ts";
+import type { PictureId } from "../domain/pictures.ts";
 import { clockAt } from "../domain/reminders.ts";
 import { parseSettings } from "../domain/settings.ts";
 import { parseSourceLog, parseSourceUrl } from "../domain/sources.ts";
@@ -52,6 +53,8 @@ const STATUS = {
   unknownItem: 400,
   /** 設定にない録音のお題。 */
   unknownTopic: 400,
+  /** 絵のお題なのに、見せられる絵がまだない。 */
+  noPicture: 409,
   /** 確かめるカードが、どれも帳面にない。 */
   unknownCard: 400,
   /** 今日のその練習の、最後の記録ではない。 */
@@ -221,6 +224,14 @@ const ROUTES: readonly Route[] = [
     GET: async ({ request, notebook, today }) => {
       const day = new URL(request.url).searchParams.get("day");
       return Response.json(await notebook.report(day === null ? today : readReportDay(day, today), today));
+    },
+  }),
+  route("/api/pictures/current", { GET: async ({ notebook }) => Response.json(await notebook.currentPicture(Date.now())) }),
+  route("/api/pictures/skip", { POST: async ({ notebook }) => Response.json(await notebook.skipPicture(Date.now())) }),
+  route("/api/pictures/:id(\\d{1,15})/image", {
+    GET: async ({ notebook, params }) => {
+      const painting = await notebook.pictureImage(Number(params.id) as PictureId);
+      return painting ? new Response(painting.bytes, { headers: { "Content-Type": painting.mediaType } }) : refuse("notFound");
     },
   }),
   route("/api/push", { GET: async ({ notebook }) => Response.json({ publicKey: await notebook.pushKey() }) }),

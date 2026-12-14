@@ -75,7 +75,7 @@ import {
 } from "../domain/recordings.ts";
 import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
-import type { PictureId } from "../domain/pictures.ts";
+import { KEEP_PICTURES, nextScene, type Picture, type PictureId, type PictureView, picturePrompt } from "../domain/pictures.ts";
 import { type ClockTime, dueReminder, type ReminderMessage, reminderOf, testReminderOf } from "../domain/reminders.ts";
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
@@ -90,6 +90,7 @@ import { ConfigError, readClaudeConfig, readPushConfig } from "./config.ts";
 import { JobFailure } from "./job-failure.ts";
 import { claudeSearch, connect, type Llm, type Send, type WebSearch } from "./llm.ts";
 import { checkCandidates, extractRequest, parseCandidateDrafts, searchRequest, sourceKey } from "./material-finder.ts";
+import { connectPainter, type Painter, type Painting } from "./painter.ts";
 import { connectTranscriber, type Transcriber } from "./transcriber.ts";
 import { type PushResult, type PushSubscription, sendPush } from "./web-push.ts";
 
@@ -100,7 +101,8 @@ export type Outcome = { readonly view: TodayView } | { readonly refused: "unknow
 export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigured"; readonly problem: string };
 
 /** 録音を置いたときの答え。設定にないお題なら断る。 */
-export type RecordingOutcome = { readonly view: RecordingView } | { readonly refused: "unknownTopic" };
+/** noPicture は、絵のお題なのに、見せられる絵がまだない。 */
+export type RecordingOutcome = { readonly view: RecordingView } | { readonly refused: "unknownTopic" | "noPicture" };
 
 /**
  * 教材の候補を探すよう頼んだときの答え。`queued` は、新しく探し始めたか。
@@ -375,6 +377,18 @@ export class Notebook extends DurableObject<Env> {
       data BLOB NOT NULL,
       PRIMARY KEY (check_id, seq)
     )`);
+    // 絵を説明するお題の絵。image は描けたら入り、KEEP_PICTURES より古い絵では消す。
+    // used_at は、録音に使ったか「別の絵にする」で外した時刻。外していない、いちばん新しい絵が、次に見せる絵。
+    this.#sql.exec(`CREATE TABLE IF NOT EXISTS pictures (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      scene TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('drawing', 'ready', 'failed')),
+      media_type TEXT,
+      image BLOB,
+      used_at INTEGER,
+      job_id INTEGER
+    )`);
     // 通知を受け取る端末。endpoint は push サービスの送り先、p256dh と auth は本文を包む端末の鍵（どれも base64url）。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS push_subscriptions (
       endpoint TEXT PRIMARY KEY,
@@ -537,6 +551,8 @@ export class Notebook extends DurableObject<Env> {
       const tables = ["logs", "card_answers", "card_reviews", "recording_audio", "recordings", "card_check_audio", "card_checks"];
       for (const table of tables) this.#sql.exec(`DELETE FROM ${table}`);
       this.#sql.exec("DELETE FROM cards WHERE recording_id IS NOT NULL");
+      // 録音に使った絵と外した絵は、録音と一緒に消す。次に見せる絵は残す。
+      this.#sql.exec("DELETE FROM pictures WHERE used_at IS NOT NULL");
       this.#sql.exec(
         `DELETE FROM jobs WHERE status IN ('done', 'failed')
            OR kind IN ('transcribeRecording', 'correctRecording', 'transcribeCardCheck', 'judgeCardCheck', 'findMaterials')`,
@@ -774,10 +790,13 @@ export class Notebook extends DurableObject<Env> {
     const topic = this.settings().topics.find(({ id }) => id === topicId);
     if (!topic) return { refused: "unknownTopic" };
     const mode: RecordingMode = topic.measured ? "measured" : "practice";
+    const picture = topic.picture ? this.#currentPictureRow() : null;
+    if (topic.picture && picture?.status !== "ready") return { refused: "noPicture" };
     const id = this.ctx.storage.transactionSync(() => {
       const [row] = this.#sql
         .exec<{ id: number }>(
-          "INSERT INTO recordings (day, created_at, topic_id, topic_title, mode, duration_ms, source_url) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+          `INSERT INTO recordings (day, created_at, topic_id, topic_title, mode, duration_ms, source_url, picture_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
           today,
           now,
           topic.id,
@@ -785,11 +804,17 @@ export class Notebook extends DurableObject<Env> {
           mode,
           durationMs,
           sourceUrl,
+          picture?.id ?? null,
         )
         .toArray();
       const recordingId = (row ?? expectRow()).id as RecordingId;
       this.#putAudio(AUDIO_TABLES.recording, recordingId, audio);
       this.#enqueueFor(recordingId, "transcribeRecording", "workersAi", now);
+      // 見せた絵は使ったことにし、次の絵を先に描いておく。
+      if (picture) {
+        this.#sql.exec("UPDATE pictures SET used_at = ? WHERE id = ?", now, picture.id);
+        this.#drawNext(now);
+      }
       return recordingId;
     });
     await this.#wake();
@@ -1069,6 +1094,103 @@ export class Notebook extends DurableObject<Env> {
     return (url, init) => fetch(url, init);
   }
 
+  /** 次に説明する絵。外していない絵がなければ、次の絵を描き始める。 */
+  async currentPicture(now: number): Promise<PictureView> {
+    this.#reconcile(now);
+    if (this.#currentPictureRow() === null) {
+      this.ctx.storage.transactionSync(() => this.#drawNext(now));
+      await this.#wake();
+    }
+    return this.#pictureView();
+  }
+
+  /** 「別の絵にする」。今の絵を外して、次の絵を描き始める。 */
+  async skipPicture(now: number): Promise<PictureView> {
+    this.#reconcile(now);
+    this.ctx.storage.transactionSync(() => {
+      const current = this.#currentPictureRow();
+      if (current) this.#sql.exec("UPDATE pictures SET used_at = ? WHERE id = ?", now, current.id);
+      this.#drawNext(now);
+    });
+    await this.#wake();
+    return this.#pictureView();
+  }
+
+  /** 絵のバイト。ないか、描けていないか、古くて消した絵なら null。 */
+  pictureImage(id: PictureId): Painting | null {
+    const [row] = this.#sql
+      .exec<{ media_type: string | null; image: ArrayBuffer | null }>("SELECT media_type, image FROM pictures WHERE id = ?", id)
+      .toArray();
+    if (!row?.image || (row.media_type !== "image/jpeg" && row.media_type !== "image/png")) return null;
+    return { bytes: new Uint8Array(row.image), mediaType: row.media_type };
+  }
+
+  #currentPictureRow(): (Picture & { readonly jobId: number | null }) | null {
+    const [row] = this.#sql
+      .exec<{ id: number; scene: string; status: string; created_at: number; job_id: number | null }>(
+        "SELECT id, scene, status, created_at, job_id FROM pictures WHERE used_at IS NULL ORDER BY id DESC LIMIT 1",
+      )
+      .toArray();
+    if (!row) return null;
+    return { id: row.id as PictureId, scene: row.scene, status: row.status as Picture["status"], createdAt: row.created_at, jobId: row.job_id };
+  }
+
+  #pictureView(): PictureView {
+    const row = this.#currentPictureRow();
+    if (!row) return { picture: null, job: null };
+    const { jobId, ...picture } = row;
+    return { picture, job: jobId === null ? null : this.job(jobId as JobId) };
+  }
+
+  /** 次の絵の行を作り、描く仕事を並べる。場面は、いちばん長く描いていないもの。トランザクションの中で呼ぶ。 */
+  #drawNext(now: number): void {
+    const drawn = new Map(
+      this.#sql
+        .exec<{ scene: string; at: number }>("SELECT scene, MAX(created_at) AS at FROM pictures GROUP BY scene")
+        .toArray()
+        .map(({ scene, at }) => [scene, at]),
+    );
+    const scene = nextScene(this.settings().pictureScenes, drawn);
+    const [row] = this.#sql
+      .exec<{ id: number }>("INSERT INTO pictures (scene, created_at, status) VALUES (?, ?, 'drawing') RETURNING id", scene, now)
+      .toArray();
+    const pictureId = (row ?? expectRow()).id;
+    const [job] = this.#jobs(
+      "INSERT INTO jobs (kind, status, provider, input, attempts, created_at) VALUES ('drawPicture', 'queued', 'workersAi', ?, 0, ?) RETURNING *",
+      JSON.stringify({ pictureId }),
+      now,
+    );
+    this.#sql.exec("UPDATE pictures SET job_id = ? WHERE id = ?", (job ?? expectRow()).id, pictureId);
+  }
+
+  /** 絵を描く。描けたら、同じトランザクションで絵を置き、KEEP_PICTURES より古い絵のバイトを消す。 */
+  async #drawPicture(job: JobOf<"drawPicture">): Promise<void> {
+    const { pictureId } = job.input;
+    const [row] = this.#sql.exec<{ scene: string }>("SELECT scene FROM pictures WHERE id = ?", pictureId).toArray();
+    try {
+      if (!row) throw new JobFailure("badOutput", `Picture ${pictureId} is gone`);
+      const { bytes, mediaType } = await this.painter().paint(picturePrompt(row.scene));
+      this.#settle(job, () => {
+        this.#sql.exec("UPDATE pictures SET status = 'ready', media_type = ?, image = ? WHERE id = ?", mediaType, bytes, pictureId);
+        this.#sql.exec(
+          "UPDATE pictures SET image = NULL WHERE image IS NOT NULL AND id NOT IN (SELECT id FROM pictures WHERE image IS NOT NULL ORDER BY id DESC LIMIT ?)",
+          KEEP_PICTURES,
+        );
+        return { type: "succeed", at: Date.now(), result: { bytes: bytes.length } };
+      });
+    } catch (error) {
+      this.#settle(job, () => {
+        this.#sql.exec("UPDATE pictures SET status = 'failed' WHERE id = ?", pictureId);
+        return { type: "fail", at: Date.now(), error: jobErrorOf(error) };
+      });
+    }
+  }
+
+  /** 絵を描くもの。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の FLUX に送る。 */
+  protected painter(): Painter {
+    return connectPainter(this.env);
+  }
+
   /** 録音を文字にするもの。設定が足りなければ ConfigError。手元の入口（dev.ts）は、これを差し替えて偽の whisper に送る。 */
   protected transcriber(): Transcriber {
     return connectTranscriber(this.env);
@@ -1182,6 +1304,8 @@ export class Notebook extends DurableObject<Env> {
         return this.#judgeCheck(job);
       case "findMaterials":
         return this.#findMaterials(job);
+      case "drawPicture":
+        return this.#drawPicture(job);
     }
   }
 
