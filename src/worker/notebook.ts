@@ -855,7 +855,7 @@ export class Notebook extends DurableObject<Env> {
     const view = this.recording(id);
     if (view?.job?.status !== "failed") return view;
     if (view.job.kind === "transcribeRecording") this.#enqueueFor(id, "transcribeRecording", "workersAi", now);
-    else this.#enqueueFor(id, "correctRecording", this.settings().provider, now);
+    else this.#enqueueFor(id, "correctRecording", this.#correctorFor(id), now);
     await this.#wake();
     return this.recording(id);
   }
@@ -1368,7 +1368,7 @@ export class Notebook extends DurableObject<Env> {
           recordingId,
         );
         this.#sql.exec("DELETE FROM recording_audio WHERE recording_id = ?", recordingId);
-        this.#enqueueFor(recordingId, "correctRecording", this.settings().provider, Date.now());
+        this.#enqueueFor(recordingId, "correctRecording", this.#correctorFor(recordingId), Date.now());
         return { type: "succeed", at: Date.now(), result: numbers };
       });
     } catch (error) {
@@ -1384,10 +1384,16 @@ export class Notebook extends DurableObject<Env> {
     const { recordingId } = job.input;
     try {
       const [row] = this.#sql
-        .exec<{ topic_title: string; transcript: string | null }>("SELECT topic_title, transcript FROM recordings WHERE id = ?", recordingId)
+        .exec<{ topic_title: string; transcript: string | null; picture_id: number | null }>(
+          "SELECT topic_title, transcript, picture_id FROM recordings WHERE id = ?",
+          recordingId,
+        )
         .toArray();
       if (!row?.transcript) throw new Error(`Recording ${recordingId} has no transcript to correct`);
-      const request = correctionRequest(row.topic_title, row.transcript, this.settings().terms);
+      // 絵を説明する録音は、絵も見せる。古くて絵を消していたら、絵なしで添削する。
+      const painting = row.picture_id === null ? null : this.pictureImage(row.picture_id as PictureId);
+      const image = painting === null ? undefined : { mediaType: painting.mediaType, base64: toBase64(painting.bytes) };
+      const request = correctionRequest(row.topic_title, row.transcript, this.settings().terms, image);
       const feedback: Feedback = parseFeedback(await this.llmFor(job.provider).complete(request));
       this.#settle(job, () => {
         this.#sql.exec("UPDATE recordings SET feedback = ? WHERE id = ?", JSON.stringify(feedback), recordingId);
@@ -1514,6 +1520,12 @@ export class Notebook extends DurableObject<Env> {
       if (current?.kind !== job.kind || current.status !== "running" || current.attempts !== job.attempts) return;
       this.#save(advance(current as JobOf<K>, decide()));
     });
+  }
+
+  /** 録音を添削する LLM。絵を説明する録音は、絵を見られる Claude。ほかは設定の LLM。 */
+  #correctorFor(recordingId: RecordingId): ProviderName {
+    const [row] = this.#sql.exec<{ picture_id: number | null }>("SELECT picture_id FROM recordings WHERE id = ?", recordingId).toArray();
+    return row?.picture_id === null || row === undefined ? this.settings().provider : "claude";
   }
 
   /** 録音の仕事を並べ、録音のいちばん新しい仕事にする。 */
@@ -1724,6 +1736,12 @@ function jobErrorOf(error: unknown): JobError {
   if (error instanceof ConfigError) return { reason: "misconfigured", detail: error.message };
   console.error(`A job failed unexpectedly: ${error}`);
   return { reason: "providerError", detail: "Unexpected error while running the job" };
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
 }
 
 function expectRow(): never {

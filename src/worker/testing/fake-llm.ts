@@ -15,6 +15,12 @@ import type { Feedback } from "../../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../../domain/settings.ts";
 import { parseWav } from "../../domain/wav.ts";
 
+/** 偽の LLM が、絵を説明する録音の添削で返す、絵にあって言わなかったもの。 */
+export const FAKE_MISSED = [
+  { en: "a man walking a dog", ja: "犬の散歩をしている男の人" },
+  { en: "in the background", ja: "奥に" },
+];
+
 /** 偽の FLUX が描く絵。JPEG の始まりと終わりだけを持つ、小さなバイトの並び。 */
 export const FAKE_PICTURE = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
 
@@ -348,7 +354,10 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
     }
     const text = () => {
       if (answer?.kind === "text") return answer.text;
-      if (isCorrection(body)) return JSON.stringify(correctionAnswer(FAKE_FEEDBACK));
+      if (isCorrection(body)) {
+        const answer = correctionAnswer(FAKE_FEEDBACK) as Record<string, unknown>;
+        return JSON.stringify(asksMissed(body) ? { ...answer, missed: FAKE_MISSED } : answer);
+      }
       if (isJudging(body)) return JSON.stringify(judgeAnswer(judgedCards(body)));
       if (isExtracting(body)) return JSON.stringify(candidatesAnswer(body));
       return JSON.stringify({ cards: nextCards(enumOf(body, "scene"), enumOf(body, "grammar")) });
@@ -391,6 +400,11 @@ export async function startFakeLlm({ port = 0, delayMs = 0 }: { port?: number; d
 function schemaOf(body: Readonly<Record<string, unknown>>): unknown {
   const outputConfig = body.output_config as { format?: { schema?: unknown } } | undefined;
   return outputConfig?.format?.schema ?? body.format;
+}
+
+/** 絵を説明する録音の添削で、言わなかったものも頼まれたか。 */
+function asksMissed(body: Readonly<Record<string, unknown>>): boolean {
+  return (schemaOf(body) as { properties?: { missed?: unknown } } | undefined)?.properties?.missed !== undefined;
 }
 
 /** 添削を頼まれたか。添削の Schema には rewrite がある。 */

@@ -74,6 +74,20 @@ describe("claude", () => {
     ]);
   });
 
+  test("絵のある頼みは、絵のブロックを文の前に付けて送る", async () => {
+    const { send, sent } = fakeSend(() => claudeAnswer({ content: [{ type: "text", text: "{}" }] }));
+    await claude(claudeConfig, send).complete({ ...REQUEST, image: { mediaType: "image/png", base64: "AAAA" } });
+    expect((sent[0]?.body as { messages: unknown }).messages).toEqual([
+      {
+        role: "user",
+        content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } },
+          { type: "text", text: "Write 2 cards." },
+        ],
+      },
+    ]);
+  });
+
   test("断られた答え、途中で切れた答え、text のない答えは失敗にする", async () => {
     const cases: [Record<string, unknown>, string][] = [
       [{ stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber" } }, "refused"],

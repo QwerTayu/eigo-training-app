@@ -5,7 +5,7 @@ import type { PictureView } from "../domain/pictures.ts";
 import type { RecordingView } from "../domain/recordings.ts";
 import { DEFAULT_SETTINGS } from "../domain/settings.ts";
 import { recordingOf } from "./testing/audio.ts";
-import { FAKE_PICTURE, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
+import { FAKE_MISSED, FAKE_PICTURE, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
 import { startApp } from "./testing/local.ts";
 
 const ORIGIN = "http://127.0.0.1:8787";
@@ -59,6 +59,16 @@ async function drawn(): Promise<PictureView> {
   throw new Error("The picture wasn't drawn in time");
 }
 
+/** 録音の仕事が、添削まで終わるか失敗するまで待つ。 */
+async function settled(id: number): Promise<RecordingView> {
+  for (let i = 0; i < 200; i++) {
+    const view = await json<RecordingView>(await send(`/api/recordings/${id}`));
+    if (view.recording.feedback || view.job?.status === "failed") return view;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  throw new Error(`Recording ${id} didn't settle in time`);
+}
+
 const upload = (topic: string) => send(`/api/recordings?topic=${topic}`, { method: "POST", body: TALK, type: "audio/wav" });
 
 async function setScenes(pictureScenes: string[]) {
@@ -109,6 +119,21 @@ describe("絵のお題で録る", () => {
     expect(next.picture?.scene).toBe(DEFAULT_SETTINGS.pictureScenes[1]);
     // 使った絵のバイトは、録音の結果から見られるように残す。
     expect((await send(`/api/pictures/${shown?.id}/image`)).status).toBe(200);
+  });
+
+  test("絵のお題の録音は、設定の LLM によらず Claude に絵を見せて添削し、言わなかったものを残す", async () => {
+    const settings = await json<Record<string, unknown>>(await send("/api/settings"));
+    await json(await send("/api/settings", { method: "PUT", body: JSON.stringify({ ...settings, provider: "qwen" }), type: "application/json" }));
+    await drawn();
+    const queued = await json<RecordingView>(await upload(PICTURE), 202);
+    const done = await settled(queued.recording.id);
+    expect(done.recording.feedback?.missed).toEqual(FAKE_MISSED);
+    const asked = fake.requests.filter(({ path }) => path === "/v1/messages").at(-1);
+    const [content] = (asked?.body as { messages: { content: unknown[] }[] }).messages;
+    expect(content?.content[0]).toEqual({
+      type: "image",
+      source: { type: "base64", media_type: "image/jpeg", data: Buffer.from(FAKE_PICTURE).toString("base64") },
+    });
   });
 
   test("絵のお題でない録音には、絵を付けない", async () => {

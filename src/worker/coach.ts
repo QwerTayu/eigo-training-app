@@ -31,7 +31,14 @@ ${MISTAKE_CATEGORIES.map(({ id, prompt }) => `- ${id}: ${prompt}`).join("\n")}
 Grammar patterns:
 ${GRAMMAR.map(({ id, prompt }) => `- ${id}: ${prompt}`).join("\n")}`;
 
+/** 絵を説明する録音で、言い足す指示。絵は頼みに付けて見せる。 */
+const PICTURE_SYSTEM = `
+
+This talk describes the attached picture. The topic is the scene of the picture. Judge the English the same way as above, and also return:
+- missed: three to five things that are clearly visible in the picture and worth describing, but that the learner did not mention. People's actions, objects and where things are count. "en" is a short English expression for it as a fluent speaker would say it when describing the picture, such as "a man walking a dog" or "in the background". "ja" is what it is in Japanese. If the learner mentioned almost everything, return fewer.`;
+
 const MAX_REWRITE = 4000;
+const MAX_MISSED = 5;
 const MAX_ENGLISH = 300;
 const MAX_JAPANESE = 200;
 const MAX_MISTAKES = 30;
@@ -42,12 +49,32 @@ const MAX_SENTENCE_JA = 80;
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
 const STRING = { type: "string" } as const;
+/** 英語の言い方と、その日本語の並び。表現と、絵で言わなかったものに使う。 */
+const PHRASES = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: { en: STRING, ja: STRING },
+    required: ["en", "ja"],
+    additionalProperties: false,
+  },
+} as const;
 
-/** `names` は設定のよく使う固有名詞。正しい書き方として渡し、間違いにさせない。 */
-export function correctionRequest(topic: string, transcript: string, names: readonly string[]): LlmRequest {
+/**
+ * `names` は設定のよく使う固有名詞。正しい書き方として渡し、間違いにさせない。
+ * `image` は絵を説明する録音の絵。渡すと絵を見せ、絵にあって言わなかったものも挙げてもらう。
+ */
+export function correctionRequest(
+  topic: string,
+  transcript: string,
+  names: readonly string[],
+  image?: NonNullable<LlmRequest["image"]>,
+): LlmRequest {
+  const missed = image === undefined ? {} : { missed: PHRASES };
   return {
-    system: SYSTEM,
+    system: image === undefined ? SYSTEM : SYSTEM + PICTURE_SYSTEM,
     user: JSON.stringify({ topic, transcript, names }),
+    ...(image === undefined ? {} : { image }),
     schema: {
       type: "object",
       properties: {
@@ -69,17 +96,10 @@ export function correctionRequest(topic: string, transcript: string, names: read
             additionalProperties: false,
           },
         },
-        phrases: {
-          type: "array",
-          items: {
-            type: "object",
-            properties: { en: STRING, ja: STRING },
-            required: ["en", "ja"],
-            additionalProperties: false,
-          },
-        },
+        phrases: PHRASES,
+        ...missed,
       },
-      required: ["rewrite", "mistakes", "phrases"],
+      required: image === undefined ? ["rewrite", "mistakes", "phrases"] : ["rewrite", "mistakes", "phrases", "missed"],
       additionalProperties: false,
     } satisfies JsonSchema,
   };
@@ -103,11 +123,13 @@ export function parseFeedback(text: string): Feedback {
   }
   const rewrite = english(value.rewrite, MAX_REWRITE);
   if (rewrite === null) throw new JobFailure("badOutput", "The answer had no usable rewrite");
-  return {
+  const feedback: Feedback = {
     rewrite,
     mistakes: (value.mistakes as unknown[]).flatMap(readMistake).slice(0, MAX_MISTAKES),
     phrases: (value.phrases as unknown[]).flatMap(readPhrase).slice(0, MAX_PHRASES),
   };
+  // 絵で言わなかったものは、絵を見せた頼みの答えにだけある。形の違うものは落とす。
+  return Array.isArray(value.missed) ? { ...feedback, missed: (value.missed as unknown[]).flatMap(readPhrase).slice(0, MAX_MISSED) } : feedback;
 }
 
 function readMistake(item: unknown): Mistake[] {

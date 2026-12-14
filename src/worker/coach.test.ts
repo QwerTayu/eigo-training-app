@@ -57,6 +57,27 @@ describe("correctionRequest", () => {
   });
 });
 
+describe("絵を説明する録音の添削", () => {
+  const image = { mediaType: "image/jpeg" as const, base64: "AAAA" };
+
+  test("絵を付けて頼むと、絵を見せ、言わなかったものも答えるよう頼む。絵がなければ頼まない", () => {
+    const request = correctionRequest("a small cafe", "There is two people", [], image);
+    expect(request.image).toEqual(image);
+    expect(request.system).toContain("missed");
+    expect(request.schema).toMatchObject({ required: ["rewrite", "mistakes", "phrases", "missed"] });
+    const plain = correctionRequest("週末の話", "I go to the park", []);
+    expect(plain.image).toBeUndefined();
+    expect(plain.system).not.toContain("missed");
+  });
+
+  test("言わなかったものを読み、形の違うものは落とす。missed のない答えには付けない", () => {
+    const answer = { rewrite: "There are two people.", mistakes: [], phrases: [] };
+    const missed = [{ en: "a man walking a dog", ja: "犬の散歩をしている男の人" }, { en: "", ja: "空" }, { en: "奥に", ja: "in the back" }];
+    expect(parseFeedback(JSON.stringify({ ...answer, missed })).missed).toEqual([{ en: "a man walking a dog", ja: "犬の散歩をしている男の人" }]);
+    expect(parseFeedback(JSON.stringify(answer))).not.toHaveProperty("missed");
+  });
+});
+
 describe("parseFeedback", () => {
   test("答えを添削に直す。前後の空白は落とし、カードにする文は英文と日本語の組にする", () => {
     const padded = { ...ANSWER, rewrite: `  ${ANSWER.rewrite} ` };

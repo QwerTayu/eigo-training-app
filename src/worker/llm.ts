@@ -14,6 +14,8 @@ export interface LlmRequest {
   readonly system: string;
   readonly user: string;
   readonly schema: JsonSchema;
+  /** 一緒に見せる絵。絵を見られるのは Claude だけなので、絵のある頼みは Claude に送る。 */
+  readonly image?: { readonly mediaType: "image/jpeg" | "image/png"; readonly base64: string };
 }
 
 export interface Llm {
@@ -79,7 +81,14 @@ const MAX_TOKENS = 16_000;
 /** Anthropic の Messages API。答えの形は structured outputs で縛り、考える量は low にする。 */
 export function claude({ apiKey, baseUrl, model }: ClaudeConfig, send: Send): Llm {
   return {
-    async complete({ system, user, schema }) {
+    async complete({ system, user, schema, image }) {
+      const content =
+        image === undefined
+          ? user
+          : [
+              { type: "image", source: { type: "base64", media_type: image.mediaType, data: image.base64 } },
+              { type: "text", text: user },
+            ];
       const body = await post(
         send,
         `${baseUrl}/v1/messages`,
@@ -88,7 +97,7 @@ export function claude({ apiKey, baseUrl, model }: ClaudeConfig, send: Send): Ll
           model,
           max_tokens: MAX_TOKENS,
           system,
-          messages: [{ role: "user", content: user }],
+          messages: [{ role: "user", content }],
           output_config: { effort: "low", format: { type: "json_schema", schema } },
         },
       );
