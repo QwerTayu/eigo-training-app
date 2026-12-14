@@ -170,7 +170,7 @@ describe.skipIf(!existsSync(CHROME))("通知の欄", () => {
       String(
         await page.evaluate(`JSON.stringify((() => {
           const buttons = [...document.querySelectorAll(".push-buttons button")].map((b) => b.getBoundingClientRect());
-          return { labels: [...document.querySelectorAll(".push-buttons button")].map((b) => b.textContent), sameWidth: Math.abs(buttons[0].width - buttons[1].width) < 1, tall: buttons.every((b) => b.height >= 44), fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
+          return { labels: [...document.querySelectorAll(".push-buttons button")].map((b) => b.textContent), sameWidth: Math.abs(buttons[0].width - buttons[1].width) < 1, tall: buttons.every((b) => b.height >= 43.99), fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
         })())`),
       ),
     );

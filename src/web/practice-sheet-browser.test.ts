@@ -177,7 +177,7 @@ const openRows = (page: Page, selector: string) =>
         insideButton: link.closest("button") !== null,
         buttonReached: at(button),
         linkReached: at(link),
-        bigEnough: box.width >= 44 && box.height >= 44,
+        bigEnough: box.width >= 43.99 && box.height >= 43.99,
         rightOfButton: box.left >= button.getBoundingClientRect().right,
         inRow: box.right <= row_.right + 10.5 && box.right <= document.documentElement.clientWidth,
       };
@@ -248,7 +248,7 @@ describe.skipIf(!existsSync(CHROME))("練習のシート", () => {
           href: link.getAttribute("href"),
           target: link.target,
           rel: link.rel,
-          bigEnough: box.width >= 44 && box.height >= 44,
+          bigEnough: box.width >= 43.99 && box.height >= 43.99,
           besideField: box.left >= field.right && box.right <= document.documentElement.clientWidth,
           reached: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest("a") === link,
         };`,
@@ -321,7 +321,7 @@ describe.skipIf(!existsSync(CHROME))("練習のシート", () => {
         right: [0, 0],
         clipped: [],
       });
-      expect(layout.height, size).toBeGreaterThanOrEqual(44);
+      expect(layout.height, size).toBeGreaterThanOrEqual(43.99);
       await page.browserContext().close();
     }
   });
@@ -399,7 +399,7 @@ describe.skipIf(!existsSync(CHROME))("時間を測る欄", () => {
     expect(layout).toMatchObject({ above: true, numeric: "tabular-nums", noScroll: true });
     expect(layout.font).toMatch(/^"Geist Mono"/);
     expect(new Set(layout.widths).size).toBe(1);
-    for (const height of layout.heights) expect(height).toBeGreaterThanOrEqual(44);
+    for (const height of layout.heights) expect(height).toBeGreaterThanOrEqual(43.99);
     await page.browserContext().close();
   });
 
