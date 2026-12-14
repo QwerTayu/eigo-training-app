@@ -642,6 +642,12 @@ const RESET_KEEPS = [
 ];
 
 /** 試しに付けた記録を消して、始め直す。消す前に、消えるものと残るものをシートで見せて確かめる。 */
+/** 端末の時計での `HH:MM`。 */
+function nowClock(instant: number): string {
+  const now = new Date(instant);
+  return `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+}
+
 /** 通知の欄。時刻は設定として帳面に保存し、受け取るかどうかは端末ごとに決める。 */
 function RemindersSection({ settings, onSaved, notify }: SettingsProps) {
   const form = useForm<ReminderDraft[]>("reminders", reminderDrafts(settings.reminders), notify);
@@ -653,7 +659,8 @@ function RemindersSection({ settings, onSaved, notify }: SettingsProps) {
 
   const add = () => {
     if (full) return;
-    const row = { id: `n${crypto.randomUUID().slice(0, 8)}`, time: "" };
+    // 空の欄だと、押して時刻を選ぶまで何も出ないので、端末の今の時刻を入れておく。
+    const row = { id: `n${crypto.randomUUID().slice(0, 8)}`, time: nowClock(Date.now()) };
     form.setDraft([...rows, row]);
     focusSoon(`reminder-${row.id}-time`);
   };

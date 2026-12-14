@@ -88,6 +88,9 @@ async function openSettings(device: "off" | "notInstalled", viewport = { width: 
   await page.setRequestInterception(true);
   page.on("request", (request) => void (request.url().startsWith(base) ? request.continue() : request.abort()));
   await page.setViewport({ ...viewport, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  // 端末の時計を、東京の 12:30 に止める。
+  await page.emulateTimezone("Asia/Tokyo");
+  await page.evaluateOnNewDocument(`Date.now = () => ${Date.UTC(2026, 11, 9, 3, 30)};`);
   await page.evaluateOnNewDocument(`{
     const device = ${JSON.stringify(device)};
     if (device === "notInstalled") {
@@ -123,11 +126,11 @@ async function shoot(page: Page, name: string): Promise<void> {
 const values = (page: Page) => page.$$eval(".reminder-time", (inputs) => inputs.map((input) => (input as unknown as { value: string }).value));
 
 describe.skipIf(!existsSync(CHROME))("通知の欄", () => {
-  test("保存した時刻を並べ、時刻を足して書くと、早い順にして保存する", { timeout: 60_000 }, async () => {
+  test("保存した時刻を並べ、時刻を足すと端末の今の時刻を入れた行が増え、早い順にして保存する", { timeout: 60_000 }, async () => {
     const page = await openSettings("off");
     expect(await values(page)).toEqual(["06:00", "21:00"]);
     await page.click("#reminder-add");
-    await page.type(".reminder-rows li:nth-child(3) .reminder-time", "1230P");
+    expect(await values(page)).toEqual(["06:00", "21:00", "12:30"]);
     await page.waitForSelector(".save-bar");
     await shoot(page, "reminders-editing");
     const [save] = await page.$$("xpath/.//section[@aria-labelledby='reminders-title']//button[text()='保存する']");
@@ -141,6 +144,12 @@ describe.skipIf(!existsSync(CHROME))("通知の欄", () => {
   test("空の時刻と同じ時刻は、保存せずに直すところを出す", { timeout: 60_000 }, async () => {
     const page = await openSettings("off");
     await page.click("#reminder-add");
+    // 入れた時刻を消して、空にする。
+    await page.$eval(".reminder-rows li:nth-child(3) .reminder-time", (input) => {
+      const field = input as unknown as { value: string; dispatchEvent(event: unknown): void };
+      field.value = "";
+      field.dispatchEvent(new (globalThis as unknown as { Event: new (type: string, init: unknown) => unknown }).Event("input", { bubbles: true }));
+    });
     const [save] = await page.$$("xpath/.//section[@aria-labelledby='reminders-title']//button[text()='保存する']");
     await save?.click();
     await page.waitForSelector(".reminder-rows .problem");
