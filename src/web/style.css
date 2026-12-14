@@ -2630,3 +2630,53 @@ html:has(.sheet[open]) {
     animation: none;
   }
 }
+
+/* 絵を説明するお題の絵。FLUX は正方形で描くので、幅いっぱいの正方形の枠に収める。 */
+.picture {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 16px;
+  background: var(--paper2);
+  object-fit: cover;
+}
+
+.picture-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.picture-wait {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px;
+  color: var(--muted);
+  font-size: 15px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.picture-wait p {
+  margin: 0;
+}
+
+.picture-skip {
+  margin-left: -10px;
+}
+
+/* 録っている間は、時計とボタンが 1 画面に収まるよう、絵の高さを画面の 45% までにする。 */
+.stage-picture {
+  max-height: 45vh;
+  width: auto;
+  max-width: 100%;
+  align-self: center;
+}
+
+.take-picture {
+  margin-top: 4px;
+}

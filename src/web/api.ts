@@ -4,6 +4,7 @@ import type { CardId, CardSession } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
 import type { MaterialsView } from "../domain/materials.ts";
 import type { Menu } from "../domain/menu.ts";
+import type { PictureId, PictureView } from "../domain/pictures.ts";
 import type { HistoryView, RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
 import type { Settings } from "../domain/settings.ts";
 import type { ItemSourcesView, Source, SourceLog, SourceUrl, SourcesView } from "../domain/sources.ts";
@@ -136,6 +137,12 @@ export const fetchMaterials = (itemId: string) => read<MaterialsView>(`/api/mate
 /** 教材の候補を探すよう頼む。`asked` は押して頼んだか。そうでなければ、探すときだけ探す。 */
 export const findMaterials = (itemId: string, asked: boolean) =>
   write<MaterialsView>(`/api/materials/${encodeURIComponent(itemId)}/find`, { asked });
+/** 絵を説明するお題で、次に見せる絵。なければ描き始める。 */
+export const fetchPicture = () => read<PictureView>("/api/pictures/current");
+/** 今の絵を外して、次の絵を描き始める。 */
+export const skipPicture = () => write<PictureView>("/api/pictures/skip", {});
+/** 絵のバイトの URL。`<img>` に渡す。 */
+export const pictureUrl = (id: PictureId) => `/api/pictures/${id}/image`;
 /** 通知の送り主の公開鍵。Worker が通知を使わない設定なら null。 */
 export const fetchPushKey = () => read<{ readonly publicKey: string | null }>("/api/push");
 /** この端末を通知の送り先にする。`subscription` は `PushSubscription.toJSON()`。 */

@@ -1,0 +1,197 @@
+// 録音の画面の絵のお題を、組み立てた本物の画面で Chrome に描いて確かめる。/api は偽物で、マイクは Chrome の偽物。
+// SHEET_SHOTS にフォルダを渡すと、確かめた画面をそこに PNG で残す。
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { extname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import puppeteer, { type Browser, type Page } from "puppeteer-core";
+import { build } from "vite";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import type { Day } from "../domain/day.ts";
+import type { PictureId, PictureView } from "../domain/pictures.ts";
+import type { RecordingId, RecordingsView, RecordingView } from "../domain/recordings.ts";
+import { DEFAULT_SETTINGS } from "../domain/settings.ts";
+import { CHROME } from "../../tools/chrome.ts";
+
+const TYPES: Readonly<Record<string, string>> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
+const SHOTS = process.env.SHEET_SHOTS;
+const PICTURE_TOPIC = DEFAULT_SETTINGS.topics.find(({ picture }) => picture) ?? DEFAULT_SETTINGS.topics[0];
+// 本物の絵の代わりの、空と地面と家の絵。
+const SCENE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="60" fill="#9cc7e8"/><rect y="60" width="100" height="40" fill="#8cbf6a"/><rect x="15" y="40" width="30" height="25" fill="#f2e6cc"/><polygon points="12,40 30,25 48,40" fill="#c8664a"/><circle cx="70" cy="62" r="5" fill="#333"/></svg>`;
+
+const RECORDINGS: RecordingsView = { topics: DEFAULT_SETTINGS.topics, recent: [], logTo: null };
+const READY: PictureView = {
+  picture: { id: 7 as PictureId, scene: "a city park on a sunny weekend", status: "ready", createdAt: 0 },
+  job: null,
+};
+const DRAWING: PictureView = { picture: { ...(READY.picture as NonNullable<PictureView["picture"]>), status: "drawing" }, job: null };
+
+let browser: Browser;
+let server: Server;
+let base: string;
+/** 偽の /api/pictures/current が返すもの。テストごとに入れ替える。 */
+let current: PictureView = READY;
+let skipped = 0;
+
+const RESULT: RecordingView = {
+  recording: {
+    id: 3 as RecordingId,
+    day: "2026-12-14" as Day,
+    createdAt: 0,
+    topicId: PICTURE_TOPIC?.id ?? "picture",
+    topicTitle: PICTURE_TOPIC?.title ?? "",
+    mode: "practice",
+    durationMs: 52_000,
+    sourceUrl: null,
+    pictureId: 7 as PictureId,
+    speech: { transcript: "There is two people in the park.", numbers: { words: 40, speakingSeconds: 45, wordsPerMinute: 53, silences: 1 } },
+    feedback: {
+      rewrite: "There are two people in the park.",
+      mistakes: [],
+      phrases: [],
+      missed: [
+        { en: "a man walking a dog", ja: "犬の散歩をしている男の人" },
+        { en: "in the background", ja: "奥に" },
+      ],
+    },
+  },
+  job: null,
+  ordinal: null,
+  previous: null,
+  cards: 0,
+} as RecordingView;
+
+beforeAll(async () => {
+  if (!existsSync(CHROME)) return;
+  const web = mkdtempSync(join(tmpdir(), "eigo-picture-"));
+  const config = fileURLToPath(new URL("../../vite.config.ts", import.meta.url));
+  await build({ configFile: config, logLevel: "error", build: { outDir: web, emptyOutDir: true } });
+  server = createServer((request, response) => {
+    const { pathname } = new URL(request.url ?? "/", "http://127.0.0.1");
+    const reply = (status: number, value: unknown) => {
+      response.writeHead(status, { "content-type": "application/json" });
+      response.end(JSON.stringify(value));
+    };
+    if (pathname === "/api/recordings") return reply(200, RECORDINGS);
+    if (pathname === "/api/recordings/3") return reply(200, RESULT);
+    if (pathname === "/api/pictures/current") return reply(200, current);
+    if (pathname === "/api/pictures/skip") {
+      skipped++;
+      current = DRAWING;
+      return reply(200, current);
+    }
+    if (pathname === "/api/pictures/7/image") {
+      response.writeHead(200, { "content-type": "image/svg+xml" });
+      return response.end(SCENE_SVG);
+    }
+    if (pathname.startsWith("/api/") || pathname === "/sw.js") return reply(404, { reason: "notFound" });
+    const path = pathname === "/" ? "/index.html" : pathname;
+    try {
+      const file = readFileSync(join(web, path));
+      response.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream" });
+      response.end(file);
+    } catch {
+      reply(404, { reason: "notFound" });
+    }
+  });
+  server.listen(0, "127.0.0.1");
+  await new Promise((resolve) => server.once("listening", resolve));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  browser = await puppeteer.launch({
+    executablePath: CHROME,
+    headless: true,
+    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  });
+}, 60_000);
+
+afterAll(async () => {
+  await browser?.close();
+  server?.closeAllConnections();
+  server?.close();
+});
+
+beforeEach(() => {
+  current = READY;
+  skipped = 0;
+});
+
+async function open(hash: string, viewport = { width: 375, height: 667 }): Promise<Page> {
+  const context = await browser.createBrowserContext();
+  await context.overridePermissions(base, ["microphone"]);
+  const page = await context.newPage();
+  await page.setViewport({ ...viewport, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.goto(`${base}/${hash}`);
+  return page;
+}
+
+async function choosePicture(page: Page): Promise<void> {
+  await page.waitForSelector(".topics .item");
+  const items = await page.$$(".topics .item");
+  const titles = await Promise.all(items.map((item) => item.evaluate((element) => element.textContent ?? "")));
+  await items[titles.findIndex((title: string) => title.includes(PICTURE_TOPIC?.title ?? ""))]?.click();
+}
+
+async function shoot(page: Page, name: string, selector: string): Promise<void> {
+  if (SHOTS === undefined) return;
+  await page.$eval(selector, (element) => (element as unknown as { scrollIntoView(options: unknown): void }).scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+}
+
+const fits = (page: Page) => page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth");
+
+describe.skipIf(!existsSync(CHROME))("絵のお題", () => {
+  test("絵のお題を選ぶと、お題の下に絵と「別の絵にする」を出し、録音を始められる", { timeout: 60_000 }, async () => {
+    const page = await open("#recording");
+    await choosePicture(page);
+    await page.waitForSelector(".picture-panel img.picture");
+    await page.waitForFunction(`document.querySelector(".picture-panel img").complete && document.querySelector(".picture-panel img").naturalWidth > 0`);
+    await shoot(page, "picture-ready", ".picture-panel");
+    expect(await page.$eval(".topics [aria-checked='true'] .item-note", (element) => element.textContent)).toBe("練習・毎回ちがう絵");
+    expect(await page.$eval(".start", (element) => element.getAttribute("aria-disabled"))).toBe("false");
+    expect(await fits(page)).toBe(true);
+    await page.browserContext().close();
+  });
+
+  test("描いている間は絵の代わりに一言を出して録音を始めさせず、別の絵にすると描き直す", { timeout: 60_000 }, async () => {
+    const page = await open("#recording");
+    await choosePicture(page);
+    await page.waitForSelector(".picture-skip");
+    await page.click(".picture-skip");
+    await page.waitForSelector(".picture-wait");
+    await shoot(page, "picture-drawing", ".picture-panel");
+    expect(skipped).toBe(1);
+    expect(await page.$eval(".picture-wait", (element) => element.textContent)).toContain("絵を描いている");
+    expect(await page.$eval(".start", (element) => element.getAttribute("aria-disabled"))).toBe("true");
+    expect(await page.$(".picture-skip")).toBeNull();
+    await page.browserContext().close();
+  });
+
+  test("録っている間も絵を出し、時計と止めるボタンが 1 画面に収まる", { timeout: 60_000 }, async () => {
+    const page = await open("#recording");
+    await choosePicture(page);
+    await page.waitForSelector(".picture-panel img.picture");
+    await page.click(".start");
+    await page.waitForSelector(".stage-picture");
+    await page.waitForSelector(".big-clock");
+    await shoot(page, "picture-recording", ".stage");
+    const bottom = await page.$eval("main .next", (element) => element.getBoundingClientRect().bottom);
+    expect(bottom).toBeLessThanOrEqual(667);
+    await page.browserContext().close();
+  });
+
+  test("録音の結果に、説明した絵と、絵にあって言わなかったものを出す", { timeout: 60_000 }, async () => {
+    const page = await open("#recording/3");
+    await page.waitForSelector(".take-picture");
+    const headings = await page.$$eval(".review-block h3", (elements) => elements.map(({ textContent }) => textContent));
+    expect(headings).toContain("絵にあって、言わなかったもの");
+    const block = await page.$$eval(".review-block", (elements) =>
+      elements.find((element) => element.querySelector("h3")?.textContent === "絵にあって、言わなかったもの")?.textContent ?? "",
+    );
+    expect(block).toContain("a man walking a dog");
+    expect(block).toContain("犬の散歩をしている男の人");
+    await shoot(page, "picture-result", ".take-picture");
+    await page.browserContext().close();
+  });
+});

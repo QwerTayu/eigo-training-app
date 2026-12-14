@@ -12,10 +12,22 @@ import {
   type RecordingView,
   stageOf,
 } from "../domain/recordings.ts";
+import type { PictureId, PictureView } from "../domain/pictures.ts";
 import type { Topic } from "../domain/settings.ts";
 import type { Source } from "../domain/sources.ts";
 import { SAMPLE_RATE } from "../domain/wav.ts";
-import { FAILURE_TEXT, type Failure, failureOf, fetchRecording, fetchRecordings, retryRecording, sendRecording } from "./api.ts";
+import {
+  FAILURE_TEXT,
+  type Failure,
+  failureOf,
+  fetchPicture,
+  fetchRecording,
+  fetchRecordings,
+  pictureUrl,
+  retryRecording,
+  sendRecording,
+  skipPicture,
+} from "./api.ts";
 import { shortUrl } from "./format.ts";
 import { takeSource } from "./handoff.ts";
 import { CheckIcon } from "./icons.tsx";
@@ -121,6 +133,7 @@ function Studio({
   const [flow, setFlow] = useState<Flow>({ step: "choose" });
   const [now, setNow] = useState(() => performance.now());
   const [notice, setNotice] = useState<string | null>(null);
+  const [picture, setPicture] = useState<PictureView | null>(null);
   const visible = useVisible();
   /** 開いているマイク。画面を離れたら閉じる。 */
   const mic = useRef<MediaStream | null>(null);
@@ -220,6 +233,40 @@ function Studio({
 
   const view = load.kind === "ready" ? load.value : null;
   const topic = view?.topics.find(({ id }) => id === chosen) ?? view?.topics[0] ?? null;
+  const wantsPicture = topic?.picture === true && flow.step === "choose";
+
+  // 絵のお題を選んでいる間は、次に見せる絵を読み、描いている途中なら、見えているときだけ様子を見に行く。
+  useEffect(() => {
+    if (!wantsPicture || !visible) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      try {
+        const next = await fetchPicture();
+        if (stopped) return;
+        setPicture(next);
+        if (next.picture?.status === "drawing") timer = setTimeout(() => void look(), POLL_MS);
+      } catch (error) {
+        if (!stopped) setNotice(`絵を読めなかった。${FAILURE_TEXT[failureOf(error)]}`);
+      }
+    };
+    void look();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [wantsPicture, visible, picture?.picture?.id]);
+
+  const skip = async () => {
+    try {
+      setPicture(await skipPicture());
+    } catch (error) {
+      setNotice(`別の絵にできなかった。${FAILURE_TEXT[failureOf(error)]}`);
+    }
+  };
+
+  /** 録っている間に見せる絵。絵のお題で、描けた絵があるときだけ。 */
+  const shown = (stageTopic: Topic) => (stageTopic.picture && picture?.picture?.status === "ready" ? picture.picture.id : null);
 
   return (
     <>
@@ -229,8 +276,10 @@ function Studio({
             view={view}
             topic={topic}
             source={source}
+            picture={topic.picture ? picture : null}
             onClearSource={onClearSource}
             onChoose={setChosen}
+            onSkip={() => void skip()}
             onStart={() => void start(topic)}
           />
         )}
@@ -243,7 +292,7 @@ function Studio({
           </div>
         )}
         {flow.step === "opening" && (
-          <Stage label="マイクを開いている" topic={flow.topic}>
+          <Stage label="マイクを開いている" topic={flow.topic} picture={shown(flow.topic)}>
             <p class="stage-note">初めてなら、マイクを使ってよいか聞かれる。</p>
           </Stage>
         )}
@@ -262,7 +311,7 @@ function Studio({
         )}
         {flow.step === "recording" && (
           <>
-            <Stage label="録音している" live topic={flow.topic}>
+            <Stage label="録音している" live topic={flow.topic} picture={shown(flow.topic)}>
               <p class="big-clock" role="timer" aria-live="off">
                 {clock(now - flow.startedAt)}
               </p>
@@ -283,7 +332,7 @@ function Studio({
         )}
         {flow.step === "review" && (
           <>
-            <Stage label="録れた" topic={flow.topic}>
+            <Stage label="録れた" topic={flow.topic} picture={shown(flow.topic)}>
               <p class="big-clock">{clock(wavMs(flow.wav))}</p>
               <p class="stage-note">送ると、文字にして数え、添削する。</p>
             </Stage>
@@ -327,21 +376,30 @@ function Studio({
   );
 }
 
+/** お題の下に出す一言。 */
+const topicNote = (item: Topic) => (item.measured ? "測る録音" : item.picture ? "練習・毎回ちがう絵" : "練習");
+
 function Chooser({
   view,
   topic,
   source,
+  picture,
   onClearSource,
   onChoose,
+  onSkip,
   onStart,
 }: {
   view: RecordingsView;
   topic: Topic;
   source: Source | null;
+  /** 絵のお題を選んでいるときの、次に見せる絵。読む前と、絵のお題でないときは null。 */
+  picture: PictureView | null;
   onClearSource: () => void;
   onChoose: (id: string) => void;
+  onSkip: () => void;
   onStart: () => void;
 }) {
+  const waiting = topic.picture && picture?.picture?.status !== "ready";
   return (
     <>
       <h1>録音</h1>
@@ -361,7 +419,7 @@ function Chooser({
                 <span class="check round">{item.id === topic.id && <CheckIcon />}</span>
                 <span class="item-text">
                   <span class="item-label">{item.title}</span>
-                  <span class="item-note">{item.measured ? "測る録音" : "練習"}</span>
+                  <span class="item-note">{topicNote(item)}</span>
                 </span>
               </button>
             </li>
@@ -370,9 +428,12 @@ function Chooser({
         <p class="rule">
           {topic.measured
             ? `測る録音は、頭の中で ${PREP_SECONDS} 秒準備してから録り、録り直さない。毎回同じ条件で比べる。`
-            : "練習の録音は、止めたあと録り直せる。"}
+            : topic.picture
+              ? "絵を見て、見えるものを英語で話す。手前から奥へ順に話すとよい。止めたあと録り直せる。"
+              : "練習の録音は、止めたあと録り直せる。"}
         </p>
       </section>
+      {topic.picture && <PicturePanel view={picture} onSkip={onSkip} />}
       {source && (
         <div class="attached">
           <a class="attached-link" href={source.url} target="_blank" rel="noopener noreferrer">
@@ -384,7 +445,7 @@ function Chooser({
           </button>
         </div>
       )}
-      <button type="button" class="next stock start" onClick={onStart}>
+      <button type="button" class="next stock start" aria-disabled={waiting} onClick={() => !waiting && onStart()}>
         {topic.measured ? "準備を始める" : "録音を始める"}
       </button>
       {view.recent.length > 0 && (
@@ -423,7 +484,20 @@ function recentState(stage: RecordingStage, wordsPerMinute: number | null): stri
   }
 }
 
-function Stage({ label, topic, live = false, children }: { label: string; topic: Topic; live?: boolean; children: ComponentChildren }) {
+function Stage({
+  label,
+  topic,
+  live = false,
+  picture = null,
+  children,
+}: {
+  label: string;
+  topic: Topic;
+  live?: boolean;
+  /** 絵のお題で録るときに見せる絵。 */
+  picture?: PictureId | null;
+  children: ComponentChildren;
+}) {
   return (
     <section class="stage">
       <p class="stage-label">
@@ -431,8 +505,37 @@ function Stage({ label, topic, live = false, children }: { label: string; topic:
         {label}
       </p>
       <h1 class="stage-topic">{topic.title}</h1>
+      {picture !== null && <img class="picture stage-picture" src={pictureUrl(picture)} alt="説明する絵" />}
       {children}
     </section>
+  );
+}
+
+/** 絵のお題で、次に見せる絵。描いている間と描けなかったときは、絵の代わりに一言を出す。 */
+function PicturePanel({ view, onSkip }: { view: PictureView | null; onSkip: () => void }) {
+  const picture = view?.picture ?? null;
+  return (
+    <div class="picture-panel">
+      {picture?.status === "ready" ? (
+        <img class="picture" src={pictureUrl(picture.id)} alt={`説明する絵。${picture.scene}`} />
+      ) : (
+        <div class="picture picture-wait" role="status">
+          {picture?.status === "failed" ? (
+            <p>絵を描けなかった。{view?.job?.status === "failed" && JOB_ERROR_TEXT[view.job.error.reason]}</p>
+          ) : (
+            <>
+              <p>絵を描いている。30 秒ほどかかる</p>
+              <Dots />
+            </>
+          )}
+        </div>
+      )}
+      {picture !== null && picture.status !== "drawing" && (
+        <button type="button" class="text-button picture-skip" onClick={onSkip}>
+          別の絵にする
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -548,6 +651,7 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
         )}
         {recording.mode === "measured" && <p class="take-note">準備は頭の中で {PREP_SECONDS} 秒、録り直しなし</p>}
       </article>
+      {recording.pictureId !== null && <img class="picture take-picture" src={pictureUrl(recording.pictureId)} alt="説明した絵" />}
       {recording.sourceUrl && (
         <div class="attached">
           <a class="attached-link" href={recording.sourceUrl} target="_blank" rel="noopener noreferrer">
@@ -607,6 +711,19 @@ function Take({ view, stage, busy, onRetry }: { view: RecordingView; stage: Reco
                 )}
                 {view.cards > 0 && <p class="cards-made">{view.cards} つの言い方をカードにした。カードの画面で、新しいカードの先に出る</p>}
               </div>
+              {feedback.missed !== undefined && feedback.missed.length > 0 && (
+                <div class="review-block">
+                  <h3>絵にあって、言わなかったもの</h3>
+                  <ul class="phrases">
+                    {feedback.missed.map(({ en, ja }, i) => (
+                      <li key={i}>
+                        <p lang="en">{en}</p>
+                        <p class="why">{ja}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {feedback.phrases.length > 0 && (
                 <div class="review-block">
                   <h3>次に使える表現</h3>
