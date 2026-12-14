@@ -2,6 +2,7 @@ import { type GrammarId, isGrammarId } from "./grammar.ts";
 import { DEFAULT_LEVEL, isLevel, type Level } from "./level.ts";
 import { ITEM_ID } from "./menu.ts";
 import { InvalidInput, readBoolean, readMatching, readRecord, readText } from "./parse.ts";
+import { type ClockTime, parseReminderTimes } from "./reminders.ts";
 
 /** 文を作る LLM。claude は Anthropic の API、qwen は Cloudflare Mesh の先の Ollama。 */
 export type ProviderName = "claude" | "qwen";
@@ -40,6 +41,8 @@ export interface Settings {
   readonly channels: readonly string[];
   /** 教材の候補を探すときの、興味のある話題。外してほしいチャンネルや話題も、ここに書ける。 */
   readonly interests: readonly string[];
+  /** 今日の目標に届いていなければ通知を送る時刻。早い順。空なら送らない。 */
+  readonly reminders: readonly ClockTime[];
 }
 
 /** 誰のものでもない見本。自分の場面とお題は `PUT /api/settings` で入れる。 */
@@ -65,6 +68,7 @@ export const DEFAULT_SETTINGS: Settings = {
   terms: [],
   channels: [],
   interests: [],
+  reminders: [],
 };
 
 export const MAX_SCENES = 20;
@@ -92,7 +96,7 @@ const CONTROL = /\p{Cc}/u;
 /**
  * 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。
  * level と unit がなければ、はじめの値（やさしい、単元なし）にする。難しさを足す前の帳面の設定も、そのまま読める。
- * terms・channels・interests がなければ空にする。それぞれを足す前の帳面の設定も、そのまま読める。
+ * terms・channels・interests・reminders がなければ空にする。それぞれを足す前の帳面の設定も、そのまま読める。
  */
 export function parseSettings(value: unknown): Settings {
   const {
@@ -104,6 +108,7 @@ export function parseSettings(value: unknown): Settings {
     terms = [],
     channels = [],
     interests = [],
+    reminders = [],
   } = readRecord(value, "the settings");
   if (!PROVIDERS.has(provider)) throw new InvalidInput('Set provider to "claude" or "qwen"');
   if (!Array.isArray(scenes) || scenes.length === 0 || scenes.length > MAX_SCENES) {
@@ -127,6 +132,7 @@ export function parseSettings(value: unknown): Settings {
     terms: readTerms(terms),
     channels: readLines(channels, "channels", MAX_CHANNELS, MAX_CHANNEL),
     interests: readLines(interests, "interests", MAX_INTERESTS, MAX_INTEREST),
+    reminders: parseReminderTimes(reminders, "reminders"),
   };
 }
 

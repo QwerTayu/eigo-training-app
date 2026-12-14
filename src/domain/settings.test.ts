@@ -35,6 +35,7 @@ describe("parseSettings", () => {
       terms: [],
       channels: [],
       interests: [],
+      reminders: [],
     });
   });
 
@@ -48,13 +49,14 @@ describe("parseSettings", () => {
       terms: [],
       channels: [],
       interests: [],
+      reminders: [],
     };
     expect(parseSettings(mine)).toEqual(mine);
     expect(parseSettings({ ...mine, unit: null })).toEqual({ ...mine, unit: null });
   });
 
   test("見本の好きなチャンネルと興味は空。前後の空白は落とし、かなと漢字も書ける", () => {
-    expect(DEFAULT_SETTINGS).toMatchObject({ channels: [], interests: [] });
+    expect(DEFAULT_SETTINGS).toMatchObject({ channels: [], interests: [], reminders: [] });
     const settings = {
       provider: "claude",
       scenes: ["店で頼む"],
