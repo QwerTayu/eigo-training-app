@@ -204,10 +204,11 @@ Keep the same `id` for the same topic when you replace the settings, so that its
 
 ## Recordings
 
-You pick a topic on the 録音 screen and record yourself talking about it. A topic is either measured or practice.
+You pick a topic on the 録音 screen and record yourself talking about it. A topic is measured, practice or picture.
 
 - A measured topic (`"measured": true`) keeps the conditions the same every time. You get 30 seconds to prepare in your head, then the recording starts. You cannot retake it. Stopping sends it at once. The 記録 screen compares your measured recordings for each topic.
 - A practice topic lets you retake the recording before you send it.
+- A picture topic (`"picture": true`) shows a new picture each time, and you describe what you see in English. You can retake it like a practice topic. Workers AI FLUX.1 [schnell] (`@cf/black-forest-labs/flux-1-schnell`) draws the picture from the scene in 絵の場面 (picture scenes, in English) that it drew least recently. The Worker draws the next picture as soon as a recording uses the current one, and 別の絵にする (another picture) draws a new one. The notebook keeps the pictures and drops all but the newest 30. A picture recording's correction always goes to Claude with the picture, whatever LLM the settings choose, and also lists three to five things in the picture you did not mention, in English and Japanese. One picture uses about 1% of the daily free Workers AI allowance (10,000 neurons).
 
 Every recording stops at 3 minutes. The page turns the recording into 16 kHz mono 16-bit WAV before it sends it, because iPhone Safari records `audio/mp4` and Chrome records `audio/webm`.
 
