@@ -75,6 +75,7 @@ import {
 } from "../domain/recordings.ts";
 import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
+import type { PictureId } from "../domain/pictures.ts";
 import { type ClockTime, dueReminder, type ReminderMessage, reminderOf, testReminderOf } from "../domain/reminders.ts";
 import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
@@ -157,6 +158,7 @@ type RecordingRow = {
   mode: string;
   duration_ms: number;
   source_url: string | null;
+  picture_id: number | null;
   transcript: string | null;
   numbers: string | null;
   feedback: string | null;
@@ -223,7 +225,7 @@ const RECENT_SOURCES = 100;
 /** LLM に見せる、もう帳面にある英文の数。同じ文を作らないように頼む。 */
 const AVOID_RECENT = 60;
 
-const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, duration_ms, source_url, transcript, numbers, feedback, job_id";
+const RECORDING_COLUMNS = "id, day, created_at, topic_id, topic_title, mode, duration_ms, source_url, picture_id, transcript, numbers, feedback, job_id";
 /** 録音の画面に並べる、新しい録音の数。 */
 const RECENT_RECORDINGS = 5;
 /** 音を帳面に置くときの 1 行の大きさ。SQLite の 1 行の上限（2 MB）より小さくする。 */
@@ -346,6 +348,8 @@ export class Notebook extends DurableObject<Env> {
     // 録音に付けた教材の URL は、あとから足した列。足す前の録音では NULL。
     const recordingColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(recordings)").toArray().map(({ name }) => name));
     if (!recordingColumns.has("source_url")) this.#sql.exec("ALTER TABLE recordings ADD COLUMN source_url TEXT");
+    // 絵を説明するお題で見せた絵も、あとから足した列。足す前の録音と、絵のお題でない録音では NULL。
+    if (!recordingColumns.has("picture_id")) this.#sql.exec("ALTER TABLE recordings ADD COLUMN picture_id INTEGER");
     // 文字にするまでの音（WAV）。AUDIO_PIECE_BYTES ごとに切って置き、文字にできたら消す。
     this.#sql.exec(`CREATE TABLE IF NOT EXISTS recording_audio (
       recording_id INTEGER NOT NULL REFERENCES recordings (id),
@@ -1531,6 +1535,7 @@ function toRecording(row: RecordingRow): Recording {
     mode: row.mode as RecordingMode,
     durationMs: row.duration_ms,
     sourceUrl: row.source_url as SourceUrl | null,
+    pictureId: row.picture_id as PictureId | null,
     speech: row.transcript === null || row.numbers === null ? null : { transcript: row.transcript, numbers: JSON.parse(row.numbers) },
     feedback: row.feedback === null ? null : toFeedback(row.feedback),
   };

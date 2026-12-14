@@ -80,6 +80,7 @@ function recording(fields: Omit<Partial<Recording>, "id"> & { id: number }): Rec
     mode: "measured",
     durationMs: 60_000,
     sourceUrl: null,
+    pictureId: null,
     speech: { transcript: "I go to the park.", numbers: NUMBERS },
     feedback: FEEDBACK,
     ...fields,
@@ -113,9 +114,9 @@ describe("historyView", () => {
     { id: "extra", label: "任意", cadence: "daily", target: { kind: "minutes", min: 5 }, optional: true },
   ]);
   const topics: Topic[] = [
-    { id: "town", title: "町を紹介する", measured: true },
-    { id: "tool", title: "道具を説明する", measured: true },
-    { id: "weekend", title: "週末の話", measured: false },
+    { id: "town", title: "町を紹介する", measured: true, picture: false },
+    { id: "tool", title: "道具を説明する", measured: true, picture: false },
+    { id: "weekend", title: "週末の話", measured: false, picture: false },
   ];
   const today = "2026-12-10" as Day;
 

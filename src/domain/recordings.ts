@@ -3,6 +3,7 @@ import type { CardCheck } from "./card-checks.ts";
 import { addDays, type Day } from "./day.ts";
 import type { GrammarId } from "./grammar.ts";
 import type { Job } from "./jobs.ts";
+import type { PictureId } from "./pictures.ts";
 import type { Menu } from "./menu.ts";
 import { type MistakeCategory, type MistakeTable, mistakeTable } from "./mistakes.ts";
 import type { Topic } from "./settings.ts";
@@ -87,6 +88,11 @@ export interface Feedback {
   /** 間違いの数は、この長さ。 */
   readonly mistakes: readonly Mistake[];
   readonly phrases: readonly Phrase[];
+  /**
+   * 絵を説明する録音で、絵にあって言わなかったものと、その英語。`en` が英語、`ja` が日本語。
+   * 絵のお題でない録音と、これを足す前に添削した録音にはない。
+   */
+  readonly missed?: readonly Phrase[];
 }
 
 /**
@@ -104,6 +110,8 @@ export interface Recording {
   readonly durationMs: number;
   /** 今日の画面のシートで教材の URL を書いてから録った録音なら、その URL。 */
   readonly sourceUrl: SourceUrl | null;
+  /** 絵を説明するお題で録った録音なら、見せた絵。 */
+  readonly pictureId: PictureId | null;
   readonly speech: Speech | null;
   readonly feedback: Feedback | null;
 }

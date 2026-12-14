@@ -12,7 +12,7 @@ import {
   parseSettings,
 } from "./settings.ts";
 
-const TOPICS = [{ id: "town", title: "住んでいる町を紹介する", measured: true }];
+const TOPICS = [{ id: "town", title: "住んでいる町を紹介する", measured: true, picture: false }];
 
 describe("parseSettings", () => {
   test("見本の設定は、そのまま読める。はじめの LLM は claude で、測るお題と練習のお題がある", () => {
@@ -29,12 +29,13 @@ describe("parseSettings", () => {
     expect(parseSettings({ provider: "qwen", scenes: [" 店で頼む "], topics: [{ id: "town", title: " 町の紹介 ", measured: false }] })).toEqual({
       provider: "qwen",
       scenes: ["店で頼む"],
-      topics: [{ id: "town", title: "町の紹介", measured: false }],
+      topics: [{ id: "town", title: "町の紹介", measured: false, picture: false }],
       level: "easy",
       unit: null,
       terms: [],
       channels: [],
       interests: [],
+      pictureScenes: DEFAULT_SETTINGS.pictureScenes,
       reminders: [],
     });
   });
@@ -49,6 +50,7 @@ describe("parseSettings", () => {
       terms: [],
       channels: [],
       interests: [],
+      pictureScenes: DEFAULT_SETTINGS.pictureScenes,
       reminders: [],
     };
     expect(parseSettings(mine)).toEqual(mine);

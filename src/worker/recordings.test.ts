@@ -375,7 +375,7 @@ describe("/api/history", () => {
     const gone = await record(dropped.id);
     const topics = [
       { ...kept, title: "名前を変えたお題" },
-      { id: "added", title: "足したお題", measured: true },
+      { id: "added", title: "足したお題", measured: true, picture: false },
     ];
     const body = JSON.stringify({ ...DEFAULT_SETTINGS, topics });
     await json(await send("/api/settings", { method: "PUT", body, type: "application/json" }));

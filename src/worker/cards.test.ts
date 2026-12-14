@@ -467,12 +467,13 @@ describe("/api/settings", () => {
     const mine = {
       provider: "claude",
       scenes: ["店で頼む", "道や交通で困る"],
-      topics: [{ id: "town", title: "町の紹介", measured: true }],
+      topics: [{ id: "town", title: "町の紹介", measured: true, picture: false }],
       level: "normal",
       unit: "past",
       terms: ["Example Kit", "foo-bar.js"],
       channels: ["Example English (@example)"],
       interests: ["Talks about working abroad"],
+      pictureScenes: ["a quiet library"],
       reminders: ["06:00", "21:00"],
     };
     expect(await json(await send("/api/settings", { method: "PUT", body: mine }))).toEqual(mine);
@@ -500,6 +501,7 @@ describe("/api/settings", () => {
       terms: [],
       channels: [],
       interests: [],
+      pictureScenes: DEFAULT_SETTINGS.pictureScenes,
       reminders: [],
     });
   });

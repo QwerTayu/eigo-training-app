@@ -15,6 +15,8 @@ export interface Topic {
   readonly title: string;
   /** 測るお題。録る前に頭の中で 30 秒だけ準備し、録り直さない。記録の画面で、回ごとの数を比べる。 */
   readonly measured: boolean;
+  /** 絵を説明するお題。録るたびに、Workers AI が描いた別の絵を見せる。測るお題にはしない。 */
+  readonly picture: boolean;
 }
 
 /** 帳面に置く設定。`PUT /api/settings` で丸ごと入れ替える。 */
@@ -41,6 +43,8 @@ export interface Settings {
   readonly channels: readonly string[];
   /** 教材の候補を探すときの、興味のある話題。外してほしいチャンネルや話題も、ここに書ける。 */
   readonly interests: readonly string[];
+  /** 絵を説明するお題で描かせる場面。英語で書き、絵を描かせる文にそのまま入れる。いちばん長く描いていない場面から選ぶ。 */
+  readonly pictureScenes: readonly string[];
   /** 今日の目標に届いていなければ通知を送る時刻。早い順。空なら送らない。 */
   readonly reminders: readonly ClockTime[];
 }
@@ -58,16 +62,29 @@ export const DEFAULT_SETTINGS: Settings = {
     "雑談で自分のことを話す",
   ],
   topics: [
-    { id: "town", title: "住んでいる町を紹介する", measured: true },
-    { id: "tool", title: "よく使う道具を説明する", measured: true },
-    { id: "weekend", title: "週末にしたことを話す", measured: false },
-    { id: "plans", title: "今日の予定を話す", measured: false },
+    { id: "town", title: "住んでいる町を紹介する", measured: true, picture: false },
+    { id: "tool", title: "よく使う道具を説明する", measured: true, picture: false },
+    { id: "weekend", title: "週末にしたことを話す", measured: false, picture: false },
+    { id: "plans", title: "今日の予定を話す", measured: false, picture: false },
+    { id: "picture", title: "絵を説明する", measured: false, picture: true },
   ],
   level: DEFAULT_LEVEL,
   unit: null,
   terms: [],
   channels: [],
   interests: [],
+  pictureScenes: [
+    "a busy train station platform",
+    "a family kitchen in the morning",
+    "a city park on a sunny weekend",
+    "a small cafe",
+    "a supermarket checkout",
+    "an office meeting room",
+    "a beach in summer",
+    "a street market",
+    "a school classroom",
+    "a camping site by a lake",
+  ],
   reminders: [],
 };
 
@@ -89,6 +106,9 @@ export const MAX_CHANNEL = 80;
 /** 興味のある話題の数と、1 つの長さ。 */
 export const MAX_INTERESTS = 20;
 export const MAX_INTEREST = 100;
+/** 絵の場面の数と、1 つの長さ。 */
+export const MAX_PICTURE_SCENES = 30;
+export const MAX_PICTURE_SCENE = 80;
 /** 固有名詞に使えない、かなと漢字。 */
 export const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 const CONTROL = /\p{Cc}/u;
@@ -97,6 +117,7 @@ const CONTROL = /\p{Cc}/u;
  * 届いた設定を確かめて型に直す。1 か所でも間違っていれば InvalidInput にする。
  * level と unit がなければ、はじめの値（やさしい、単元なし）にする。難しさを足す前の帳面の設定も、そのまま読める。
  * terms・channels・interests・reminders がなければ空にする。それぞれを足す前の帳面の設定も、そのまま読める。
+ * pictureScenes がなければ見本の場面にし、お題に picture がなければ絵のお題でないとする。
  */
 export function parseSettings(value: unknown): Settings {
   const {
@@ -109,6 +130,7 @@ export function parseSettings(value: unknown): Settings {
     channels = [],
     interests = [],
     reminders = [],
+    pictureScenes = DEFAULT_SETTINGS.pictureScenes,
   } = readRecord(value, "the settings");
   if (!PROVIDERS.has(provider)) throw new InvalidInput('Set provider to "claude" or "qwen"');
   if (!Array.isArray(scenes) || scenes.length === 0 || scenes.length > MAX_SCENES) {
@@ -132,6 +154,7 @@ export function parseSettings(value: unknown): Settings {
     terms: readTerms(terms),
     channels: readLines(channels, "channels", MAX_CHANNELS, MAX_CHANNEL),
     interests: readLines(interests, "interests", MAX_INTERESTS, MAX_INTEREST),
+    pictureScenes: readPictureScenes(pictureScenes),
     reminders: parseReminderTimes(reminders, "reminders"),
   };
 }
@@ -161,10 +184,23 @@ function readTerms(value: unknown): string[] {
 }
 
 function readTopic(value: unknown, path: string): Topic {
-  const { id, title, measured } = readRecord(value, path);
-  return {
+  const { id, title, measured, picture = false } = readRecord(value, path);
+  const topic = {
     id: readMatching(id, `${path}.id`, ITEM_ID, "lower-case letters, digits and -"),
     title: readText(title, `${path}.title`, MAX_TOPIC),
     measured: readBoolean(measured, `${path}.measured`),
+    picture: readBoolean(picture, `${path}.picture`),
   };
+  if (topic.measured && topic.picture) throw new InvalidInput(`Make ${path} a measured topic or a picture topic, not both`);
+  return topic;
+}
+
+/** 絵の場面。1 つ以上で、絵を描かせる文に入れるので英語だけにする。 */
+function readPictureScenes(value: unknown): string[] {
+  const scenes = readLines(value, "pictureScenes", MAX_PICTURE_SCENES, MAX_PICTURE_SCENE);
+  if (scenes.length === 0) throw new InvalidInput("Write at least one picture scene");
+  scenes.forEach((scene, i) => {
+    if (JAPANESE.test(scene)) throw new InvalidInput(`Write pictureScenes[${i}] in English`);
+  });
+  return scenes;
 }

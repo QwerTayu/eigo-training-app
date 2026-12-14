@@ -128,8 +128,8 @@ describe("メニュー", () => {
 describe("お題と場面", () => {
   test("名前のないお題に一言を付ける", () => {
     const problems = topicProblems([
-      { id: "a", title: "町を紹介する", measured: true },
-      { id: "b", title: " ", measured: false },
+      { id: "a", title: "町を紹介する", measured: true, picture: false },
+      { id: "b", title: " ", measured: false, picture: false },
     ]);
     expect(Object.fromEntries(problems)).toEqual({ b: { title: "名前を書く" } });
   });

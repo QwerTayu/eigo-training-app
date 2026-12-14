@@ -225,7 +225,7 @@ function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
 
   const add = () => {
     if (full) return;
-    const topic: Topic = { id: newId("topic"), title: "", measured: true };
+    const topic: Topic = { id: newId("topic"), title: "", measured: true, picture: false };
     form.setDraft([...topics, topic]);
     focusSoon(`topic-${topic.id}-title`);
   };

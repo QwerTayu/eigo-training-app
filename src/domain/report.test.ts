@@ -31,6 +31,7 @@ function measured(id: number, speech: SpeechNumbers | null, mistakes: number | n
     mode: "measured",
     durationMs: 60_000,
     sourceUrl: null,
+    pictureId: null,
     speech: speech && { transcript: "SECRET transcript", numbers: speech },
     feedback:
       mistakes === null
