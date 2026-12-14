@@ -49,14 +49,14 @@ export function nextScene(scenes: readonly string[], drawn: ReadonlyMap<string, 
 
 /**
  * 絵を描かせる文。クレヨンで描いた可愛いイラストにし、1 分で説明しきれる量に絞る。
- * 人か動物は 2 つまでで、それぞれの動きは 1 つ、物は 3〜5 個まで。背景は無地か、ごく簡単なもの。文字は入れさせない。
+ * 人か動物は 3 つまでで、それぞれの動きは 1 つ、物は 5〜7 個まで。背景は、場所が分かる簡単なもの（窓・木・棚など 1〜2 つ）。文字は入れさせない。
  */
 export function picturePrompt(scene: string): string {
   return [
     `A cute hand-drawn crayon illustration of ${scene}.`,
     "Thick, rough crayon lines and uneven coloring in three or four soft colors, simple and rounded shapes, not realistic.",
-    "Show at most two people or animals, each doing one clearly visible action, and only three to five everyday objects.",
-    "A plain or very simple light background, lots of empty space, no crowd and no small details.",
+    "Show at most three people or animals, each doing one clearly visible action, and five to seven everyday objects.",
+    "A simple light background with one or two things that show where it is, such as a window, a tree or a shelf, and no crowd and no small details.",
     "No text, letters, signs with writing, logos or watermarks anywhere in the image.",
   ].join(" ");
 }
