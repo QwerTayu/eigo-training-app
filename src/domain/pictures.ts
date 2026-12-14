@@ -47,12 +47,16 @@ export function nextScene(scenes: readonly string[], drawn: ReadonlyMap<string, 
   return scenes.reduce((best, scene) => ((drawn.get(scene) ?? -1) < (drawn.get(best) ?? -1) ? scene : best), first);
 }
 
-/** 絵を描かせる文。英語で、人と物が多く、説明しがいのある場面にする。文字は入れさせない。 */
+/**
+ * 絵を描かせる文。クレヨンで描いた可愛いイラストにし、1 分で説明しきれる量に絞る。
+ * 人か動物は 2 つまでで、それぞれの動きは 1 つ、物は 3〜5 個まで。背景は無地か、ごく簡単なもの。文字は入れさせない。
+ */
 export function picturePrompt(scene: string): string {
   return [
-    `A realistic, detailed photo of ${scene}.`,
-    "Several people are doing different, clearly visible things, and there are many everyday objects in the foreground and the background.",
-    "Natural light, eye-level view, wide shot.",
+    `A cute hand-drawn crayon illustration of ${scene}.`,
+    "Thick, rough crayon lines and uneven coloring in three or four soft colors, simple and rounded shapes, not realistic.",
+    "Show at most two people or animals, each doing one clearly visible action, and only three to five everyday objects.",
+    "A plain or very simple light background, lots of empty space, no crowd and no small details.",
     "No text, letters, signs with writing, logos or watermarks anywhere in the image.",
   ].join(" ");
 }

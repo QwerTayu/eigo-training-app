@@ -3,7 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import type { TestHarness } from "wrangler";
 import type { PictureView } from "../domain/pictures.ts";
 import type { RecordingView } from "../domain/recordings.ts";
-import { DEFAULT_SETTINGS } from "../domain/settings.ts";
+import { DEFAULT_SETTINGS, OLD_PICTURE_SCENES } from "../domain/settings.ts";
 import { recordingOf } from "./testing/audio.ts";
 import { FAKE_MISSED, FAKE_PICTURE, type FakeLlm, startFakeLlm } from "./testing/fake-llm.ts";
 import { startApp } from "./testing/local.ts";
@@ -102,6 +102,20 @@ describe("/api/pictures", () => {
     expect(view.picture?.status).toBe("failed");
     expect(view.job).toMatchObject({ status: "failed", error: { reason: "providerError" } });
     expect((await send(`/api/pictures/${view.picture?.id}/image`)).status).toBe(404);
+  });
+});
+
+describe("絵の場面の見本", () => {
+  test("前の見本のままの場面は、帳面が起きたときに今の見本に替え、書き換えた場面はそのまま", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    const put = async (pictureScenes: readonly string[]) => {
+      await storage.exec("INSERT OR REPLACE INTO settings (id, value) VALUES (1, ?)", JSON.stringify({ ...DEFAULT_SETTINGS, pictureScenes }));
+      await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+      return (await json<{ pictureScenes: string[] }>(await send("/api/settings"))).pictureScenes;
+    };
+    expect(await put(OLD_PICTURE_SCENES)).toEqual(DEFAULT_SETTINGS.pictureScenes);
+    expect(await put(["a quiet library"])).toEqual(["a quiet library"]);
+    expect(await put(OLD_PICTURE_SCENES.slice(1))).toEqual(OLD_PICTURE_SCENES.slice(1));
   });
 });
 

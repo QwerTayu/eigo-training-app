@@ -63,7 +63,7 @@ describe("絵を説明する録音の添削", () => {
   test("絵を付けて頼むと、絵を見せ、言わなかったものも答えるよう頼む。絵がなければ頼まない", () => {
     const request = correctionRequest("a small cafe", "There is two people", [], image);
     expect(request.image).toEqual(image);
-    expect(request.system).toContain("missed");
+    expect(request.system).toContain("missed: one to three");
     expect(request.schema).toMatchObject({ required: ["rewrite", "mistakes", "phrases", "missed"] });
     const plain = correctionRequest("週末の話", "I go to the park", []);
     expect(plain.image).toBeUndefined();
@@ -75,6 +75,8 @@ describe("絵を説明する録音の添削", () => {
     const missed = [{ en: "a man walking a dog", ja: "犬の散歩をしている男の人" }, { en: "", ja: "空" }, { en: "奥に", ja: "in the back" }];
     expect(parseFeedback(JSON.stringify({ ...answer, missed })).missed).toEqual([{ en: "a man walking a dog", ja: "犬の散歩をしている男の人" }]);
     expect(parseFeedback(JSON.stringify(answer))).not.toHaveProperty("missed");
+    const many = Array.from({ length: 5 }, (_, i) => ({ en: `thing ${i}`, ja: `もの ${i}` }));
+    expect(parseFeedback(JSON.stringify({ ...answer, missed: many })).missed).toHaveLength(3);
   });
 });
 

@@ -49,6 +49,37 @@ export interface Settings {
   readonly reminders: readonly ClockTime[];
 }
 
+/** 絵の場面の見本。1 分で説明できるよう、1 つの出来事にする。 */
+const PICTURE_SCENES = [
+  "a boy feeding a cat in a kitchen",
+  "a woman reading a book on a park bench",
+  "a girl watering flowers in a small garden",
+  "a man waiting for a bus in the rain",
+  "two friends sharing a pizza at a table",
+  "a dog playing with a ball on the beach",
+  "a woman cooking soup in a pot",
+  "a boy riding a bicycle down a street",
+  "a man fixing a chair with a hammer",
+  "a girl packing a suitcase on her bed",
+];
+
+/**
+ * 前の見本の絵の場面（v0.18.0）。物の多い場所ばかりで、説明しきれなかった。
+ * 帳面の場面がこれと同じなら、書き換えていないとみて、今の見本に替える。
+ */
+export const OLD_PICTURE_SCENES = [
+  "a busy train station platform",
+  "a family kitchen in the morning",
+  "a city park on a sunny weekend",
+  "a small cafe",
+  "a supermarket checkout",
+  "an office meeting room",
+  "a beach in summer",
+  "a street market",
+  "a school classroom",
+  "a camping site by a lake",
+];
+
 /** 誰のものでもない見本。自分の場面とお題は `PUT /api/settings` で入れる。 */
 export const DEFAULT_SETTINGS: Settings = {
   provider: "claude",
@@ -73,18 +104,7 @@ export const DEFAULT_SETTINGS: Settings = {
   terms: [],
   channels: [],
   interests: [],
-  pictureScenes: [
-    "a busy train station platform",
-    "a family kitchen in the morning",
-    "a city park on a sunny weekend",
-    "a small cafe",
-    "a supermarket checkout",
-    "an office meeting room",
-    "a beach in summer",
-    "a street market",
-    "a school classroom",
-    "a camping site by a lake",
-  ],
+  pictureScenes: PICTURE_SCENES,
   reminders: [],
 };
 

@@ -77,7 +77,7 @@ import { type Report, reportOf } from "../domain/report.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { KEEP_PICTURES, nextScene, type Picture, type PictureId, type PictureView, picturePrompt } from "../domain/pictures.ts";
 import { type ClockTime, dueReminder, type ReminderMessage, reminderOf, testReminderOf } from "../domain/reminders.ts";
-import { DEFAULT_SETTINGS, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
+import { DEFAULT_SETTINGS, OLD_PICTURE_SCENES, type ProviderName, parseSettings, type Settings } from "../domain/settings.ts";
 import { DIFFICULTIES, type Difficulty, type ItemSourcesView, type SourceLog, type SourceUrl, type SourcesView } from "../domain/sources.ts";
 import { mostCommonMistake, type NextSignals } from "../domain/suggest.ts";
 import { type LogEntry, type TodayView, todayView } from "../domain/today.ts";
@@ -404,6 +404,12 @@ export class Notebook extends DurableObject<Env> {
     this.#sql.exec(
       "UPDATE settings SET value = json_set(value, '$.topics', json(?)) WHERE id = 1 AND json_type(value, '$.topics') IS NULL",
       JSON.stringify(DEFAULT_SETTINGS.topics),
+    );
+    // 絵の場面の見本は、物の少ない 1 つの出来事に替えた。前の見本のまま書き換えていない設定は、今の見本にする。
+    this.#sql.exec(
+      "UPDATE settings SET value = json_set(value, '$.pictureScenes', json(?)) WHERE id = 1 AND json_extract(value, '$.pictureScenes') = json(?)",
+      JSON.stringify(DEFAULT_SETTINGS.pictureScenes),
+      JSON.stringify(OLD_PICTURE_SCENES),
     );
     // 難しさの感想の「難しい」と「遅すぎ」は、あとから足した。前の形の、教材の候補を探す仕事の感想の数には 0 を入れる。
     this.#sql.exec(

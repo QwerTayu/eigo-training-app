@@ -17,10 +17,14 @@ describe("nextScene", () => {
 });
 
 describe("picturePrompt", () => {
-  test("場面を入れ、文字を描かせない", () => {
-    const prompt = picturePrompt("a small cafe");
-    expect(prompt).toContain("a small cafe");
+  test("場面を入れ、クレヨンのイラストで、人か動物は 2 つまで、物は 3〜5 個まで、文字は描かせない", () => {
+    const prompt = picturePrompt("a boy feeding a cat in a kitchen");
+    expect(prompt).toContain("a boy feeding a cat in a kitchen");
+    expect(prompt).toMatch(/crayon illustration/);
+    expect(prompt).toMatch(/at most two people or animals/);
+    expect(prompt).toMatch(/three to five everyday objects/);
     expect(prompt).toMatch(/No text/);
+    expect(prompt).not.toMatch(/photo|realistic, detailed/);
   });
 });
 

@@ -35,10 +35,10 @@ ${GRAMMAR.map(({ id, prompt }) => `- ${id}: ${prompt}`).join("\n")}`;
 const PICTURE_SYSTEM = `
 
 This talk describes the attached picture. The topic is the scene of the picture. Judge the English the same way as above, and also return:
-- missed: three to five things that are clearly visible in the picture and worth describing, but that the learner did not mention. People's actions, objects and where things are count. "en" is a short English expression for it as a fluent speaker would say it when describing the picture, such as "a man walking a dog" or "in the background". "ja" is what it is in Japanese. If the learner mentioned almost everything, return fewer.`;
+- missed: one to three of the most noticeable things in the picture that the learner did not mention: a person's or an animal's action, a main object, or where something is. Leave out small details. "en" is a short English expression for it as a fluent speaker would say it when describing the picture, such as "a man walking a dog" or "next to the window". "ja" is what it is in Japanese. If the learner mentioned all the main things, return an empty list.`;
 
 const MAX_REWRITE = 4000;
-const MAX_MISSED = 5;
+const MAX_MISSED = 3;
 const MAX_ENGLISH = 300;
 const MAX_JAPANESE = 200;
 const MAX_MISTAKES = 30;
