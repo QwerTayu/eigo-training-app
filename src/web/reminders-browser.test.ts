@@ -188,6 +188,33 @@ describe.skipIf(!existsSync(CHROME))("通知の欄", () => {
     await page.browserContext().close();
   });
 
+  test("お題の録り方は測る・練習・絵の 3 つで、絵のお題の行は絵が選ばれ、折り返さず、行からはみ出さない", { timeout: 60_000 }, async () => {
+    const page = await openSettings("off");
+    const row = "#topic-picture-title";
+    await page.waitForSelector(row);
+    const layout = JSON.parse(
+      String(
+        await page.evaluate(`JSON.stringify((() => {
+          const line = document.querySelector("${row}").closest(".row").querySelector(".row-line");
+          const labels = [...line.querySelectorAll("label, button")].map((element) => element.textContent.trim()).filter(Boolean);
+          const checked = line.querySelector("input:checked")?.closest("label")?.textContent.trim() ?? null;
+          const box = line.getBoundingClientRect();
+          const inside = [...line.children].every((child) => child.getBoundingClientRect().right <= box.right + 10.5);
+          const seg = line.querySelector(".segments").getBoundingClientRect();
+          const contained = [...line.querySelectorAll(".segments label")].every((label) => label.scrollWidth <= label.clientWidth && label.getBoundingClientRect().right <= seg.right + 0.5);
+          const wrapped = [...line.querySelectorAll(".segments label")].some((label) => label.getBoundingClientRect().height > 50);
+          return { labels: labels.slice(0, 3), checked, inside: inside && contained, wrapped, fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
+        })())`),
+      ),
+    );
+    if (SHOTS !== undefined) {
+      await page.$eval(row, (element) => (element as unknown as { scrollIntoView(options: unknown): void }).scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: join(SHOTS, "topics-picture.png") });
+    }
+    expect(layout).toEqual({ labels: ["測る", "練習", "絵"], checked: "絵", inside: true, wrapped: false, fits: true });
+    await page.browserContext().close();
+  });
+
   test("iPhone の Safari で開いたときは、ホーム画面から開くよう書く", { timeout: 60_000 }, async () => {
     const page = await openSettings("notInstalled");
     await page.waitForFunction(`[...document.querySelectorAll("section[aria-labelledby='reminders-title'] .hint")].some((p) => p.textContent.includes("ホーム画面に追加"))`);

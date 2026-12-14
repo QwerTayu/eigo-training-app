@@ -8,12 +8,15 @@ import {
   MAX_CHANNELS,
   MAX_INTEREST,
   MAX_INTERESTS,
+  MAX_PICTURE_SCENE,
+  MAX_PICTURE_SCENES,
   MAX_SCENE,
   MAX_SCENES,
   MAX_TERMS,
   MAX_TERMS_LENGTH,
   MAX_TOPIC,
   MAX_TOPICS,
+  JAPANESE,
   parseSettings,
   type Settings,
   type Topic,
@@ -98,6 +101,7 @@ export function SettingsScreen() {
         {load.kind === "ready" && (
           <>
             <TopicsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
+            <PictureScenesSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <TermsSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
             <MenuSection menu={load.menu} onSaved={onMenu} notify={setNotice} />
             <RemindersSection settings={load.settings} onSaved={onSettings} notify={setNotice} />
@@ -190,7 +194,7 @@ async function saveSlices(part: Partial<Settings>, onSaved: (settings: Settings)
 }
 
 /** 設定のうち 1 つの欄を送る。 */
-async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider" | "reminders">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
+async function saveSlice<K extends "topics" | "terms" | "scenes" | "provider" | "reminders" | "pictureScenes">(key: K, value: Settings[K], onSaved: (settings: Settings) => void) {
   return (await saveSlices({ [key]: value }, onSaved))[key];
 }
 
@@ -234,7 +238,7 @@ function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
     <section class="settings-group" aria-labelledby="topics-title">
       <h2 id="topics-title">録音のお題</h2>
       <p class="hint">
-        測る録音のお題は、毎回同じ条件で録り、記録の画面で回ごとに比べる。名前を変えても同じお題のまま前の録音と比べるので、別のお題にするときは、消して足す。
+        測る録音のお題は、毎回同じ条件で録り、記録の画面で回ごとに比べる。絵のお題は、録るたびに別の絵を見せ、見えるものを説明する。名前を変えても同じお題のまま前の録音と比べるので、別のお題にするときは、消して足す。
       </p>
       <ol class="rows">
         {topics.map((topic, i) => (
@@ -252,12 +256,14 @@ function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
             <Segments
               name={`topic-${topic.id}-measured`}
               label="録り方"
-              value={topic.measured ? "measured" : "practice"}
+              value={topic.picture ? "picture" : topic.measured ? "measured" : "practice"}
+              // 3 つを 375px の幅の 1 行に収めるため、測る録音は「測る」と書く。
               options={[
-                ["measured", "測る録音"],
+                ["measured", "測る"],
                 ["practice", "練習"],
+                ["picture", "絵"],
               ]}
-              onChange={(mode) => set(i, { ...topic, measured: mode === "measured" })}
+              onChange={(mode) => set(i, { ...topic, measured: mode === "measured", picture: mode === "picture" })}
             />
             <RowTools
               id={`topic-${topic.id}`}
@@ -279,6 +285,39 @@ function TopicsSection({ settings, onSaved, notify }: SettingsProps) {
         {full ? `お題は ${MAX_TOPICS} まで` : "お題を足す"}
       </button>
       <SaveBar form={form} onSave={() => form.save(firstProblem("topic", problems), () => saveSlice("topics", topics, onSaved), "お題")} />
+    </section>
+  );
+}
+
+/** 絵のお題で描かせる場面。英語で 1 行に 1 つ書く。 */
+function PictureScenesSection({ settings, onSaved, notify }: SettingsProps) {
+  const form = useForm("pictureScenes", settings.pictureScenes.join("\n"), notify);
+  const scenes = linesOf(form.draft);
+  const problem =
+    scenes.length === 0
+      ? "場面を 1 つ以上書く"
+      : scenes.some((scene) => JAPANESE.test(scene))
+        ? "かなと漢字を使わず、英語で書く"
+        : linesProblem(scenes, MAX_PICTURE_SCENES, MAX_PICTURE_SCENE);
+  const persist = async () => (await saveSlice("pictureScenes", scenes, onSaved)).join("\n");
+  return (
+    <section class="settings-group" aria-labelledby="picture-scenes-title">
+      <h2 id="picture-scenes-title">絵の場面</h2>
+      <p class="hint">絵のお題で描かせる場面を、英語で 1 行に 1 つ書く。いちばん長く描いていない場面から順に描く。</p>
+      <TextField
+        id="picture-scenes-text"
+        label="場面（1 行に 1 つ、英語で）"
+        value={form.draft}
+        multiline
+        rows={6}
+        verbatim
+        problem={form.checked ? problem : undefined}
+        onInput={form.setDraft}
+      />
+      <p class="hint">
+        {scenes.length} / {MAX_PICTURE_SCENES} 行。例: a busy train station platform
+      </p>
+      <SaveBar form={form} onSave={() => form.save(problem === undefined ? null : "picture-scenes-text", persist, "絵の場面")} />
     </section>
   );
 }
