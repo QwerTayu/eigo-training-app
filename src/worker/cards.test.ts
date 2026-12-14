@@ -273,8 +273,12 @@ describe("まだ出していないカードを捨てて作り直す", () => {
     await answer(said.id, "said");
     await answer(again.id, "again");
 
+    // 捨てたあと、作り直す前の帳面を見るため、作り直しの LLM の答えを止めておく。止めないと、見る前に作り終えることがあった。
+    let release = () => {};
+    fake.queue({ kind: "hold", until: new Promise<void>((resolve) => (release = resolve)) });
     const job = await enqueue({ replaceUnseen: true });
     expect(await session()).toMatchObject({ cardCount: 2, unseen: 0, queue: [{ id: again.id }] });
+    release();
     expect((await finished(job.id)).status).toBe("done");
     const after = await session();
     expect(after).toMatchObject({ cardCount: 12, unseen: 10 });
