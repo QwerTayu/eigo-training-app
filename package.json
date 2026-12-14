@@ -16,7 +16,8 @@
     "test": "vitest run",
     "check": "npm run typecheck && npm run test && npm run build",
     "icons": "node tools/icons/main.ts",
-    "screenshot": "node tools/screenshot.ts"
+    "screenshot": "node tools/screenshot.ts",
+    "vapid-keys": "node tools/vapid-keys.ts"
   },
   "dependencies": {
     "jose": "6.2.19",

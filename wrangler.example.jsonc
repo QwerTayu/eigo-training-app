@@ -40,8 +40,15 @@
     // Qwen を動かす Ollama。Cloudflare Mesh の IPv4 で書く（Mesh は名前ではなく IP で届ける）。
     // 例の値のままで設定を qwen にすると、文を作る仕事は 500 の misconfigured で断られる。
     "QWEN_URL": "http://192.0.2.1:11434",
-    "QWEN_MODEL": "qwen3:8b"
+    "QWEN_MODEL": "qwen3:8b",
+    // 今日の目標に届いていない日の通知（Web Push）の、送り主の公開鍵と連絡先。書かなければ、通知は使わない。
+    // 鍵は npm run vapid-keys で作る。公開鍵をここに書き、秘密鍵は secret の VAPID_PRIVATE_KEY に入れる。
+    // 連絡先は、push サービスが困ったときに連絡する先。https:// の URL か mailto:。
+    // "VAPID_PUBLIC_KEY": "<87 文字の base64url>",
+    // "VAPID_SUBJECT": "https://eigo.example.com"
   },
+  // 通知の時刻を見るために、5 分ごとに Worker を起こす。通知を使わなければ、起きても何もしない。
+  "triggers": { "crons": ["*/5 * * * *"] },
   // ANTHROPIC_API_KEY は wrangler secret put で入れる。ここには名前だけを書く。
   "secrets": { "required": ["ANTHROPIC_API_KEY"] },
   // Qwen に届く道。Cloudflare Mesh の網に、Worker から HTTP で入る。手元では動かない（npm run dev は --local で外す）。
