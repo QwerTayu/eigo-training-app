@@ -6,6 +6,15 @@ A personal PWA for English speaking practice. You open it from the iPhone home s
 
 The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.md](DESIGN.md).
 
+## What v1 does
+
+- **Today**: the daily and weekly practice menu, today's minutes and the streak, and the suggested next practice with its reason. Logging from the practice sheet, a stopwatch, the material's URL and how hard it felt, past materials and material candidates.
+- **Cards**: spaced-repetition cards where you read Japanese and say it in English. Reasons for missing a card, recorded session checks, and cards made from recording mistakes.
+- **Recording and correction**: measured, practice and picture-description recordings. Transcription, words per minute and silences, and a correction with a rewrite. Workers AI draws the pictures, and a picture comes back after two weeks so you can compare.
+- **History**: measured recordings over time, mistakes by kind, phrases you missed, daily minutes and attached materials.
+- **Notifications**: at the times you set, a notification when today's goal is not met.
+- **Settings**: topics, picture scenes, proper nouns, the menu, notifications, material preferences, cards, the LLM, and deleting records.
+
 ## Requirements
 
 - A Cloudflare account with a domain in it. The Worker runs on a custom domain under a zone you have on Cloudflare. It uses Workers, a Durable Object with SQLite storage, Workers AI, and Cloudflare Access.

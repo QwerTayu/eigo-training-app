@@ -1,6 +1,6 @@
 {
   "name": "eigo-training-app",
-  "version": "0.0.0",
+  "version": "1.0.0",
   "private": true,
   "description": "英語を話す練習の、今日のメニューと記録を持つ PWA",
   "license": "Apache-2.0",
