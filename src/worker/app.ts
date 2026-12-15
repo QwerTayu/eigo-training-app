@@ -1,4 +1,5 @@
 import { parseCardReply } from "../domain/again-reasons.ts";
+import { parsePartLog } from "../domain/book.ts";
 import { type CardCheckId, MAX_CHECK_MS, parseAttempts } from "../domain/card-checks.ts";
 import type { CardId } from "../domain/cards.ts";
 import { type Day, dayAt, parseDay } from "../domain/day.ts";
@@ -51,6 +52,8 @@ const STATUS = {
   badRequest: 400,
   /** メニューにない練習。 */
   unknownItem: 400,
+  /** その練習の区切りにない区切り。 */
+  unknownPart: 400,
   /** 設定にない録音のお題。 */
   unknownTopic: 400,
   /** 絵のお題なのに、見せられる絵がまだない。 */
@@ -105,10 +108,10 @@ const ROUTES: readonly Route[] = [
   route("/api/today", { GET: async ({ notebook, today }) => Response.json(await notebook.today(today)) }),
   route("/api/log", {
     POST: async ({ request, notebook, today }) => {
-      const { itemId, amount, source, difficulty } = readRecord(await readBody(request), "the body");
+      const { itemId, amount, source, difficulty, part } = readRecord(await readBody(request), "the body");
       const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
       const minutes = readInteger(amount, "amount", 1, MAX_AMOUNT);
-      return answer(await notebook.log(today, id, minutes, Date.now(), parseSourceLog(source, difficulty)));
+      return answer(await notebook.log(today, id, minutes, Date.now(), parseSourceLog(source, difficulty), parsePartLog(part)));
     },
   }),
   route("/api/log/undo", {

@@ -355,6 +355,72 @@ describe("教材", () => {
   });
 });
 
+describe("区切り", () => {
+  const book = {
+    id: "book",
+    label: "文法の本",
+    cadence: "daily",
+    target: { kind: "minutes", min: 20 },
+    parts: [
+      { id: "p1", name: "品詞 (1)", questions: 10 },
+      { id: "p2", name: "品詞 (2)", questions: 10, grammar: "comparison" },
+    ],
+  };
+  const log = (part: unknown) => send("/api/log", { method: "POST", body: { itemId: "book", amount: 20, part } });
+  const partsInLogs = async () =>
+    (await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" })).exec(
+      "SELECT part_id, part_score, part_questions FROM logs ORDER BY id",
+    );
+
+  beforeEach(async () => {
+    expect((await send("/api/menu", { method: "PUT", body: [book] })).status).toBe(200);
+  });
+
+  test("区切りと点数を記録に付けると、問題の数も残し、今日の画面が次の区切りをすすめる", async () => {
+    expect((await view(await send("/api/today"))).daily[0]?.part).toMatchObject({ kind: "firstLap", part: { id: "p1" }, done: 0 });
+    const after = await view(await log({ partId: "p1", score: 7 }));
+    expect(after.daily[0]?.part).toMatchObject({ kind: "firstLap", part: { id: "p2" }, done: 1, total: 2 });
+    await view(await log({ partId: "p2" }));
+    expect(await partsInLogs()).toEqual([
+      { part_id: "p1", part_score: 7, part_questions: 10 },
+      { part_id: "p2", part_score: null, part_questions: 10 },
+    ]);
+  });
+
+  test("取り消すと、区切りと点数も消え、その区切りに戻る", async () => {
+    await view(await log({ partId: "p1", score: 7 }));
+    const { daily } = await view(await log({ partId: "p2", score: 9 }));
+    const entryId = daily[0]?.lastEntry?.id ?? expect.unreachable();
+    const undone = await view(await send("/api/log/undo", { method: "POST", body: { entryId } }));
+    expect(undone.daily[0]?.part).toMatchObject({ kind: "firstLap", part: { id: "p2" } });
+    expect(await partsInLogs()).toEqual([{ part_id: "p1", part_score: 7, part_questions: 10 }]);
+  });
+
+  test("その練習にない区切りは 400 の unknownPart、問題の数を超える点数と形の違う区切りは 400 で断り、記録しない", async () => {
+    const unknown = await log({ partId: "p9", score: 3 });
+    expect([unknown.status, await unknown.json()]).toEqual([400, { reason: "unknownPart" }]);
+    for (const part of [{ partId: "p1", score: 11 }, { partId: "p1", score: -1 }, { partId: "P1" }, "p1"]) {
+      const response = await log(part);
+      expect([response.status, await response.json()]).toMatchObject([400, { reason: "badRequest" }]);
+    }
+    expect(await partsInLogs()).toEqual([]);
+  });
+
+  test("区切りの列を足す前の帳面も、前の記録のまま読め、区切りを付けて記録できる", async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    for (const column of ["part_questions", "part_score", "part_id"]) await storage.exec(`ALTER TABLE logs DROP COLUMN ${column}`);
+    await storage.exec("INSERT INTO logs (day, item_id, unit, amount, created_at) VALUES (?, 'book', 'minutes', 10, 0)", today());
+    await app.getWorker().evictDurableObject("NOTEBOOK", { name: "me" });
+
+    expect((await view(await send("/api/today"))).minutes).toBe(10);
+    await view(await log({ partId: "p1", score: 10 }));
+    expect(await partsInLogs()).toEqual([
+      { part_id: null, part_score: null, part_questions: null },
+      { part_id: "p1", part_score: 10, part_questions: 10 },
+    ]);
+  });
+});
+
 describe("/api/materials", () => {
   test("Claude の鍵がなければ、探す仕事を並べずに 500 の misconfigured で断る", async () => {
     const response = await send("/api/materials/shadowing/find", { method: "POST", body: { asked: true } });
@@ -374,7 +440,7 @@ describe("/api/menu", () => {
     await send("/api/log", { method: "POST", body: { itemId: "shadowing", amount: 10 } });
     const put = await send("/api/menu", { method: "PUT", body: menu });
     expect(put.status).toBe(200);
-    expect(await (await send("/api/menu")).json()).toEqual(menu.map((item) => ({ ...item, optional: false, steps: [], takesSource: false })));
+    expect(await (await send("/api/menu")).json()).toEqual(menu.map((item) => ({ ...item, optional: false, steps: [], takesSource: false, parts: [] })));
 
     const after = await view(await send("/api/today"));
     expect(after).toMatchObject({ goal: 15, minutes: 10, streak: 1 });

@@ -373,6 +373,25 @@ describe("答えに合わせた難しさと文法", () => {
     await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, unit: "passive" } }));
     expect((await enqueue()).input).toMatchObject({ grammar: ["passive"] });
   });
+
+  test("単元を決めていなければ、文法を結んだ区切りを終えてから 3 日は、その文法で作る。単元を決めていれば単元が先", async () => {
+    const first = await generated();
+    for (const card of first.queue) await answer(card.id, "said");
+    const book = {
+      id: "book",
+      label: "文法の本",
+      cadence: "daily",
+      target: { kind: "minutes", min: 20 },
+      parts: [{ id: "p1", name: "関係詞", questions: 10, grammar: "relative" }],
+    };
+    await json(await send("/api/menu", { method: "PUT", body: [book] }));
+    await json(await send("/api/log", { method: "POST", body: { itemId: "book", amount: 20, part: { partId: "p1", score: 6 } } }));
+    const fromBook = await enqueue();
+    expect(fromBook.input).toMatchObject({ grammar: ["relative"], fromMistakes: false });
+    await finished(fromBook.id);
+    await json(await send("/api/settings", { method: "PUT", body: { ...DEFAULT_SETTINGS, unit: "passive" } }));
+    expect((await enqueue()).input).toMatchObject({ grammar: ["passive"] });
+  });
 });
 
 describe("カードに答える", () => {

@@ -29,8 +29,9 @@ import {
   review,
   todayQueue,
 } from "../domain/cards.ts";
+import { checkPartLog, type PartLog, type PartResult, recentGrammar } from "../domain/book.ts";
 import { addDays, type Day, weekStart } from "../domain/day.ts";
-import { chooseGrammar, type GrammarAnswer, isGrammarId } from "../domain/grammar.ts";
+import { chooseGrammar, type GrammarAnswer, type GrammarId, isGrammarId } from "../domain/grammar.ts";
 import {
   advance,
   isKind,
@@ -105,7 +106,7 @@ import { connectTranscriber, type Transcriber } from "./transcriber.ts";
 import { type PushResult, type PushSubscription, sendPush } from "./web-push.ts";
 
 /** 記録を変えたときの答え。断ったときは、わけだけを返す。 */
-export type Outcome = { readonly view: TodayView } | { readonly refused: "unknownItem" | "notUndoable" };
+export type Outcome = { readonly view: TodayView } | { readonly refused: "unknownItem" | "unknownPart" | "badRequest" | "notUndoable" };
 
 /** 文を作る仕事を頼んだときの答え。LLM の設定が足りなければ、並べずに断る。 */
 export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigured"; readonly problem: string };
@@ -231,6 +232,11 @@ const CARD_EXTRA_COLUMNS = {
  * 教材を付けない記録、感想を押さなかった記録、足す前の記録では NULL。
  */
 const LOG_SOURCE_COLUMNS = ["source_url", "source_memo", "difficulty"] as const;
+/**
+ * 記録に付けた区切りと、終わりのテストの正解の数と、記録したときの問題の数。あとから足した列なので、前からある帳面にも足す。
+ * 区切りを付けない記録と足す前の記録では NULL。点数を入れなかった記録では、part_score だけが NULL。
+ */
+const LOG_PART_COLUMNS = { part_id: "TEXT", part_score: "INTEGER", part_questions: "INTEGER" } as const;
 /** 記録の画面に並べる、教材を付けた記録の数。 */
 const RECENT_SOURCES = 100;
 
@@ -292,6 +298,9 @@ export class Notebook extends DurableObject<Env> {
     const logColumns = new Set(this.#sql.exec<{ name: string }>("PRAGMA table_info(logs)").toArray().map(({ name }) => name));
     for (const column of LOG_SOURCE_COLUMNS) {
       if (!logColumns.has(column)) this.#sql.exec(`ALTER TABLE logs ADD COLUMN ${column} TEXT`);
+    }
+    for (const [column, type] of Object.entries(LOG_PART_COLUMNS)) {
+      if (!logColumns.has(column)) this.#sql.exec(`ALTER TABLE logs ADD COLUMN ${column} ${type}`);
     }
     this.#sql.exec("CREATE INDEX IF NOT EXISTS logs_by_source ON logs (source_url) WHERE source_url IS NOT NULL");
     this.#sql.exec("INSERT OR IGNORE INTO menu (id, items) VALUES (1, ?)", JSON.stringify(parseMenu(sample)));
@@ -442,7 +451,22 @@ export class Notebook extends DurableObject<Env> {
         .toArray()
         .map(({ day }) => day as Day),
     );
-    return todayView({ menu: this.menu(), today, entries, practiced, signals: this.#nextSignals(today) });
+    return todayView({ menu: this.menu(), today, entries, practiced, signals: this.#nextSignals(today), partResults: this.#partResults(today) });
+  }
+
+  /** 練習ごとの、今日までの区切りの記録。古い順。 */
+  #partResults(through: Day): Record<string, PartResult[]> {
+    const rows = this.#sql
+      .exec<{ day: string; item_id: string; part_id: string; part_score: number | null; part_questions: number }>(
+        "SELECT day, item_id, part_id, part_score, part_questions FROM logs WHERE part_id IS NOT NULL AND day <= ? ORDER BY id",
+        through,
+      )
+      .toArray();
+    const results: Record<string, PartResult[]> = {};
+    for (const { day, item_id, part_id, part_score, part_questions } of rows) {
+      (results[item_id] ??= []).push({ day: day as Day, partId: part_id, score: part_score, questions: part_questions });
+    }
+    return results;
   }
 
   /** 下のボタンですすめる練習を決めるのに、今日までの帳面から読むもの。 */
@@ -471,12 +495,19 @@ export class Notebook extends DurableObject<Env> {
     };
   }
 
-  /** 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。教材と感想は、どの練習の記録にも付けられる。 */
-  log(today: Day, itemId: string, amount: number, now: number, attached: SourceLog | null = null): Outcome {
+  /**
+   * 記録を 1 件足す。数え方は、今のメニューにあるその練習のもの。教材と感想は、どの練習の記録にも付けられる。
+   * 区切りは、その練習の今の区切りのどれかで、点数は区切りの問題の数まで。問題の数も一緒に書く。
+   */
+  log(today: Day, itemId: string, amount: number, now: number, attached: SourceLog | null = null, partLog: PartLog | null = null): Outcome {
     const item = this.menu().find(({ id }) => id === itemId);
     if (!item) return { refused: "unknownItem" };
+    const part = partLog === null ? null : checkPartLog(item.parts, partLog);
+    if (part === "unknownPart") return { refused: "unknownPart" };
+    if (part === "tooHigh") return { refused: "badRequest" };
     this.#sql.exec(
-      "INSERT INTO logs (day, item_id, unit, amount, created_at, source_url, source_memo, difficulty) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      `INSERT INTO logs (day, item_id, unit, amount, created_at, source_url, source_memo, difficulty, part_id, part_score, part_questions)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       today,
       itemId,
       item.target.kind,
@@ -485,6 +516,9 @@ export class Notebook extends DurableObject<Env> {
       attached?.source.url ?? null,
       attached?.source.memo ?? null,
       attached?.difficulty ?? null,
+      part?.id ?? null,
+      partLog?.score ?? null,
+      part?.questions ?? null,
     );
     return { view: this.today(today) };
   }
@@ -667,12 +701,13 @@ export class Notebook extends DurableObject<Env> {
       const { level, change } = nextLevel(settings.level, this.#levelAnswers(settings.level));
       if (change !== null) this.replaceSettings({ ...settings, level });
       const recentFrom = addDays(today, 1 - MISTAKE_WINDOW_DAYS);
-      const weak = unit === null ? weakGrammar(this.#correctedSince(recentFrom), today) : null;
+      const fromBook = unit === null ? this.#bookGrammar(today) : null;
+      const weak = unit === null && fromBook === null ? weakGrammar(this.#correctedSince(recentFrom), today) : null;
       const input: GenerateCardsInput = {
         scenes,
         count: CARDS_PER_BATCH,
         level,
-        grammar: chooseGrammar(unit, this.#grammarAnswers(), weak),
+        grammar: chooseGrammar(unit ?? fromBook, this.#grammarAnswers(), weak),
         levelChange: change,
         fromMistakes: weak !== null,
         missed: missedRanking(this.#reasonedSince(recentFrom), today)
@@ -1299,6 +1334,16 @@ export class Notebook extends DurableObject<Env> {
       .toArray()
       .reverse()
       .map(toAnswer);
+  }
+
+  /** 区切りを終えたばかりの、区切りの文法（recentGrammar）。どの練習の区切りも見る。 */
+  #bookGrammar(today: Day): GrammarId | null {
+    const results = this.#partResults(today);
+    const found = this.menu().flatMap((item) => {
+      const grammar = recentGrammar(item.parts, results[item.id] ?? [], today);
+      return grammar === null ? [] : [grammar];
+    });
+    return found[0] ?? null;
   }
 
   /** 文法の付いたカードへの、すべての答え。古い順。文法ごとに最近の答えを見るので、全部読む。 */
