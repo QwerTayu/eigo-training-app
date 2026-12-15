@@ -103,4 +103,38 @@ describe("todayView", () => {
   test("続いた日数は、分を記録した日から数える", () => {
     expect(view([], days("2026-12-08")).streak).toBe(1);
   });
+
+  test("区切りのある練習は、次の区切りを持ち、ほかにわけがなくてすすめるときは、次の区切りをわけにする", () => {
+    const book = {
+      id: "book",
+      label: "文法の本",
+      cadence: "daily",
+      target: { kind: "minutes", min: 20 },
+      parts: [
+        { id: "p1", name: "品詞 (1)", questions: 10 },
+        { id: "p2", name: "品詞 (2)", questions: 10 },
+      ],
+    };
+    const withBook = parseMenu([book, ...sample]);
+    const signals = (lastDone: Record<string, Day>, dueCards = 0) => ({
+      dueCards,
+      lastDone,
+      lastRecorded: WEDNESDAY,
+      lastMistake: null,
+      lastMeasured: WEDNESDAY,
+    });
+    const yesterday = day("2026-12-08");
+    const done = { shadowing: yesterday, "ja-to-en": yesterday, "record-review": yesterday, talk: yesterday };
+    const results = { book: [{ day: yesterday, partId: "p1", score: 7, questions: 10 }] };
+    const viewOf = (lastDone: Record<string, Day>, dueCards = 0) =>
+      todayView({ menu: withBook, today: WEDNESDAY, entries: [], practiced: days(), signals: signals(lastDone, dueCards), partResults: results });
+
+    const fresh = viewOf(done);
+    expect(fresh.daily[0]?.part).toMatchObject({ kind: "firstLap", part: { id: "p2" }, done: 1, total: 2 });
+    expect(fresh.daily[1]?.part).toBeNull();
+    expect(fresh.next).toMatchObject({ item: { id: "book" }, reason: { kind: "part", plan: { part: { id: "p2" } } } });
+    expect(viewOf({ ...done, book: day("2026-12-05") }).next?.reason).toMatchObject({ kind: "part" });
+    // 復習のカードがたまっているなど、ほかのわけがあれば、そのわけのまま。
+    expect(viewOf({ ...done, book: yesterday }, 50).next?.reason).toMatchObject({ kind: "dueCards" });
+  });
 });

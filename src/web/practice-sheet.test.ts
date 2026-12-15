@@ -49,13 +49,14 @@ describe("sheetNote", () => {
       minutes,
       met,
       lastEntry: null,
+      part: null,
     });
     expect(sheetNote(daily(0, false))).toBe("毎日 10 分、今日は 0 分");
     expect(sheetNote(daily(15, true))).toBe("毎日 10 分、今日は 15 分 済み");
-    expect(sheetNote({ item: review as DailyProgress["item"], minutes: 0, met: false, lastEntry: null })).toBe(
+    expect(sheetNote({ item: review as DailyProgress["item"], minutes: 0, met: false, lastEntry: null, part: null })).toBe(
       "任意、毎日 5〜30 分、今日は 0 分",
     );
-    const weekly: WeeklyProgress = { item: talk as WeeklyProgress["item"], count: 1, met: true, lastEntry: null };
+    const weekly: WeeklyProgress = { item: talk as WeeklyProgress["item"], count: 1, met: true, lastEntry: null, part: null };
     expect(sheetNote(weekly)).toBe("今週 1 / 1〜2 回");
   });
 });

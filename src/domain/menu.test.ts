@@ -16,7 +16,7 @@ describe("parseMenu", () => {
     ]);
   });
 
-  test("optional・steps・takesSource を書かなければ、任意でなく、することがなく、URL を付けない。ラベルの前後の空白は落とす", () => {
+  test("optional・steps・takesSource・parts を書かなければ、任意でなく、することがなく、URL を付けず、区切りがない。ラベルの前後の空白は落とす", () => {
     expect(parseMenu([{ ...daily, label: "  シャドーイング " }])).toEqual([
       {
         id: "shadowing",
@@ -26,6 +26,7 @@ describe("parseMenu", () => {
         optional: false,
         steps: [],
         takesSource: false,
+        parts: [],
       },
     ]);
   });

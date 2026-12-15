@@ -1,3 +1,4 @@
+import { type PartPlan, type PartResult, planParts } from "./book.ts";
 import { addDays, type Day, weekStart } from "./day.ts";
 import type { DailyItem, Menu, PracticeItem, WeeklyItem } from "./menu.ts";
 import { type NextSignals, type Suggestion, suggestNext } from "./suggest.ts";
@@ -20,6 +21,8 @@ export interface DailyProgress {
   readonly minutes: number;
   readonly met: boolean;
   readonly lastEntry: LastEntry | null;
+  /** 区切りのある練習で、次にする区切り。区切りがなければ null。 */
+  readonly part: PartPlan | null;
 }
 
 export interface WeeklyProgress {
@@ -29,6 +32,8 @@ export interface WeeklyProgress {
   readonly met: boolean;
   /** 今週でなく、今日の記録から選ぶ。 */
   readonly lastEntry: LastEntry | null;
+  /** 区切りのある練習で、次にする区切り。区切りがなければ null。 */
+  readonly part: PartPlan | null;
 }
 
 /** 今日の画面に出すもの全部。 */
@@ -73,6 +78,8 @@ export function todayView(input: {
   readonly entries: readonly LogEntry[];
   readonly practiced: ReadonlySet<Day>;
   readonly signals: NextSignals;
+  /** 練習ごとの、区切りの記録。古い順。区切りのない練習は入らなくてよい。 */
+  readonly partResults?: Readonly<Record<string, readonly PartResult[]>>;
 }): TodayView {
   const { menu, today } = input;
   const monday = weekStart(today);
@@ -86,17 +93,19 @@ export function todayView(input: {
       null,
     );
 
+  const partOf = (item: PracticeItem) => planParts(item.parts, input.partResults?.[item.id] ?? [], today);
+
   const daily = menu
     .filter((item): item is DailyItem => item.cadence === "daily")
     .map((item) => {
       const minutes = sum(ofToday, item.id, "minutes");
-      return { item, minutes, met: minutes >= item.target.min, lastEntry: lastEntry(item.id) };
+      return { item, minutes, met: minutes >= item.target.min, lastEntry: lastEntry(item.id), part: partOf(item) };
     });
   const weekly = menu
     .filter((item): item is WeeklyItem => item.cadence === "weekly")
     .map((item) => {
       const count = sum(thisWeek, item.id, "times");
-      return { item, count, met: count >= item.target.min, lastEntry: lastEntry(item.id) };
+      return { item, count, met: count >= item.target.min, lastEntry: lastEntry(item.id), part: partOf(item) };
     });
 
   return {
@@ -106,6 +115,13 @@ export function todayView(input: {
     streak: streak(input.practiced, today),
     daily,
     weekly,
-    next: suggestNext({ today, daily, weekly }, input.signals),
+    next: withPart(suggestNext({ today, daily, weekly }, input.signals), [...daily, ...weekly]),
   };
+}
+
+/** 区切りのある練習を、ほかにわけがなくてすすめるときは、次の区切りをわけにする。 */
+function withPart(next: Suggestion | null, progress: readonly (DailyProgress | WeeklyProgress)[]): Suggestion | null {
+  if (next === null || (next.reason !== null && next.reason.kind !== "gap")) return next;
+  const plan = progress.find(({ item }) => item.id === next.item.id)?.part ?? null;
+  return plan === null ? next : { item: next.item, reason: { kind: "part", plan } };
 }

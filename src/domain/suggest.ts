@@ -1,4 +1,5 @@
 // 今日の画面の下のボタンで、次にどの練習をすすめるかと、そのわけを決める。
+import { type PartPlan, partReason } from "./book.ts";
 import { type Day, daysBetween, weekdayOf } from "./day.ts";
 import type { Activity, DailyItem, PracticeItem } from "./menu.ts";
 import { categoryName, MISTAKE_CATEGORIES, type MistakeCategory } from "./mistakes.ts";
@@ -34,7 +35,9 @@ export type NextReason =
   | { readonly kind: "recordingGap"; readonly days: number | null; readonly mistake: MistakeCategory | null }
   | { readonly kind: "weeklyBehind"; readonly left: number; readonly daysLeft: number }
   | { readonly kind: "measuredDue"; readonly days: number | null }
-  | { readonly kind: "gap"; readonly days: number | null };
+  | { readonly kind: "gap"; readonly days: number | null }
+  /** 区切りのある練習の、次の区切り。ほかにわけがないとき、todayView が gap の代わりに付ける。 */
+  | { readonly kind: "part"; readonly plan: PartPlan };
 
 /** 次にすすめる練習。昨日やった練習を、ほかにわけがなくてすすめるときは、わけを添えない。 */
 export interface Suggestion {
@@ -119,5 +122,7 @@ export function nextReason(reason: NextReason): string {
       return reason.days === null ? "まだ測る録音をしていない" : `前に測ってから ${Math.floor(reason.days / 7)} 週たった`;
     case "gap":
       return reason.days === null ? "まだやっていない" : `前にやってから ${reason.days} 日空いている`;
+    case "part":
+      return partReason(reason.plan);
   }
 }

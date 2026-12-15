@@ -1,3 +1,4 @@
+import { type Part, parseParts } from "./book.ts";
 import { InvalidInput, readBoolean, readInteger, readMatching, readRecord, readText } from "./parse.ts";
 
 /** 1 日に何分か。`max` がなければ、上はない。 */
@@ -24,6 +25,8 @@ interface ItemBase {
   readonly steps: readonly string[];
   /** 記録に教材の URL とメモを付ける練習。シートに URL の欄を出す。 */
   readonly takesSource: boolean;
+  /** 本などの区切り。並びの順に進める。空でなければ、シートで区切りとテストの点数を記録に付ける。 */
+  readonly parts: readonly Part[];
 }
 
 /** アプリの中の練習の画面。その画面で練習した分を、結び付けた毎日の練習に記録する。 */
@@ -75,13 +78,14 @@ export function itemFor(menu: Menu, activity: Activity): DailyItem | undefined {
 }
 
 function readItem(value: unknown, path: string): PracticeItem {
-  const { id, label, cadence, target, optional = false, steps = [], takesSource = false, activity } = readRecord(value, path);
+  const { id, label, cadence, target, optional = false, steps = [], takesSource = false, parts = [], activity } = readRecord(value, path);
   const base = {
     id: readMatching(id, `${path}.id`, ITEM_ID, "lower-case letters, digits and -"),
     label: readText(label, `${path}.label`, MAX_LABEL),
     optional: readBoolean(optional, `${path}.optional`),
     steps: readSteps(steps, `${path}.steps`),
     takesSource: readBoolean(takesSource, `${path}.takesSource`),
+    parts: parseParts(parts, `${path}.parts`),
   };
   const targetPath = `${path}.target`;
   const { kind, min, max } = readRecord(target, targetPath);
