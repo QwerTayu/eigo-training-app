@@ -2131,6 +2131,27 @@ h1 {
   border-top: 1px solid var(--rule);
 }
 
+/* 練習の区切り。区切りの行は、練習の行の中に入れ子で並べる。 */
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.parts h3 {
+  margin: 0;
+}
+
+.parts h3:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.part-row {
+  padding: 12px;
+}
+
 .range {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2407,6 +2428,35 @@ html:has(.sheet[open]) {
 
 .feel .chip:nth-child(n + 4) {
   grid-column: span 3;
+}
+
+/* 本などの区切りと、終わりのテストの正解の数。正解の数は押さなくてよく、押した札をもう一度押すと外れる。 */
+.part {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.part p.field-label {
+  margin: 4px 0 0;
+}
+
+.part-note {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+/* 0 から 10 の 11 個を、375px の幅に 6 つと 5 つの 2 行で並べる。 */
+.score {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.score .chip {
+  padding: 6px 0;
+  font-size: 16px;
 }
 
 /* 前に使った教材。記録の画面の教材と同じ並びで、押すと URL とメモを入れる。 */

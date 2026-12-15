@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { partReason } from "../domain/book.ts";
 import type { Day } from "../domain/day.ts";
 import type { Candidate, MaterialsView } from "../domain/materials.ts";
 import { DIFFICULTIES, type Difficulty, dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
@@ -34,6 +35,14 @@ import {
   stopWatch,
   type WatchStorage,
 } from "./stopwatch.ts";
+
+/** テストの問題がこの数までなら、正解の数を札で選ぶ。多ければ、選ぶ欄にする。 */
+const MAX_SCORE_CHIPS = 12;
+
+/** 記録したときの知らせに添える、区切りと点数。`（動詞 (1)、7 / 10）` */
+function partLogged(name: string, score: number | null, questions: number): string {
+  return score === null ? `（${name}）` : `（${name}、${score} / ${questions}）`;
+}
 
 /** 教材の候補を探している間に、様子を見に行く間。 */
 const POLL_MS = 3000;
@@ -82,6 +91,11 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   /** 探すよう頼めなかったわけ。 */
   const [findProblem, setFindProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  /** 記録に付ける区切り。初めは今日すすめる区切り。区切りのない練習では null。 */
+  const [partId, setPartId] = useState<string | null>(() => progress.part?.part.id ?? item.parts[0]?.id ?? null);
+  /** 終わりのテストの正解の数。押さなければ null で、点数なしで記録する。 */
+  const [score, setScore] = useState<number | null>(null);
+  const part = item.parts.find(({ id }) => id === partId) ?? null;
   const searching = materials !== null && isSearching(materials);
 
   const input = readSourceInput(url, memo);
@@ -167,10 +181,11 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
     if (busy) return;
     const source = sourceOrStop();
     if (source === undefined) return;
-    const failure = await apply(() => logPractice(item.id, amount, source === null ? null : { source, difficulty }));
+    const attached = source === null ? null : { source, difficulty };
+    const failure = await apply(() => logPractice(item.id, amount, attached, part === null ? null : { partId: part.id, score }));
     if (failure) return setStatus(FAILURE_TEXT[failure]);
     saveWatch(browserStorage, item.id, null);
-    onLogged(`${item.label} ${amount} ${unit}を記録した`);
+    onLogged(`${item.label} ${amount} ${unit}を記録した${part === null ? "" : partLogged(part.name, score, part.questions)}`);
   };
 
   /** 録音の画面へ、書いた教材を渡す。URL の形が違えば進まない。 */
@@ -407,6 +422,63 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
                 )}
                 {materials && nextAskNote(materials, today) !== null && <p class="finds-note">{nextAskNote(materials, today)}</p>}
               </section>
+            )}
+          </div>
+        )}
+
+        {part !== null && (
+          <div class="part">
+            <label class="field-label" for="sheet-part">
+              区切り
+            </label>
+            <select
+              id="sheet-part"
+              class="select"
+              value={part.id}
+              onChange={(event) => {
+                setPartId(event.currentTarget.value);
+                setScore(null);
+              }}
+            >
+              {item.parts.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {progress.part?.part.id === part.id && <p class="part-note">{partReason(progress.part)}</p>}
+            {part.questions <= MAX_SCORE_CHIPS ? (
+              <>
+                <p class="field-label" id="sheet-score-title">
+                  テストの正解の数（{part.questions} 問中。なくてよい）
+                </p>
+                <div class="chips score" role="group" aria-labelledby="sheet-score-title">
+                  {Array.from({ length: part.questions + 1 }, (_, n) => (
+                    <button type="button" key={n} class="chip" aria-pressed={score === n} onClick={() => setScore(score === n ? null : n)}>
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <label class="field-label" for="sheet-score">
+                  テストの正解の数（{part.questions} 問中。なくてよい）
+                </label>
+                <select
+                  id="sheet-score"
+                  class="select"
+                  value={score === null ? "" : String(score)}
+                  onChange={(event) => setScore(event.currentTarget.value === "" ? null : Number(event.currentTarget.value))}
+                >
+                  <option value="">入れない</option>
+                  {Array.from({ length: part.questions + 1 }, (_, n) => (
+                    <option key={n} value={String(n)}>
+                      {n}
+                    </option>
+                  ))}
+                </select>
+              </>
             )}
           </div>
         )}

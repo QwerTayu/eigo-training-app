@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { grammarOf } from "../domain/grammar.ts";
+import { GRAMMAR_DAYS, MAX_PART_NAME, MAX_PARTS } from "../domain/book.ts";
+import { GRAMMAR, grammarOf, isGrammarId } from "../domain/grammar.ts";
 import { LEVEL_INFO } from "../domain/level.ts";
 import { type Activity, MAX_ITEMS, MAX_LABEL, MAX_STEPS, type Menu } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
@@ -38,6 +39,8 @@ import {
   move,
   newId,
   newItem,
+  newPart,
+  type PartDraft,
   type ReminderDraft,
   reminderDrafts,
   reminderProblems,
@@ -502,6 +505,12 @@ function MenuSection({ menu, onSaved, notify }: { menu: Menu; onSaved: (menu: Me
                     />
                     <span>記録に教材の URL を付ける（今日の画面のシートに、URL とメモの欄を出す）</span>
                   </label>
+                  <PartsEditor
+                    id={field("parts")}
+                    parts={item.parts}
+                    problem={itemProblems?.parts}
+                    onChange={(parts) => change(item.id, { parts })}
+                  />
                   <RowTools
                     id={`item-${item.id}`}
                     name={item.label.trim() || "名前のない練習"}
@@ -564,8 +573,111 @@ function itemNote(item: ItemDraft, links: MenuDraft["links"]): string {
     daily ? `毎日 ${amount} 分` : `毎週 ${amount} 回`,
     ...(daily && item.optional ? ["任意"] : []),
     ...(item.takesSource ? ["URL"] : []),
+    ...(item.parts.length > 0 ? [`区切り ${item.parts.length}`] : []),
     ...ACTIVITIES.filter((activity) => links[activity] === item.id).map((activity) => ACTIVITY_NAME[activity]),
   ].join("・");
+}
+
+/**
+ * 本などの区切り。名前・終わりのテストの問題の数・カードの文法を、区切りごとに書く。
+ * 区切りがあると、今日の画面がこの順に次の区切りをすすめ、シートで区切りとテストの点数を記録に付ける。
+ */
+function PartsEditor({
+  id,
+  parts,
+  problem,
+  onChange,
+}: {
+  id: string;
+  parts: readonly PartDraft[];
+  problem: string | undefined;
+  onChange: (parts: PartDraft[]) => void;
+}) {
+  const full = parts.length >= MAX_PARTS;
+  const set = (i: number, part: PartDraft) => onChange(parts.with(i, part));
+  const add = () => {
+    if (full) return;
+    const part = newPart();
+    onChange([...parts, part]);
+    focusSoon(`${id}-${part.id}-name`);
+  };
+  return (
+    <div class="parts" role="group" aria-labelledby={id}>
+      {/* 直すところがあれば、保存を押したときにここへフォーカスを移す（firstProblem の id）。 */}
+      <h3 id={id} class="field-label" tabIndex={-1}>
+        区切り（本の章など。なくてよい）
+      </h3>
+      <p class="hint">この順に進める。終わりのテストの点数を記録に付け、1 周目のあとは点の低い区切りから解き直す。カードの文法を選ぶと、その区切りを終えてから {GRAMMAR_DAYS} 日、カードがその文法になる。</p>
+      {parts.length > 0 && (
+        <ol class="rows">
+          {parts.map((part, i) => (
+            <li class="row part-row" key={part.id}>
+              <TextField
+                id={`${id}-${part.id}-name`}
+                label={`区切り ${i + 1} の名前`}
+                value={part.name}
+                maxLength={MAX_PART_NAME}
+                problem={undefined}
+                onInput={(name) => set(i, { ...part, name })}
+              />
+              <div class="range">
+                <TextField
+                  id={`${id}-${part.id}-questions`}
+                  label="テストの問題の数"
+                  value={part.questions}
+                  numeric
+                  problem={undefined}
+                  onInput={(questions) => set(i, { ...part, questions })}
+                />
+                <div class="field">
+                  <label class="field-label" for={`${id}-${part.id}-grammar`}>
+                    カードの文法
+                  </label>
+                  <select
+                    id={`${id}-${part.id}-grammar`}
+                    class="select"
+                    value={part.grammar ?? ""}
+                    onChange={(event) => {
+                      const value = event.currentTarget.value;
+                      set(i, { ...part, grammar: isGrammarId(value) ? value : null });
+                    }}
+                  >
+                    <option value="">結ばない</option>
+                    {GRAMMAR.map(({ id: grammarId, name }) => (
+                      <option key={grammarId} value={grammarId}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <RowTools
+                id={`${id}-${part.id}`}
+                name={part.name.trim() || `区切り ${i + 1}`}
+                index={i}
+                count={parts.length}
+                keepOne={false}
+                consequence="この区切りを消す。前の記録は消えない。"
+                onMove={(by) => onChange(move(parts, i, by))}
+                onRemove={() => {
+                  onChange(parts.filter(({ id: other }) => other !== part.id));
+                  focusSoon(`${id}-add`);
+                }}
+              />
+            </li>
+          ))}
+        </ol>
+      )}
+      {problem !== undefined && (
+        <p class="problem" id={`${id}-problem`}>
+          {problem}
+        </p>
+      )}
+      <button type="button" id={`${id}-add`} class="plain stock add-row" aria-disabled={full} onClick={add}>
+        {full ? `区切りは ${MAX_PARTS} まで` : "区切りを足す"}
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -1052,6 +1164,7 @@ function RowTools({
   index,
   count,
   movable = true,
+  keepOne = true,
   consequence,
   onMove,
   onRemove,
@@ -1061,12 +1174,14 @@ function RowTools({
   index: number;
   count: number;
   movable?: boolean;
+  /** 最後の 1 行は消させない。区切りのように、なくてよい行では false にする。 */
+  keepOne?: boolean;
   consequence: string;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
   const [asking, setAsking] = useState(false);
-  const last = count <= 1;
+  const last = keepOne && count <= 1;
   const shift = (by: -1 | 1, edge: boolean) => {
     if (edge) return;
     onMove(by);

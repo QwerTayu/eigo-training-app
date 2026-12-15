@@ -1,4 +1,6 @@
 // 設定の画面で書きかけのものと、帳面に送る形をつなぐ。送る前に確かめるのは domain の parse で、ここは入力欄に出す一言を決める。
+import { MAX_PART_NAME, MAX_QUESTIONS } from "../domain/book.ts";
+import type { GrammarId } from "../domain/grammar.ts";
 import { type Activity, itemFor, MAX_AMOUNT, MAX_STEP, MAX_STEPS, type Menu, parseMenu } from "../domain/menu.ts";
 import { JAPANESE, MAX_TERM, MAX_TERMS, MAX_TERMS_LENGTH, type Topic } from "../domain/settings.ts";
 
@@ -9,7 +11,7 @@ export type RowProblems<Field extends string> = ReadonlyMap<string, Partial<Reco
  * 新しいお題と練習の id。前に消したお題や練習と同じ id にすると、前の録音や記録がそちらに付くので、乱数で作る。
  * 画面には出さず、変えさせない。
  */
-export function newId(prefix: "topic" | "item"): string {
+export function newId(prefix: "topic" | "item" | "part"): string {
   return `${prefix}-${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
 }
 
@@ -80,10 +82,22 @@ export interface ItemDraft {
   /** すること。入力欄の文字のまま、1 行に 1 つ。 */
   readonly steps: string;
   readonly takesSource: boolean;
+  readonly parts: readonly PartDraft[];
 }
 
-/** 書きかけのメニューの、直すところがありうる入力欄。 */
-export type ItemField = "label" | "min" | "max" | "steps";
+/** 書きかけの区切り。問題の数は入力欄の文字のまま持つ。 */
+export interface PartDraft {
+  readonly id: string;
+  readonly name: string;
+  readonly questions: string;
+  readonly grammar: GrammarId | null;
+}
+
+/** 新しい区切りの問題の数。区切りの終わりのテストは 10 問のことが多い。 */
+export const newPart = (): PartDraft => ({ id: newId("part"), name: "", questions: "10", grammar: null });
+
+/** 書きかけのメニューの、直すところがありうる入力欄。parts は区切りのどれか。 */
+export type ItemField = "label" | "min" | "max" | "steps" | "parts";
 
 /** 書きかけのメニュー。画面との結び付けは練習の外に、画面ごとに 1 つ持つ。1 つの画面が 2 つの練習に結び付くことはない。 */
 export interface MenuDraft {
@@ -93,7 +107,7 @@ export interface MenuDraft {
 
 export function menuDraft(menu: Menu): MenuDraft {
   return {
-    items: menu.map(({ id, label, cadence, target, optional, steps, takesSource }) => ({
+    items: menu.map(({ id, label, cadence, target, optional, steps, takesSource, parts }) => ({
       id,
       label,
       cadence,
@@ -102,6 +116,7 @@ export function menuDraft(menu: Menu): MenuDraft {
       optional,
       steps: steps.join("\n"),
       takesSource,
+      parts: parts.map(({ id: partId, name, questions, grammar }) => ({ id: partId, name, questions: String(questions), grammar })),
     })),
     links: { cards: itemFor(menu, "cards")?.id ?? null, recording: itemFor(menu, "recording")?.id ?? null },
   };
@@ -116,6 +131,7 @@ export const newItem = (): ItemDraft => ({
   optional: false,
   steps: "",
   takesSource: false,
+  parts: [],
 });
 
 /** 数え方を変える。毎週にするときは、空の上の回数を下と同じにし、画面との結び付けを外す。 */
@@ -146,19 +162,20 @@ function unlink(links: MenuDraft["links"], id: string): MenuDraft["links"] {
 export function menuOf({ items, links }: MenuDraft): Menu {
   const linked = new Map(Object.entries(links).flatMap(([activity, id]) => (id === null ? [] : [[id, activity]])));
   return parseMenu(
-    items.map(({ id, label, cadence, min, max, optional, steps, takesSource }) => {
+    items.map(({ id, label, cadence, min, max, optional, steps, takesSource, parts }) => {
       const daily = cadence === "daily";
       const most = daily && max.trim() === "" ? {} : { max: whole(max) };
       const activity = daily && linked.has(id) ? { activity: linked.get(id) } : {};
       const target = { kind: daily ? "minutes" : "times", min: whole(min), ...most };
-      return { id, label, cadence, target, optional, steps: lines(steps), takesSource, ...activity };
+      const written = parts.map(({ id: partId, name, questions, grammar }) => ({ id: partId, name, questions: whole(questions), grammar }));
+      return { id, label, cadence, target, optional, steps: lines(steps), takesSource, parts: written, ...activity };
     }),
   );
 }
 
 export function menuProblems({ items }: MenuDraft): RowProblems<ItemField> {
   const problems = new Map<string, Partial<Record<ItemField, string>>>();
-  for (const { id, label, cadence, min, max, steps } of items) {
+  for (const { id, label, cadence, min, max, steps, parts } of items) {
     const found: Partial<Record<ItemField, string>> = {};
     if (label.trim() === "") found.label = "名前を書く";
     const least = whole(min);
@@ -173,9 +190,23 @@ export function menuProblems({ items }: MenuDraft): RowProblems<ItemField> {
     const written = lines(steps);
     if (written.length > MAX_STEPS) found.steps = `${MAX_STEPS} 行までにする`;
     else if (written.some((step) => step.length > MAX_STEP)) found.steps = `1 行を ${MAX_STEP} 文字までにする`;
+    const part = partProblem(parts);
+    if (part !== undefined) found.parts = part;
     if (Object.keys(found).length > 0) problems.set(id, found);
   }
   return problems;
+}
+
+/** 区切りの、いちばん上の直すところ。`区切り 3 の名前を書く` */
+function partProblem(parts: readonly PartDraft[]): string | undefined {
+  for (const [i, { name, questions }] of parts.entries()) {
+    const which = `区切り ${i + 1} の`;
+    if (name.trim() === "") return `${which}名前を書く`;
+    if (name.trim().length > MAX_PART_NAME) return `${which}名前を ${MAX_PART_NAME} 文字までにする`;
+    const count = whole(questions);
+    if (count === null || count < 1 || count > MAX_QUESTIONS) return `${which}問題の数を 1 から ${MAX_QUESTIONS} で書く`;
+  }
+  return undefined;
 }
 
 /** することの入力欄の文字を、行ごとに分ける。空の行は捨てる。 */

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import puppeteer, { type Browser, type Page } from "puppeteer-core";
 import { build } from "vite";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import { DEFAULT_SETTINGS, parseSettings, type Settings } from "../domain/settings.ts";
 import { CHROME } from "../../tools/chrome.ts";
@@ -46,7 +47,8 @@ beforeAll(async () => {
       return reply(200, settings);
     }
     if (pathname === "/api/settings") return reply(200, settings);
-    if (pathname === "/api/menu") return reply(200, sample);
+    // 本物の /api/menu と同じく、帳面が読んで確かめた形（書いていない欄を埋めたもの）で返す。
+    if (pathname === "/api/menu") return reply(200, parseMenu(sample));
     if (pathname === "/api/push") return reply(200, { publicKey: PUBLIC_KEY });
     if (pathname === "/api/push/subscription") return reply(204);
     if (pathname === "/api/push/test") return reply(200, { result: "sent" });
@@ -220,6 +222,46 @@ describe.skipIf(!existsSync(CHROME))("通知の欄", () => {
     await page.waitForFunction(`[...document.querySelectorAll("section[aria-labelledby='reminders-title'] .hint")].some((p) => p.textContent.includes("ホーム画面に追加"))`);
     expect(await page.$(".push-start")).toBeNull();
     await shoot(page, "reminders-safari");
+    await page.browserContext().close();
+  });
+});
+
+describe.skipIf(!existsSync(CHROME))("練習の区切り", () => {
+  test("練習を開いて区切りを足すと、名前の欄へ移り、問題の数は 10、文法を選んで保存すると区切りをメニューと一緒に送る", { timeout: 60_000 }, async () => {
+    const page = await openSettings("off");
+    await page.$eval("#item-shadowing-label", (field) => field.closest("details")?.setAttribute("open", ""));
+    await page.click("#item-shadowing-parts-add");
+    await page.waitForSelector(".part-row input");
+    await page.waitForFunction("document.activeElement?.closest('.part-row') !== null", { timeout: 2000 }).catch(() => undefined);
+    const focused = await page.evaluate("document.activeElement?.id ?? ''");
+    expect(String(focused)).toMatch(/^item-shadowing-parts-part-[0-9a-f]{12}-name$/);
+    await page.keyboard.type("品詞 (1)");
+    const grammar = await page.$eval(".part-row select", (select) => select.id);
+    await page.select(`#${grammar}`, "comparison");
+    const layout = JSON.parse(
+      String(
+        await page.evaluate(`JSON.stringify((() => {
+          const row = document.querySelector(".part-row");
+          const box = row.getBoundingClientRect();
+          const inside = [...row.querySelectorAll("input, select, button")].every((element) => element.getBoundingClientRect().right <= box.right + 0.5);
+          const removable = row.querySelector(".tool:last-child").getAttribute("aria-disabled") !== "true";
+          return { questions: row.querySelectorAll("input")[1].value, removable, inside, fits: document.documentElement.scrollWidth <= document.documentElement.clientWidth };
+        })())`),
+      ),
+    );
+    if (SHOTS !== undefined) {
+      await page.$eval(".part-row", (element) => (element as unknown as { scrollIntoView(options: unknown): void }).scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: join(SHOTS, "parts.png") });
+    }
+    // 区切りはなくてよいので、1 つだけでも消せる。
+    expect(layout).toEqual({ questions: "10", removable: true, inside: true, fits: true });
+
+    await page.$eval("#menu-title", (title) => (title.closest("section")?.querySelector(".save") as unknown as { click(): void }).click());
+    for (let i = 0; i < 50 && !writes.some(({ path }) => path === "/api/menu"); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    const sent = writes.find(({ path }) => path === "/api/menu");
+    expect(sent?.method).toBe("PUT");
+    const shadowing = (sent?.body as { id: string; parts: unknown[] }[]).find(({ id }) => id === "shadowing");
+    expect(shadowing?.parts).toEqual([{ id: expect.stringMatching(/^part-/), name: "品詞 (1)", questions: 10, grammar: "comparison" }]);
     await page.browserContext().close();
   });
 });

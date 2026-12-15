@@ -1,4 +1,5 @@
 import type { CardReply } from "../domain/again-reasons.ts";
+import type { PartLog } from "../domain/book.ts";
 import type { CardAttempt, CardCheckId, CardCheckView } from "../domain/card-checks.ts";
 import type { CardId, CardSession } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
@@ -86,13 +87,15 @@ const read = <T>(path: string): Promise<T> => writes.then(() => call<T>(path));
 
 export const fetchToday = () => read<TodayView>("/api/today");
 /** 練習を記録する。`attached` があれば、その教材と難しさの感想を記録に付ける。 */
-export const logPractice = (itemId: string, amount: number, attached: SourceLog | null) =>
-  write<TodayView>(
-    "/api/log",
-    attached === null
-      ? { itemId, amount }
-      : { itemId, amount, source: attached.source, ...(attached.difficulty === null ? {} : { difficulty: attached.difficulty }) },
-  );
+export const logPractice = (itemId: string, amount: number, attached: SourceLog | null, part: PartLog | null = null) =>
+  write<TodayView>("/api/log", {
+    itemId,
+    amount,
+    ...(attached === null
+      ? {}
+      : { source: attached.source, ...(attached.difficulty === null ? {} : { difficulty: attached.difficulty }) }),
+    ...(part === null ? {} : { part }),
+  });
 export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", { entryId });
 /** 記録を全部消す。メニュー・設定・場面から作ったカードの文は残る。 */
 export const resetRecords = () => write<TodayView>("/api/records/reset", {});

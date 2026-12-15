@@ -1,3 +1,4 @@
+import { partNote } from "../domain/book.ts";
 import { type Day, weekdayOf } from "../domain/day.ts";
 import type { MinutesTarget, TimesTarget } from "../domain/menu.ts";
 import type { DailyProgress } from "../domain/today.ts";
@@ -22,10 +23,11 @@ export function shortUrl(url: string): string {
 }
 
 /** 毎日の練習の下に出す一言。 */
-export function dailyNote({ item, minutes, met }: DailyProgress): string {
+export function dailyNote({ item, minutes, met, part }: DailyProgress): string {
   if (met) return `${minutes} 分 済み`;
-  if (minutes > 0) return `いま ${minutes} / ${item.target.min} 分`;
-  return item.optional ? `任意、${range(item.target)} 分` : `${range(item.target)} 分`;
+  const amount =
+    minutes > 0 ? `いま ${minutes} / ${item.target.min} 分` : item.optional ? `任意、${range(item.target)} 分` : `${range(item.target)} 分`;
+  return part === null ? amount : `${amount}・${partNote(part)}`;
 }
 
 export { nextReason } from "../domain/suggest.ts";

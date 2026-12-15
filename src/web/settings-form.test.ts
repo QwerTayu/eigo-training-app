@@ -12,6 +12,7 @@ import {
   link,
   newId,
   newItem,
+  newPart,
   removeItem,
   sceneProblems,
   setCadence,
@@ -91,6 +92,7 @@ describe("メニュー", () => {
       optional: false,
       steps: [],
       takesSource: false,
+      parts: [],
     });
   });
 
@@ -98,6 +100,36 @@ describe("メニュー", () => {
     const draft = withItem(menuDraft(menu), "talk", { steps: " 記事を読む \n\n1 分話す\n", takesSource: true });
     expect(menuOf(draft).find(({ id }) => id === "talk")).toMatchObject({ steps: ["記事を読む", "1 分話す"], takesSource: true });
     expect(menuOf(withItem(draft, "talk", { steps: "" })).find(({ id }) => id === "talk")?.steps).toEqual([]);
+  });
+
+  test("区切りは名前・問題の数・文法をそのまま送り、書き換えなければ帳面の区切りのまま。足した区切りは 10 問", () => {
+    const withParts = parseMenu([
+      ...sample,
+      {
+        id: "book",
+        label: "文法の本",
+        cadence: "daily",
+        target: { kind: "minutes", min: 20 },
+        parts: [{ id: "p1", name: "品詞 (1)", questions: 10, grammar: "comparison" }],
+      },
+    ]);
+    expect(menuOf(menuDraft(withParts))).toEqual(withParts);
+    const part = newPart();
+    expect(part).toMatchObject({ name: "", questions: "10", grammar: null });
+    expect(part.id).toMatch(ITEM_ID);
+    const draft = withItem(menuDraft(withParts), "book", {
+      parts: [...(menuDraft(withParts).items.at(-1)?.parts ?? []), { ...part, name: "関係詞", questions: "１２", grammar: "relative" }],
+    });
+    expect(menuOf(draft).at(-1)?.parts.at(-1)).toEqual({ id: part.id, name: "関係詞", questions: 12, grammar: "relative" });
+  });
+
+  test("区切りの空の名前と、範囲の外の問題の数に、何番目の区切りかを添えた一言を付け、送らせない", () => {
+    const draft = withItem(menuDraft(menu), "shadowing", { parts: [{ ...newPart(), name: "品詞" }, { ...newPart(), name: " " }] });
+    expect(Object.fromEntries(menuProblems(draft))).toEqual({ shadowing: { parts: "区切り 2 の名前を書く" } });
+    expect(() => menuOf(draft)).toThrow(InvalidInput);
+    const tooMany = withItem(menuDraft(menu), "shadowing", { parts: [{ ...newPart(), name: "品詞", questions: "51" }] });
+    expect(Object.fromEntries(menuProblems(tooMany))).toEqual({ shadowing: { parts: "区切り 1 の問題の数を 1 から 50 で書く" } });
+    expect(() => menuOf(tooMany)).toThrow(InvalidInput);
   });
 
   test("全角の数字も読む。毎日の練習の上は書かなくてよい", () => {

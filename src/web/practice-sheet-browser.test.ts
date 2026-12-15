@@ -11,7 +11,7 @@ import { build } from "vite";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import type { Day } from "../domain/day.ts";
 import type { MaterialsView } from "../domain/materials.ts";
-import { parseMenu } from "../domain/menu.ts";
+import { type Menu, parseMenu } from "../domain/menu.ts";
 import sample from "../domain/sample-menu.json" with { type: "json" };
 import type { ItemSourcesView, SourceUrl } from "../domain/sources.ts";
 import type { NextSignals } from "../domain/suggest.ts";
@@ -63,6 +63,10 @@ let server: Server;
 let base: string;
 /** 今日の画面の答えを決める、帳面の数。テストごとに入れ替える。 */
 let signals: NextSignals = DUE_CARDS;
+/** 今日の画面の答えに使うメニュー。テストごとに入れ替える。 */
+let menu: Menu = parseMenu(sample);
+/** 届いた記録の本文。新しいものが後ろ。 */
+const logged: unknown[] = [];
 
 beforeAll(async () => {
   if (!existsSync(CHROME)) return;
@@ -76,11 +80,19 @@ beforeAll(async () => {
       response.end(JSON.stringify(value));
     };
     if (pathname === "/api/today") {
-      return reply(200, todayView({ menu: parseMenu(sample), today: TODAY, entries: [], practiced: new Set(), signals }));
+      return reply(200, todayView({ menu, today: TODAY, entries: [], practiced: new Set(), signals }));
     }
-    // 記録は残さず、今日の画面を返すだけ。
+    // 記録は本文を覚えるだけで残さず、今日の画面を返す。
     if (pathname === "/api/log" && request.method === "POST") {
-      return reply(200, todayView({ menu: parseMenu(sample), today: TODAY, entries: [], practiced: new Set(), signals }));
+      let body = "";
+      request.on("data", (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      request.on("end", () => {
+        logged.push(JSON.parse(body));
+        reply(200, todayView({ menu, today: TODAY, entries: [], practiced: new Set(), signals }));
+      });
+      return;
     }
     if (pathname === "/api/sources/shadowing") return reply(200, SOURCES);
     if (pathname === "/api/materials/shadowing") return reply(200, MATERIALS);
@@ -323,6 +335,68 @@ describe.skipIf(!existsSync(CHROME))("練習のシート", () => {
       });
       expect(layout.height, size).toBeGreaterThanOrEqual(43.99);
       await page.browserContext().close();
+    }
+  });
+});
+
+describe.skipIf(!existsSync(CHROME))("区切りのある練習のシート", () => {
+  const book = {
+    id: "book",
+    label: "文法の本",
+    cadence: "daily",
+    target: { kind: "minutes", min: 20 },
+    parts: [
+      { id: "p1", name: "品詞 (1)", questions: 10 },
+      { id: "p2", name: "品詞 (2)", questions: 10 },
+    ],
+  };
+
+  test("今日の区切りを行に添え、シートで区切りを選び、正解の数の札 11 個を 6 つと 5 つの 2 行に並べ、押した数を記録に付ける", { timeout: 60_000 }, async () => {
+    menu = parseMenu([book, ...sample]);
+    try {
+      for (const viewport of VIEWPORTS) {
+        const size = `${viewport.width}x${viewport.height}`;
+        const page = await openToday(viewport);
+        expect(await page.$eval('.item[data-item="book"] .item-note', (note) => note.textContent), size).toBe(
+          "20 分・今日は 品詞 (1)。1 周目 1 / 2",
+        );
+        await page.click('.item[data-item="book"]');
+        await page.waitForSelector(".score .chip", { visible: true });
+        await page.evaluate("Promise.all(document.getAnimations().map(({ finished }) => finished))");
+        await shoot(page, `part-${size}`, ".part");
+        const layout = await measure<{ part: string; labels: string[]; rows: number[]; inside: boolean; height: number }>(
+          page,
+          `const chips = [...document.querySelectorAll(".score .chip")];
+          const group = document.querySelector(".score").getBoundingClientRect();
+          const boxes = chips.map((chip) => chip.getBoundingClientRect());
+          const tops = [...new Set(boxes.map(({ top }) => Math.round(top)))];
+          return {
+            part: document.querySelector("#sheet-part").value,
+            labels: chips.map(({ textContent }) => textContent),
+            rows: boxes.map(({ top }) => tops.indexOf(Math.round(top))),
+            inside: boxes.every(({ left, right }) => left >= group.left - 0.5 && right <= group.right + 0.5 && right <= document.documentElement.clientWidth),
+            height: Math.min(...boxes.map(({ height }) => height)),
+          };`,
+        );
+        expect(layout, size).toMatchObject({
+          part: "p1",
+          labels: ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+          rows: [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1],
+          inside: true,
+        });
+        expect(layout.height, size).toBeGreaterThanOrEqual(43.99);
+
+        await page.select("#sheet-part", "p2");
+        await page.click(".score .chip:nth-child(8)");
+        expect(await page.$eval(".score .chip:nth-child(8)", (chip) => chip.getAttribute("aria-pressed")), size).toBe("true");
+        await page.click(".sheet-body > button.next");
+        await page.waitForSelector(".toast");
+        expect(logged.at(-1), size).toEqual({ itemId: "book", amount: 20, part: { partId: "p2", score: 7 } });
+        expect(await page.$eval(".toast", (toast) => toast.textContent), size).toContain("（品詞 (2)、7 / 10）");
+        await page.browserContext().close();
+      }
+    } finally {
+      menu = parseMenu(sample);
     }
   });
 });
