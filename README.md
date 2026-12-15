@@ -8,7 +8,7 @@ The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.m
 
 ## What v1 does
 
-- **Today**: the daily and weekly practice menu, today's minutes and the streak, and the suggested next practice with its reason. Logging from the practice sheet, a stopwatch, the material's URL and how hard it felt, past materials and material candidates.
+- **Today**: the daily and weekly practice menu, today's minutes and the streak, and the suggested next practice with its reason. Logging from the practice sheet, a stopwatch, the material's URL and how hard it felt, past materials and material candidates. Parts of a book (chapters and their end tests): the next part to do, the test score on each log, and reviewing the parts with low scores after the first lap.
 - **Cards**: spaced-repetition cards where you read Japanese and say it in English. Reasons for missing a card, recorded session checks, and cards made from recording mistakes.
 - **Recording and correction**: measured, practice and picture-description recordings. Transcription, words per minute and silences, and a correction with a rewrite. Workers AI draws the pictures, and a picture comes back after two weeks so you can compare.
 - **History**: measured recordings over time, mistakes by kind, phrases you missed, daily minutes and attached materials.
