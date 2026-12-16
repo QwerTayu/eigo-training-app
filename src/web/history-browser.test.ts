@@ -179,6 +179,31 @@ describe.skipIf(!existsSync(CHROME))("記録の画面の、測るお題のグラ
     await page.close();
   });
 
+  test("長いお題の名前は、凡例の札の中で折り返して全部を見せ、色の印も札からはみ出さない", async () => {
+    const [intro, weekend] = THREE();
+    const long = { ...(weekend as TopicHistory), title: "自分で作っているもの（個人開発）の 1 分の説明をする" };
+    const page = await openHistory([intro as TopicHistory, long]);
+    const boxes = JSON.parse(
+      String(
+        await page.evaluate(`JSON.stringify([...document.querySelectorAll(".legend .chip")].map((chip) => {
+          const box = chip.getBoundingClientRect();
+          const swatch = chip.querySelector(".swatch").getBoundingClientRect();
+          const title = chip.querySelector(".legend-title");
+          return {
+            swatchInside: swatch.left >= box.left + 8 && swatch.right <= box.right - 8,
+            titleWhole: title.scrollWidth <= title.clientWidth && title.getBoundingClientRect().right <= box.right,
+          };
+        }))`),
+      ),
+    ) as { swatchInside: boolean; titleWhole: boolean }[];
+    expect(boxes).toEqual([
+      { swatchInside: true, titleWhole: true },
+      { swatchInside: true, titleWhole: true },
+    ]);
+    if (SHOTS) await page.screenshot({ path: join(SHOTS, "history-long.png"), fullPage: true });
+    await page.close();
+  });
+
   test("測ったお題が 1 つだけなら、初めから選んで値と表を出し、札は押せない", async () => {
     const [intro] = THREE();
     const page = await openHistory([intro as TopicHistory]);

@@ -112,7 +112,7 @@ function Measured({ topics, chosen, onChoose }: { topics: readonly TopicHistory[
                 onClick={() => onChoose(topic === focused?.topic ? null : topic.topicId)}
               >
                 <span class="swatch" aria-hidden="true" />
-                {topic.title}
+                <span class="legend-title">{topic.title}</span>
               </button>
             ))}
           </div>

@@ -1777,11 +1777,20 @@ h1 {
   padding: 4px 16px 8px;
 }
 
+/* お題の名前は長いので、凡例では折り返して全部を見せる。 */
 .legend .chip {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 10px 18px;
+  border-radius: 22px;
+  white-space: normal;
+  text-align: start;
+}
+
+.legend-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .swatch {
