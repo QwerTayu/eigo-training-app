@@ -169,12 +169,12 @@ describe.skipIf(!existsSync(CHROME))("記録の画面の、測るお題のグラ
     await page.close();
   });
 
-  test("色はお題の並びで決め、測っていないお題があっても後ろのお題の色を変えない", async () => {
+  test("色は測ったお題の並びで決め、測っていないお題が前にあっても 1 つ目の色から使う", async () => {
     const [intro, weekend] = THREE();
     const page = await openHistory([topic("new", "新しいお題", TODAY, 1, []), intro as TopicHistory, weekend as TopicHistory]);
     const { legend, lines } = await drawn(page);
     expect(legend.map(({ title }) => title)).toEqual(["自己紹介", "週末の話"]);
-    expect(lines.map(({ series }) => series)).toEqual(["2", "3"]);
+    expect(lines.map(({ series }) => series)).toEqual(["1", "2"]);
     expect(await page.$eval(".measured", (section) => section.textContent)).toContain("まだ測っていないお題: 新しいお題");
     await page.close();
   });

@@ -71,12 +71,14 @@ const LINE = { width: 318, height: 160, top: 28, bottom: 30, side: 30 };
 const SERIES_COLORS = 4;
 
 /**
- * 測るお題の 1 分あたりの語数を、お題ごとの線にして 1 つのグラフに重ねる。色はお題の並びで決め、外したお題があっても変えない。
+ * 測るお題の 1 分あたりの語数を、お題ごとの線にして 1 つのグラフに重ねる。色は、測ったお題の並びで決める。
  * 札（凡例）を押すと、そのお題の線だけを色で残してほかを灰にし、値と日付と回ごとの表を出す。もう一度押すと全部に戻る。
  * 測ったお題が 1 つだけなら、初めからそのお題を選んでおく。
  */
 function Measured({ topics, chosen, onChoose }: { topics: readonly TopicHistory[]; chosen: string | null; onChoose: (topicId: string | null) => void }) {
-  const series = topics.flatMap((topic, i) => (topic.points.length > 0 ? [{ topic, color: i < SERIES_COLORS ? String(i + 1) : "other" }] : []));
+  const series = topics
+    .filter(({ points }) => points.length > 0)
+    .map((topic, i) => ({ topic, color: i < SERIES_COLORS ? String(i + 1) : "other" }));
   const waiting = topics.filter(({ points }) => points.length === 0).map(({ title }) => title);
   const focused = series.length === 1 ? series[0] : series.find(({ topic }) => topic.topicId === chosen);
   const dots = seriesDots(
