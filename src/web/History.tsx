@@ -1,10 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import type { AgainHistory } from "../domain/again-reasons.ts";
 import { categoryName, type MistakeTable } from "../domain/mistakes.ts";
-import type { HistoryView, TopicHistory } from "../domain/recordings.ts";
+import type { HistoryView, MeasuredPoint, TopicHistory } from "../domain/recordings.ts";
 import type { SourceEntry, SourcesView } from "../domain/sources.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchHistory, fetchSources } from "./api.ts";
-import { lineDots, minuteBars } from "./charts.ts";
+import { type Dot, minuteBars, seriesDots } from "./charts.ts";
 import { shortUrl } from "./format.ts";
 import { useVisible } from "./practice-time.ts";
 import { shortDate } from "./recording-screen.ts";
@@ -32,30 +32,14 @@ export function History() {
   }, [visible]);
 
   const view = load.kind === "ready" ? load.view : null;
-  const topic = view?.topics.find(({ topicId }) => topicId === chosen) ?? view?.topics.find(({ points }) => points.length > 0) ?? view?.topics[0];
 
   return (
     <main class="screen" aria-busy={load.kind === "loading"}>
       <h1>記録</h1>
       {view && (
         <>
-          {view.topics.length > 0 && topic ? (
-            <>
-              <div class="chips" role="group" aria-label="測るお題">
-                {view.topics.map(({ topicId, title }) => (
-                  <button
-                    type="button"
-                    key={topicId}
-                    class="chip"
-                    aria-pressed={topicId === topic.topicId}
-                    onClick={() => setChosen(topicId)}
-                  >
-                    {title}
-                  </button>
-                ))}
-              </div>
-              <Measured topic={topic} />
-            </>
+          {view.topics.length > 0 ? (
+            <Measured topics={view.topics} chosen={chosen} onChoose={setChosen} />
           ) : (
             <div class="message">
               <p>測るお題がない。設定で、測る録音のお題を足す。</p>
@@ -82,83 +66,150 @@ export function History() {
   );
 }
 
-const LINE = { width: 318, height: 140, top: 28, bottom: 30, side: 30 };
+const LINE = { width: 318, height: 160, top: 28, bottom: 30, side: 30 };
+/** 線に色を分けるお題の数。これより後のお題の線は、--muted で描く。 */
+const SERIES_COLORS = 4;
 
-function Measured({ topic }: { topic: TopicHistory }) {
-  const { points } = topic;
-  const dots = lineDots(
-    points.map(({ numbers }) => numbers.wordsPerMinute),
+/**
+ * 測るお題の 1 分あたりの語数を、お題ごとの線にして 1 つのグラフに重ねる。色はお題の並びで決め、外したお題があっても変えない。
+ * 札（凡例）を押すと、そのお題の線だけを色で残してほかを灰にし、値と日付と回ごとの表を出す。もう一度押すと全部に戻る。
+ * 測ったお題が 1 つだけなら、初めからそのお題を選んでおく。
+ */
+function Measured({ topics, chosen, onChoose }: { topics: readonly TopicHistory[]; chosen: string | null; onChoose: (topicId: string | null) => void }) {
+  const series = topics.flatMap((topic, i) => (topic.points.length > 0 ? [{ topic, color: i < SERIES_COLORS ? String(i + 1) : "other" }] : []));
+  const waiting = topics.filter(({ points }) => points.length === 0).map(({ title }) => title);
+  const focused = series.length === 1 ? series[0] : series.find(({ topic }) => topic.topicId === chosen);
+  const dots = seriesDots(
+    series.map(({ topic }) => topic.points.map(({ day, numbers }) => ({ day, value: numbers.wordsPerMinute }))),
     LINE,
   );
-  // 点が多いときは、最初と最後と、いちばん高い点だけに値と日付を書く。
-  const highest = Math.max(...dots.map(({ value }) => value));
-  const labeled = (i: number) => points.length <= 6 || i === 0 || i === points.length - 1 || dots[i]?.value === highest;
+  const count = series.reduce((sum, { topic }) => sum + topic.points.length, 0);
   const baseline = LINE.height - LINE.bottom + 6;
+  const days = series.flatMap(({ topic }) => topic.points.map(({ day }) => day)).sort();
+  const firstDay = days[0];
+  const lastDay = days[days.length - 1];
+  // 選んだ線を最後に描き、ほかの線の上に出す。
+  const order = series.map((_, i) => i).sort((a, b) => Number(series[a] === focused) - Number(series[b] === focused));
   return (
-    <section class="chart-card">
+    <section class="chart-card measured">
       <header>
         <h2>1 分あたりの語数</h2>
-        <span>測る録音 {points.length} 回</span>
+        <span>測る録音 {count} 回</span>
       </header>
-      {points.length === 0 ? (
-        <p class="chart-empty">まだ測っていない。録音の画面で、このお題を録る。</p>
+      {series.length === 0 ? (
+        <p class="chart-empty">まだ測っていない。録音の画面で、測るお題を録る。</p>
       ) : (
         <>
-          <div class="graph chart">
-            <svg
-              viewBox={`0 0 ${LINE.width} ${LINE.height}`}
-              role="img"
-              aria-label={`1 分あたりの語数は、${points.map(({ numbers }) => numbers.wordsPerMinute).join("、")}`}
-            >
+          <div class="chips legend" role="group" aria-label="お題">
+            {series.map(({ topic, color }) => (
+              <button
+                type="button"
+                key={topic.topicId}
+                class="chip"
+                data-series={color}
+                aria-pressed={topic === focused?.topic}
+                disabled={series.length === 1}
+                onClick={() => onChoose(topic === focused?.topic ? null : topic.topicId)}
+              >
+                <span class="swatch" aria-hidden="true" />
+                {topic.title}
+              </button>
+            ))}
+          </div>
+          <div class="graph chart" data-focused={String(focused !== undefined)}>
+            <svg viewBox={`0 0 ${LINE.width} ${LINE.height}`} role="img" aria-label={chartLabel(series.map(({ topic }) => topic))}>
               <line class="axis" x1="0" y1={baseline} x2={LINE.width} y2={baseline} />
-              {dots.length > 1 && <polyline class="line" points={dots.map(({ x, y }) => `${x},${y}`).join(" ")} />}
-              {points.map(({ recordingId, day }, i) => {
-                const dot = dots[i];
+              {focused === undefined && firstDay && lastDay && (
+                <>
+                  <text class="date" x={LINE.side} y={LINE.height - 8} text-anchor="middle">
+                    {shortDate(firstDay)}
+                  </text>
+                  {lastDay !== firstDay && (
+                    <text class="date" x={LINE.width - LINE.side} y={LINE.height - 8} text-anchor="middle">
+                      {shortDate(lastDay)}
+                    </text>
+                  )}
+                </>
+              )}
+              {order.map((index) => {
+                const entry = series[index];
+                const line = dots[index] ?? [];
+                if (!entry) return null;
+                const muted = focused !== undefined && entry !== focused;
                 return (
-                  dot && (
-                    <g key={recordingId}>
-                      <circle class="dot" cx={dot.x} cy={dot.y} r="5" />
-                      {labeled(i) && (
-                        <>
-                          <text class="value" x={dot.x} y={dot.y - 12} text-anchor="middle">
-                            {dot.value}
-                          </text>
-                          <text class="date" x={dot.x} y={LINE.height - 8} text-anchor="middle">
-                            {shortDate(day)}
-                          </text>
-                        </>
-                      )}
-                    </g>
-                  )
+                  <g key={entry.topic.topicId} class="series" data-series={muted ? "muted" : entry.color}>
+                    {line.length > 1 && <polyline class="line" points={line.map(({ x, y }) => `${x},${y}`).join(" ")} />}
+                    {line.map((dot, i) => (
+                      <circle key={entry.topic.points[i]?.recordingId} class="dot" cx={dot.x} cy={dot.y} r="5" />
+                    ))}
+                    {entry === focused && <Labels points={entry.topic.points} dots={line} />}
+                  </g>
                 );
               })}
             </svg>
           </div>
-          <table class="numbers">
-            <thead>
-              <tr>
-                <th scope="col">回</th>
-                <th scope="col">語/分</th>
-                <th scope="col">沈黙</th>
-                <th scope="col">間違い</th>
-              </tr>
-            </thead>
-            <tbody>
-              {points.map(({ recordingId, numbers, mistakes }, i) => (
-                <tr key={recordingId} data-latest={String(i === points.length - 1)}>
-                  <th scope="row">
-                    <a href={`#recording/${recordingId}`}>{i + 1} 回目</a>
-                  </th>
-                  <td>{numbers.wordsPerMinute}</td>
-                  <td>{numbers.silences}</td>
-                  <td>{mistakes ?? <span aria-label="添削していない">-</span>}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {focused ? (
+            <Numbers points={focused.topic.points} />
+          ) : (
+            <p class="chart-empty">お題の札を押すと、そのお題の値と回ごとの数を出す。</p>
+          )}
         </>
       )}
+      {series.length > 0 && waiting.length > 0 && <p class="chart-empty">まだ測っていないお題: {waiting.join("、")}</p>}
     </section>
+  );
+}
+
+function chartLabel(topics: readonly TopicHistory[]): string {
+  return topics.map(({ title, points }) => `${title}は${points.map(({ numbers }) => numbers.wordsPerMinute).join("、")}`).join("。");
+}
+
+/** 選んだ線の値と日付。点が多いときは、最初と最後と、いちばん高い点だけに書く。 */
+function Labels({ points, dots }: { points: readonly MeasuredPoint[]; dots: readonly Dot[] }) {
+  const highest = Math.max(...dots.map(({ value }) => value));
+  const labeled = (i: number) => points.length <= 6 || i === 0 || i === points.length - 1 || dots[i]?.value === highest;
+  return (
+    <>
+      {dots.map((dot, i) =>
+        labeled(i) ? (
+          <g key={points[i]?.recordingId}>
+            <text class="value" x={dot.x} y={dot.y - 12} text-anchor="middle">
+              {dot.value}
+            </text>
+            <text class="date" x={dot.x} y={LINE.height - 8} text-anchor="middle">
+              {points[i] && shortDate(points[i].day)}
+            </text>
+          </g>
+        ) : null,
+      )}
+    </>
+  );
+}
+
+function Numbers({ points }: { points: readonly MeasuredPoint[] }) {
+  return (
+    <table class="numbers">
+      <thead>
+        <tr>
+          <th scope="col">回</th>
+          <th scope="col">語/分</th>
+          <th scope="col">沈黙</th>
+          <th scope="col">間違い</th>
+        </tr>
+      </thead>
+      <tbody>
+        {points.map(({ recordingId, numbers, mistakes }, i) => (
+          <tr key={recordingId} data-latest={String(i === points.length - 1)}>
+            <th scope="row">
+              <a href={`#recording/${recordingId}`}>{i + 1} 回目</a>
+            </th>
+            <td>{numbers.wordsPerMinute}</td>
+            <td>{numbers.silences}</td>
+            <td>{mistakes ?? <span aria-label="添削していない">-</span>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

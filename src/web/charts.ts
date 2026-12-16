@@ -1,5 +1,7 @@
 // 記録の画面の、折れ線と棒の置き場所。描くのは History.tsx で、ここは数を座標に直すだけ。
 
+import { type Day, daysBetween } from "../domain/day.ts";
+
 export interface Box {
   readonly width: number;
   readonly height: number;
@@ -15,20 +17,32 @@ export interface Dot {
   readonly value: number;
 }
 
+export interface DayValue {
+  readonly day: Day;
+  readonly value: number;
+}
+
 /**
- * 回ごとの値を、左から等しい間隔で並べる。縦は値の幅に合わせ、1 点だけ・どれも同じ値なら真ん中に置く。
- * 縦の目盛りを 0 から始めないのは、回ごとの小さな伸びを見せるため。値はそれぞれの点に書く。
+ * いくつかの線の点を、同じ目盛りで置く。横は日付で、いちばん古い日を左の余白、いちばん新しい日を右の余白に置き、
+ * どの点も同じ日なら真ん中に置く。縦は全部の線の値の幅に合わせ、どれも同じ値なら真ん中に置く。
+ * 縦の目盛りを 0 から始めないのは、回ごとの小さな伸びを見せるため。
  */
-export function lineDots(values: readonly number[], { width, height, top, bottom, side }: Box): Dot[] {
+export function seriesDots(series: readonly (readonly DayValue[])[], { width, height, top, bottom, side }: Box): Dot[][] {
+  const all = series.flat();
+  if (all.length === 0) return series.map(() => []);
+  const values = all.map(({ value }) => value);
   const low = Math.min(...values);
   const high = Math.max(...values);
+  const first = all.reduce((a, b) => (b.day < a.day ? b : a)).day;
+  const span = Math.max(...all.map(({ day }) => daysBetween(first, day)));
   const inner = height - top - bottom;
-  const step = values.length > 1 ? (width - side * 2) / (values.length - 1) : 0;
-  return values.map((value, i) => ({
-    x: values.length > 1 ? side + i * step : width / 2,
-    y: high === low ? top + inner / 2 : top + ((high - value) / (high - low)) * inner,
-    value,
-  }));
+  return series.map((points) =>
+    points.map(({ day, value }) => ({
+      x: span > 0 ? side + (daysBetween(first, day) / span) * (width - side * 2) : width / 2,
+      y: high === low ? top + inner / 2 : top + ((high - value) / (high - low)) * inner,
+      value,
+    })),
+  );
 }
 
 export interface Bar {

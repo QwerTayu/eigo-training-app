@@ -14,6 +14,10 @@
   --mint: oklch(82% 0.15 152);
   --mint-deep: oklch(48% 0.12 155);
   --coral: oklch(70% 0.2 22);
+  --series-1: oklch(50% 0.15 258);
+  --series-2: oklch(66% 0.16 50);
+  --series-3: oklch(62% 0.12 170);
+  --series-4: oklch(50% 0.17 340);
   --shadow: oklch(20% 0.014 255 / 0.3);
   --scrim: oklch(20% 0.014 255 / 0.42);
   --font: "Fredoka", "Zen Maru Gothic", ui-rounded, sans-serif;
@@ -1734,6 +1738,62 @@ h1 {
   font-family: var(--font);
   font-size: 12px;
   font-weight: 500;
+}
+
+/* 測るお題の線。色はお題の並びで決め、選んだ線があればほかを灰にする。 */
+[data-series="1"] {
+  --series: var(--series-1);
+}
+
+[data-series="2"] {
+  --series: var(--series-2);
+}
+
+[data-series="3"] {
+  --series: var(--series-3);
+}
+
+[data-series="4"] {
+  --series: var(--series-4);
+}
+
+[data-series="other"] {
+  --series: var(--muted);
+}
+
+[data-series="muted"] {
+  --series: var(--rule);
+}
+
+.series .line {
+  stroke: var(--series);
+}
+
+.series .dot {
+  stroke: var(--series);
+}
+
+.legend {
+  padding: 4px 16px 8px;
+}
+
+.legend .chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.swatch {
+  flex: none;
+  width: 18px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--series);
+}
+
+.legend .chip[aria-pressed="true"] .swatch {
+  box-shadow: 0 0 0 2px var(--card);
 }
 
 .numbers {
