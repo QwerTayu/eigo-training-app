@@ -4,7 +4,7 @@ import { FAILURE_TEXT, type Failure, failureOf, fetchToday } from "./api.ts";
 import { dailyNote, formatDay, nextReason, range } from "./format.ts";
 import { CheckIcon, PlusIcon } from "./icons.tsx";
 import { PracticeSheet } from "./PracticeSheet.tsx";
-import { ACTIVITY } from "./practice-sheet.ts";
+import { ACTIVITY, screenOf } from "./practice-sheet.ts";
 
 type Load =
   | { readonly kind: "loading" }
@@ -113,7 +113,7 @@ export function Today() {
 
 function Page({ view, onOpen }: { view: TodayView; onOpen: Open }) {
   const { next } = view;
-  const activity = next?.item.cadence === "daily" ? next.item.activity : undefined;
+  const activity = next ? screenOf(next.item) : undefined;
   const reason = next?.reason && <small>{nextReason(next.reason)}</small>;
   return (
     <>

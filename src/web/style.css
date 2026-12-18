@@ -2910,6 +2910,7 @@ html:has(.sheet[open]) {
 
 .call-pick {
   min-height: 44px;
+  cursor: pointer;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2952,4 +2953,39 @@ html:has(.sheet[open]) {
 
 .call-result:empty {
   display: none;
+}
+
+/* 練習のシートの中に置く、通話のまとめを貼る欄。シートの中身と同じ幅で、枠を付けない。 */
+.call-notes.in-sheet .call-body {
+  padding: 0;
+}
+
+.call-items {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.call-items ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.call-items .call-pick span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+.call-items .call-pick small {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.call-items input:disabled + span {
+  color: var(--muted);
 }

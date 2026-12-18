@@ -62,7 +62,7 @@ type Notify = (text: string) => void;
 
 const NOTICE_MS = 6000;
 
-const ACTIVITY_NAME: Readonly<Record<Activity, string>> = { cards: "カードの画面", recording: "録音の画面" };
+const ACTIVITY_NAME: Readonly<Record<Activity, string>> = { cards: "カードの画面", recording: "録音の画面", call: "通話のまとめ" };
 const ACTIVITIES = Object.keys(ACTIVITY_NAME) as Activity[];
 
 /** 保存していない書きかけ。ほかの画面に移って戻っても残す。アプリを読み込み直すと消える。 */
@@ -535,7 +535,10 @@ function MenuSection({ menu, onSaved, notify }: { menu: Menu; onSaved: (menu: Me
 
       <div class="settings-sub" role="group" aria-labelledby="links-title">
         <h3 id="links-title">画面と結び付ける練習</h3>
-        <p class="hint">その画面で練習した分を、選んだ毎日の練習に記録する。1 つの練習に結び付ける画面は 1 つまで。</p>
+        <p class="hint">
+          その画面で練習した分を、選んだ毎日の練習に記録する。通話のまとめを結び付けた練習のシートには、まとめを貼る欄が出て、通話の分をその練習に記録する。1
+          つの練習に結び付けるものは 1 つまで。
+        </p>
         {ACTIVITIES.map((activity) => (
           <div class="field" key={activity}>
             <label class="field-label" for={`link-${activity}`}>

@@ -97,9 +97,9 @@ export const logPractice = (itemId: string, amount: number, attached: SourceLog 
       : { source: attached.source, ...(attached.difficulty === null ? {} : { difficulty: attached.difficulty }) }),
     ...(part === null ? {} : { part }),
   });
-/** 通話のまとめを、今日の記録 1 件と、選んだ表現のカードにする。毎週の練習なら `minutes` は数えない。 */
-export const sendCallNotes = (itemId: string, minutes: number, cards: readonly CallCard[]) =>
-  write<{ today: TodayView; added: number; skipped: number }>("/api/call-notes", { itemId, minutes, cards });
+/** 通話のまとめを、練習ごとの今日の記録と、選んだ表現のカードにする。毎日の練習には `minutes` 分、毎週の練習には 1 回を付ける。 */
+export const sendCallNotes = (itemIds: readonly string[], minutes: number, cards: readonly CallCard[]) =>
+  write<{ today: TodayView; added: number; skipped: number }>("/api/call-notes", { itemIds, minutes, cards });
 export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", { entryId });
 /** 記録を全部消す。メニュー・設定・場面から作ったカードの文は残る。 */
 export const resetRecords = () => write<TodayView>("/api/records/reset", {});

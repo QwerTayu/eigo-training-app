@@ -2,7 +2,7 @@
 import type { Day } from "../domain/day.ts";
 import type { JobErrorReason } from "../domain/jobs.ts";
 import type { Candidate, MaterialLevel, MaterialsView } from "../domain/materials.ts";
-import { type Activity, MAX_AMOUNT, type MinutesTarget, type PracticeItem } from "../domain/menu.ts";
+import { MAX_AMOUNT, type MinutesTarget, type PracticeItem, type ScreenActivity } from "../domain/menu.ts";
 import { InvalidInput } from "../domain/parse.ts";
 import { type Difficulty, type ItemSource, parseSource, type Source } from "../domain/sources.ts";
 import type { DailyProgress, WeeklyProgress } from "../domain/today.ts";
@@ -12,10 +12,15 @@ import { shortDate } from "./recording-screen.ts";
 export type Progress = DailyProgress | WeeklyProgress;
 
 /** アプリの中で練習する画面。シートと、今日の画面の下のボタンから進む。 */
-export const ACTIVITY: Readonly<Record<Activity, { hash: string; next: string; start: string; without: string }>> = {
+export const ACTIVITY: Readonly<Record<ScreenActivity, { hash: string; next: string; start: string; without: string }>> = {
   cards: { hash: "#cards", next: "カードの続きから", start: "カードの画面で始める", without: "カードを使わずに" },
   recording: { hash: "#recording", next: "録音の画面へ", start: "録音の画面で始める", without: "録音せずに" },
 };
+
+/** 練習を結び付けた、アプリの中の画面。通話のまとめを結び付けた練習と、結び付けていない練習は undefined。 */
+export function screenOf(item: PracticeItem): ScreenActivity | undefined {
+  return item.cadence === "daily" && item.activity !== "call" ? item.activity : undefined;
+}
 
 export const unitOf = (item: PracticeItem) => (item.cadence === "daily" ? "分" : "回");
 

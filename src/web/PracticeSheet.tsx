@@ -5,6 +5,7 @@ import type { Candidate, MaterialsView } from "../domain/materials.ts";
 import { DIFFICULTIES, type Difficulty, dayWith, type ItemSource, MAX_MEMO } from "../domain/sources.ts";
 import type { TodayView } from "../domain/today.ts";
 import { FAILURE_TEXT, type Failure, failureOf, fetchItemSources, fetchMaterials, findMaterials, logPractice, undoEntry } from "./api.ts";
+import { CallNotes } from "./CallNotes.tsx";
 import { handOffSource } from "./handoff.ts";
 import {
   ACTIVITY,
@@ -19,6 +20,7 @@ import {
   type Progress,
   picksOf,
   readSourceInput,
+  screenOf,
   sheetNote,
   unitOf,
   withChoice,
@@ -67,7 +69,8 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   const { item, lastEntry } = progress;
   const daily = item.cadence === "daily";
   const unit = unitOf(item);
-  const activity = item.cadence === "daily" ? item.activity : undefined;
+  const activity = screenOf(item);
+  const call = item.cadence === "daily" && item.activity === "call";
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const urlField = useRef<HTMLInputElement>(null);
@@ -241,7 +244,9 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
   const canPaste = typeof navigator.clipboard?.readText === "function";
   const logLabel = activity
     ? `${ACTIVITY[activity].without} ${amount} ${unit}を記録`
-    : daily
+    : call
+      ? `まとめを貼らずに ${amount} 分を記録`
+      : daily
       ? `終わった、${amount} 分を記録`
       : "1 回を記録";
 
@@ -489,6 +494,15 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
           </a>
         )}
 
+        {call && (
+          <CallNotes
+            itemId={item.id}
+            onLogged={(text, view) => {
+              void apply(() => Promise.resolve(view)).then(() => onLogged(text));
+            }}
+          />
+        )}
+
         {daily && <Watch itemId={item.id} onStop={setMinutes} />}
 
         {item.cadence === "daily" && (
@@ -512,7 +526,7 @@ export function PracticeSheet({ progress, today, busy, apply, onLogged, onClose 
           </fieldset>
         )}
 
-        <button type="button" class={activity ? "plain stock log" : "next stock"} aria-disabled={busy} onClick={() => void log()}>
+        <button type="button" class={activity || call ? "plain stock log" : "next stock"} aria-disabled={busy} onClick={() => void log()}>
           {logLabel}
         </button>
 

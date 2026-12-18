@@ -118,7 +118,7 @@ export function menuDraft(menu: Menu): MenuDraft {
       takesSource,
       parts: parts.map(({ id: partId, name, questions, grammar }) => ({ id: partId, name, questions: String(questions), grammar })),
     })),
-    links: { cards: itemFor(menu, "cards")?.id ?? null, recording: itemFor(menu, "recording")?.id ?? null },
+    links: { cards: itemFor(menu, "cards")?.id ?? null, recording: itemFor(menu, "recording")?.id ?? null, call: itemFor(menu, "call")?.id ?? null },
   };
 }
 
@@ -155,7 +155,11 @@ export function removeItem(draft: MenuDraft, id: string): MenuDraft {
 }
 
 function unlink(links: MenuDraft["links"], id: string): MenuDraft["links"] {
-  return { cards: links.cards === id ? null : links.cards, recording: links.recording === id ? null : links.recording };
+  return {
+    cards: links.cards === id ? null : links.cards,
+    recording: links.recording === id ? null : links.recording,
+    call: links.call === id ? null : links.call,
+  };
 }
 
 /** 書きかけのメニューを、帳面に送るメニューにする。形が違えば InvalidInput。 */

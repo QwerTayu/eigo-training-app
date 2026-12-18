@@ -45,8 +45,20 @@ const HISTORY: HistoryView = {
   again: { missed: [], slow: 0 },
 };
 
-const item = (id: string, label: string, cadence: "daily" | "weekly") => ({
-  item: { id, label, cadence, optional: false, steps: [], takesSource: false, parts: [] },
+const item = (id: string, label: string, cadence: "daily" | "weekly", extra: object = {}) => ({
+  item: {
+    id,
+    label,
+    cadence,
+    target: cadence === "daily" ? { kind: "minutes", min: 10 } : { kind: "times", min: 1, max: 2 },
+    optional: false,
+    steps: [],
+    takesSource: false,
+    parts: [],
+    ...extra,
+  },
+  part: null,
+  ...(cadence === "daily" ? { minutes: 0, met: false, lastEntry: null } : { count: 0, met: false, lastEntry: null }),
 });
 /** 画面が読むのは、練習の一覧と今日の日だけ。 */
 const TODAY_VIEW = {
@@ -54,7 +66,7 @@ const TODAY_VIEW = {
   minutes: 0,
   goal: 30,
   streak: 0,
-  daily: [item("shadowing", "シャドーイング", "daily")],
+  daily: [item("shadowing", "シャドーイング", "daily"), item("call", "通話で話す", "daily", { optional: true, activity: "call" })],
   weekly: [item("talk", "英語で人と話す", "weekly")],
   next: null,
 };
@@ -134,7 +146,7 @@ const fill = (page: Page, selector: string, value: string) =>
 async function paste(page: Page, text: string) {
   await page.click(".call-notes > summary");
   await fill(page, "#call-notes-text", text);
-  await page.waitForSelector("#call-notes-item");
+  await page.waitForSelector(".call-items");
 }
 
 const rows = (page: Page) =>
@@ -148,16 +160,31 @@ const rows = (page: Page) =>
   );
 const text = (page: Page, selector: string) => js<string | null>(page, `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
 const value = (page: Page, selector: string) => js<string>(page, `document.querySelector(${JSON.stringify(selector)}).value`);
+const items = (page: Page) =>
+  js<{ label: string; checked: boolean; disabled: boolean }[]>(
+    page,
+    `[...document.querySelectorAll(".call-items .call-pick")].map((pick) => ({
+      label: pick.querySelector("span").firstChild.textContent,
+      checked: pick.querySelector("input").checked,
+      disabled: pick.querySelector("input").disabled,
+    }))`,
+  );
 const disabled = (page: Page) => js<boolean>(page, `document.querySelector(".call-notes .next").disabled`);
 
 describe.skipIf(!existsSync(CHROME))("記録の画面の、通話のまとめを貼る欄", () => {
-  test("貼ると通話の日と分と表現を出し、毎週の練習に 1 回と、選んだ表現のカードを送る", async () => {
+  test("貼ると通話の日と分と表現を出し、通話を結び付けた練習に分と、毎週の練習に 1 回と、選んだ表現のカードを送る", async () => {
     sent.length = 0;
     const page = await openHistory();
     expect(await js<boolean>(page, `document.querySelector(".call-notes").open`)).toBe(false);
     await paste(page, NOTES);
     expect(await text(page, ".call-session")).toBe("1月5日の通話・30 分。記録は今日（1月6日）の分として付ける。");
-    expect(await value(page, "#call-notes-item")).toBe("talk");
+    // 通話を結び付けた練習と、いちばん上の毎週の練習を選んでおく。2 つ選んでいる間は、ほかは選べない。
+    expect(await items(page)).toEqual([
+      { label: "シャドーイング", checked: false, disabled: true },
+      { label: "通話で話す", checked: true, disabled: false },
+      { label: "英語で人と話す", checked: true, disabled: false },
+    ]);
+    expect(await value(page, "#call-notes-minutes")).toBe("30");
     expect(await rows(page)).toEqual([
       { en: "tough call", chosen: true, ja: "決めにくい選択" },
       { en: "The color fades in the sun.", chosen: true, ja: "日に当たると色があせる" },
@@ -172,7 +199,7 @@ describe.skipIf(!existsSync(CHROME))("記録の画面の、通話のまとめを
     await page.waitForFunction(`document.querySelector(".call-result").textContent !== ""`);
     expect(sent).toEqual([
       {
-        itemId: "talk",
+        itemIds: ["call", "talk"],
         minutes: 30,
         cards: [
           { ja: "決めにくい選択", en: "tough call" },
@@ -180,11 +207,11 @@ describe.skipIf(!existsSync(CHROME))("記録の画面の、通話のまとめを
         ],
       },
     ]);
-    expect(await text(page, ".call-result")).toBe("英語で人と話すを 1 回記録した。カードを 2 枚足した（1 枚はもうあった）。");
+    expect(await text(page, ".call-result")).toBe("通話で話す 30 分と英語で人と話す 1 回を記録した。カードを 2 枚足した（1 枚はもうあった）。");
     expect(await value(page, "#call-notes-text")).toBe("");
   });
 
-  test("日本語の空いた表現を選ぶと送れず、書くと送れる。毎日の練習を選ぶと分の欄を出す", async () => {
+  test("日本語の空いた表現を選ぶと送れず、書くと送れる。毎日の練習を外すと分の欄を消し、練習が空なら送れない", async () => {
     const page = await openHistory();
     await paste(page, NOTES);
     await page.click("#call-phrase-2");
@@ -195,8 +222,11 @@ describe.skipIf(!existsSync(CHROME))("記録の画面の、通話のまとめを
     await page.type(".call-phrase:nth-child(3) input.text", "忘年会");
     expect(await disabled(page)).toBe(false);
 
-    await page.select("#call-notes-item", "shadowing");
-    expect(await value(page, "#call-notes-minutes")).toBe("30");
+    await page.click(".call-items li:nth-child(2) input");
+    expect(await page.$("#call-notes-minutes")).toBeNull();
+    await page.click(".call-items li:nth-child(3) input");
+    expect(await text(page, ".call-notes .problem")).toBe("付ける練習を選ぶ。");
+    expect(await disabled(page)).toBe(true);
   });
 
   test("見出しのない文を貼ると、形を書いた一言だけを出す", async () => {
@@ -212,5 +242,39 @@ describe.skipIf(!existsSync(CHROME))("記録の画面の、通話のまとめを
     await page.setViewport({ width: 375, height: 812, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
     await paste(page, NOTES.replace("The color fades in the sun.", "He went to the station in September and came back home in December by train."));
     expect(await js<number>(page, "document.documentElement.scrollWidth")).toBeLessThanOrEqual(375);
+  });
+
+  test("通話のまとめを結び付けた練習のシートで貼ると、記録してシートを閉じ、知らせを出す", { timeout: 30_000 }, async () => {
+    sent.length = 0;
+    const context = await browser.createBrowserContext();
+    const page = await context.newPage();
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await page.goto(`${base}/#today`);
+    await page.waitForSelector(".item");
+    const rowsOnToday = await page.$$(".item");
+    let opened = false;
+    for (const row of rowsOnToday) {
+      if ((await row.evaluate((element) => element.textContent ?? "")).includes("通話で話す")) {
+        await row.click();
+        opened = true;
+        break;
+      }
+    }
+    expect(opened).toBe(true);
+    await page.waitForSelector(".sheet .call-notes.in-sheet");
+    expect(await text(page, ".sheet .log")).toBe("まとめを貼らずに 10 分を記録");
+    await fill(page, "#call-notes-text", NOTES);
+    await page.waitForSelector(".call-items");
+    expect((await items(page)).filter(({ checked }) => checked).map(({ label }) => label)).toEqual(["通話で話す", "英語で人と話す"]);
+    if (SHOTS) {
+      // シートが下から出きってから、画面の範囲だけを撮る。
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      await page.screenshot({ path: join(SHOTS, "call-sheet.png") });
+    }
+    await page.click(".sheet .call-notes .next");
+    await page.waitForSelector(".toast");
+    expect(await text(page, ".toast")).toBe("通話で話す 30 分と英語で人と話す 1 回を記録した。カードを 2 枚足した（1 枚はもうあった）。");
+    expect(await js<boolean>(page, `document.querySelector(".sheet")?.open ?? false`)).toBe(false);
+    expect(sent).toMatchObject([{ itemIds: ["call", "talk"], minutes: 30 }]);
   });
 });
