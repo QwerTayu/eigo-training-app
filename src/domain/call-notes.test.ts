@@ -13,6 +13,10 @@ const NOTES = `# 英語練習まとめ（2026-01-05 通話・約30分）
 - **lingering** — 「長く残る」。例：The smell lingers in the room.
 - **fade の例文** — "The color fades in the sun."
 
+## 言い直してもらったもの
+
+- **I don't have enough money.** — 「お金が足りない」。言ったのは: I have no money enough
+
 ## その他出てきた表現・アドバイス
 
 - **fill out the form** — フォームに記入する
@@ -53,6 +57,7 @@ describe("parseCallNotes", () => {
       "tough call",
       "lingering",
       "The color fades in the sun.",
+      "I don't have enough money.",
       "fill out the form",
       "right / light",
       "She moved to Osaka in April.",
@@ -65,6 +70,14 @@ describe("parseCallNotes", () => {
   it("「」があれば、その中を日本語の面にして選んでおく", () => {
     expect(notes.phrases[0]).toEqual({ en: "tough call", ja: "決めにくい選択", note: "「決めにくい選択」。迷う場面で使う。", suggested: true });
     expect(notes.phrases[1]).toMatchObject({ en: "lingering", ja: "長く残る", suggested: true });
+  });
+
+  it("言い直してもらった文も、「」の訳を日本語の面にして選んでおく", () => {
+    expect(notes.phrases.find(({ en }) => en.startsWith("I don't"))).toMatchObject({
+      ja: "お金が足りない",
+      note: "「お金が足りない」。言ったのは: I have no money enough",
+      suggested: true,
+    });
   });
 
   it("短い訳だけの行は、そのまま日本語の面にして選んでおく", () => {
@@ -95,7 +108,7 @@ describe("parseCallNotes", () => {
   });
 
   it("Windows の改行でも読む", () => {
-    expect(parseCallNotes(NOTES.replace(/\n/g, "\r\n")).phrases).toHaveLength(9);
+    expect(parseCallNotes(NOTES.replace(/\n/g, "\r\n")).phrases).toHaveLength(10);
   });
 });
 

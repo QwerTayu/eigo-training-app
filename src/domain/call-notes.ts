@@ -8,13 +8,16 @@ import { InvalidInput, readRecord, readText } from "./parse.ts";
  * # 英語練習まとめ（2026-01-05 通話・約30分）
  * ## 聞き直したもの（意味を質問した表現）
  * - **tough call** — 「決めにくい選択」。迷う場面で使う。
+ * ## 言い直してもらったもの
+ * - **I don't have enough money.** — 「お金が足りない」。言ったのは: I have no money enough
  * ## その他出てきた表現・アドバイス
  * - **fill out the form** — フォームに記入する
  * ## 話した内容（メモ）
  * ## フィードバック
  * ```
  *
- * 記録に付けるのは、通話の日と分。カードの候補にするのは、表現の見出しの下の `- **英語** — 日本語` の行。
+ * 記録に付けるのは、通話の日と分。カードの候補にするのは、聞き直したもの・言い直してもらったもの・表現の見出しの下の
+ * `- **英語** — 「日本語」` の行。
  */
 
 /** まとめの 1 回分の通話。見出しに日付や分がなければ null。 */
@@ -66,7 +69,7 @@ export function parseCallNotes(markdown: string): CallNotes {
     }
     const section = /^##\s+(.+)$/.exec(line);
     if (section?.[1] !== undefined) {
-      collecting = /聞き直した|表現/.test(section[1]);
+      collecting = /聞き直した|言い直して|表現/.test(section[1]);
       continue;
     }
     if (!collecting) continue;
