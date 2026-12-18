@@ -108,6 +108,52 @@ describe("GET /api/today", () => {
   });
 });
 
+describe("POST /api/call-notes", () => {
+  const cardsOf = async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    return [...(await storage.exec<{ scene: string; ja: string; en: string }>("SELECT scene, ja, en FROM cards ORDER BY id"))];
+  };
+  beforeEach(async () => {
+    const storage = await app.getWorker().getDurableObjectStorage("NOTEBOOK", { name: "me" });
+    await storage.exec("DELETE FROM cards");
+  });
+
+  test("毎週の練習に 1 回を付け、選んだ表現をカードにする。同じ英文のカードは 2 枚目を作らない", async () => {
+    const body = { itemId: "talk", minutes: 30, cards: [{ ja: "決めにくい選択", en: "tough call" }, { ja: "お金を貯める", en: "save up money" }] };
+    const response = await send("/api/call-notes", { method: "POST", body });
+    expect(response.status).toBe(200);
+    const first = (await response.json()) as { today: TodayView; added: number; skipped: number };
+    expect(first).toMatchObject({ added: 2, skipped: 0 });
+    expect(first.today.weekly[0]).toMatchObject({ count: 1 });
+    expect(first.today.minutes).toBe(0);
+    expect(await cardsOf()).toEqual([
+      { scene: "通話のまとめ", ja: "決めにくい選択", en: "tough call" },
+      { scene: "通話のまとめ", ja: "お金を貯める", en: "save up money" },
+    ]);
+
+    const again = (await (await send("/api/call-notes", { method: "POST", body: { ...body, cards: [{ ja: "決めにくい", en: "Tough call." }] } })).json()) as {
+      today: TodayView;
+      added: number;
+      skipped: number;
+    };
+    expect(again).toMatchObject({ added: 0, skipped: 1 });
+    expect(again.today.weekly[0]).toMatchObject({ count: 2 });
+  });
+
+  test("毎日の練習に付けると、通話の分を今日の分に足す", async () => {
+    const response = await send("/api/call-notes", { method: "POST", body: { itemId: "shadowing", minutes: 30, cards: [] } });
+    expect(((await response.json()) as { today: TodayView }).today).toMatchObject({ minutes: 30 });
+  });
+
+  test("ない練習と、形の違うカードは断り、記録もカードも書かない", async () => {
+    expect((await send("/api/call-notes", { method: "POST", body: { itemId: "nothing", minutes: 30, cards: [] } })).status).toBe(400);
+    const reversed = { itemId: "talk", minutes: 30, cards: [{ ja: "tough call", en: "決めにくい選択" }] };
+    expect((await send("/api/call-notes", { method: "POST", body: reversed })).status).toBe(400);
+    expect((await view(await send("/api/today"))).weekly[0]).toMatchObject({ count: 0 });
+    expect(await cardsOf()).toEqual([]);
+  });
+});
+
 describe("POST /api/log", () => {
   test("記録すると、今日の分数・練習ごとの分数・続いた日数が増える", async () => {
     const after = await view(await send("/api/log", { method: "POST", body: { itemId: "shadowing", amount: 10 } }));

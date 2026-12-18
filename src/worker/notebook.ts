@@ -29,6 +29,7 @@ import {
   review,
   todayQueue,
 } from "../domain/cards.ts";
+import { CALL_SCENE, type CallCard } from "../domain/call-notes.ts";
 import { checkPartLog, type PartLog, type PartResult, recentGrammar } from "../domain/book.ts";
 import { addDays, type Day, weekStart } from "../domain/day.ts";
 import { chooseGrammar, type GrammarAnswer, type GrammarId, isGrammarId } from "../domain/grammar.ts";
@@ -109,6 +110,11 @@ import { type PushResult, type PushSubscription, sendPush } from "./web-push.ts"
 export type Outcome = { readonly view: TodayView } | { readonly refused: "unknownItem" | "unknownPart" | "badRequest" | "notUndoable" };
 
 /** 文を作る仕事を頼んだときの答え。LLM の設定が足りなければ、並べずに断る。 */
+/** 通話のまとめを書いた結果。足したカードと、もうあって飛ばしたカードの枚数。 */
+export type CallNotesOutcome =
+  | { readonly view: TodayView; readonly added: number; readonly skipped: number }
+  | { readonly refused: "unknownItem" };
+
 export type JobOutcome = { readonly job: Job } | { readonly refused: "misconfigured"; readonly problem: string };
 
 /** 録音を置いたときの答え。設定にないお題なら断る。 */
@@ -521,6 +527,21 @@ export class Notebook extends DurableObject<Env> {
       part?.questions ?? null,
     );
     return { view: this.today(today) };
+  }
+
+  /**
+   * 英会話の通話のまとめを、記録 1 件と、選んだ表現のカードにする。記録は今日の分で、数え方は練習のもの（毎週なら 1 回、毎日なら分）。
+   * カードの場面は CALL_SCENE で、帳面にもう同じ英文があるものは飛ばす。記録とカードは一緒に書き、どちらかだけにはしない。
+   */
+  addCallNotes(today: Day, itemId: string, minutes: number, cards: readonly CallCard[], now: number): CallNotesOutcome {
+    const item = this.menu().find(({ id }) => id === itemId);
+    if (!item) return { refused: "unknownItem" };
+    return this.ctx.storage.transactionSync(() => {
+      this.log(today, itemId, item.target.kind === "times" ? 1 : minutes, now);
+      const drafts = cards.map(({ ja, en }) => ({ scene: CALL_SCENE, ja, en, alt: null, grammar: null, phrase: null, origin: null }));
+      const { added, skipped } = this.#addCards(drafts, { jobId: null, level: null }, now);
+      return { view: this.today(today), added, skipped };
+    });
   }
 
   /** 教材を付けた記録。新しい順に RECENT_SOURCES まで。`url` があれば、その教材の記録だけ。 */
@@ -1695,7 +1716,7 @@ export class Notebook extends DurableObject<Env> {
    */
   #addCards(
     drafts: readonly CardDraft[],
-    { jobId, level }: { readonly jobId: JobId; readonly level: Level | null },
+    { jobId, level }: { readonly jobId: JobId | null; readonly level: Level | null },
     now: number,
     limit = drafts.length,
   ): GenerateCardsResult {

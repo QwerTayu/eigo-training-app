@@ -1,5 +1,6 @@
 import { parseCardReply } from "../domain/again-reasons.ts";
 import { parsePartLog } from "../domain/book.ts";
+import { parseCallCards } from "../domain/call-notes.ts";
 import { type CardCheckId, MAX_CHECK_MS, parseAttempts } from "../domain/card-checks.ts";
 import type { CardId } from "../domain/cards.ts";
 import { type Day, dayAt, parseDay } from "../domain/day.ts";
@@ -14,7 +15,7 @@ import { parseSourceLog, parseSourceUrl } from "../domain/sources.ts";
 import { durationMs, parseWav, SAMPLE_RATE } from "../domain/wav.ts";
 import { ConfigError, readConfig } from "./config.ts";
 import type { LlmEnv } from "./llm.ts";
-import type { CardCheckOutcome, JobOutcome, MaterialsOutcome, Notebook, Outcome, RecordingOutcome, TestPushOutcome } from "./notebook.ts";
+import type { CallNotesOutcome, CardCheckOutcome, JobOutcome, MaterialsOutcome, Notebook, Outcome, RecordingOutcome, TestPushOutcome } from "./notebook.ts";
 import type { TranscriberEnv } from "./transcriber.ts";
 import { parseEndpoint, parseSubscription } from "./web-push.ts";
 
@@ -112,6 +113,14 @@ const ROUTES: readonly Route[] = [
       const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
       const minutes = readInteger(amount, "amount", 1, MAX_AMOUNT);
       return answer(await notebook.log(today, id, minutes, Date.now(), parseSourceLog(source, difficulty), parsePartLog(part)));
+    },
+  }),
+  route("/api/call-notes", {
+    POST: async ({ request, notebook, today }) => {
+      const { itemId, minutes, cards } = readRecord(await readBody(request), "the body");
+      const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
+      const amount = readInteger(minutes, "minutes", 1, MAX_AMOUNT);
+      return answerCallNotes(await notebook.addCallNotes(today, id, amount, parseCallCards(cards, "cards"), Date.now()));
     },
   }),
   route("/api/log/undo", {
@@ -361,6 +370,11 @@ async function readAudio(request: Request, max: number): Promise<Uint8Array> {
 
 function answer(outcome: Outcome): Response {
   return "view" in outcome ? Response.json(outcome.view) : refuse(outcome.refused);
+}
+
+/** 通話のまとめは、今日の値と、足したカードと飛ばしたカードの枚数を返す。 */
+function answerCallNotes(outcome: CallNotesOutcome): Response {
+  return "view" in outcome ? Response.json({ today: outcome.view, added: outcome.added, skipped: outcome.skipped }) : refuse(outcome.refused);
 }
 
 /** 録音は、文字にする仕事を並べたところで 202 で返す。 */
