@@ -11,7 +11,7 @@ The rules for contributors are in `AGENTS.md`. The visual rules are in [DESIGN.m
 - **Today**: the daily and weekly practice menu, today's minutes and the streak, and the suggested next practice with its reason. Logging from the practice sheet, a stopwatch, the material's URL and how hard it felt, past materials and material candidates. Parts of a book (chapters and their end tests): the next part to do, the test score on each log, and reviewing the parts with low scores after the first lap.
 - **Cards**: spaced-repetition cards where you read Japanese and say it in English. Reasons for missing a card, recorded session checks, and cards made from recording mistakes.
 - **Recording and correction**: measured, practice and picture-description recordings. Transcription, words per minute and silences, and a correction with a rewrite. Workers AI draws the pictures, and a picture comes back after two weeks so you can compare.
-- **History**: measured recordings over time (every topic in one chart, and tapping a topic grays out the others), mistakes by kind, phrases you missed, daily minutes and attached materials.
+- **History**: paste the Markdown summary of an English call (written by an AI call partner) to log one practice and turn the expressions you pick into cards; measured recordings over time (every topic in one chart, and tapping a topic grays out the others), mistakes by kind, phrases you missed, daily minutes and attached materials.
 - **Notifications**: at the times you set, a notification when today's goal is not met.
 - **Settings**: topics, picture scenes, proper nouns, the menu, notifications, material preferences, cards, the LLM, and deleting records.
 
@@ -324,6 +324,7 @@ Every route sits behind Access in production. Every answer is JSON.
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | `GET` | `/api/today` | | Today's view |
+| `POST` | `/api/call-notes` | `{"itemId": "talk", "minutes": 30, "cards": [{"ja": "決めにくい選択", "en": "tough call"}]}` | Logs today one time for a weekly item, or the minutes for a daily item, and adds the cards (skipping English already in the notebook): `{"today": ..., "added": 1, "skipped": 0}` |
 | `POST` | `/api/log` | `{"itemId": "shadowing", "amount": 10}`, or with `"source": {"url": "https://example.com/a", "memo": "..."}` and optionally `"difficulty": "fast"` | Today's view |
 | `POST` | `/api/log/undo` | `{"entryId": 12}` | Today's view |
 | `POST` | `/api/records/reset` | `{}` | Today's view, with every count back to 0 |
