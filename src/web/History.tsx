@@ -3,6 +3,7 @@ import type { AgainHistory } from "../domain/again-reasons.ts";
 import { categoryName, type MistakeTable } from "../domain/mistakes.ts";
 import type { HistoryView, MeasuredPoint, TopicHistory } from "../domain/recordings.ts";
 import type { SourceEntry, SourcesView } from "../domain/sources.ts";
+import { CallNotes } from "./CallNotes.tsx";
 import { FAILURE_TEXT, type Failure, failureOf, fetchHistory, fetchSources } from "./api.ts";
 import { type Dot, minuteBars, seriesDots } from "./charts.ts";
 import { shortUrl } from "./format.ts";
@@ -16,11 +17,12 @@ type Load =
 
 /**
  * 記録の画面。測るお題ごとの回ごとの数と、間違いの種類ごとの数と、カードで言えなかった言い回しと、直近 28 日の分数と、
- * 記録に付けた教材。
+ * 記録に付けた教材。いちばん上に、英会話の通話のまとめを貼る欄。
  */
 export function History() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [chosen, setChosen] = useState<string | null>(null);
+  const [logged, setLogged] = useState(0);
   const visible = useVisible();
 
   useEffect(() => {
@@ -29,13 +31,14 @@ export function History() {
       ([view, sources]) => setLoad({ kind: "ready", view, sources }),
       (error: unknown) => setLoad({ kind: "failed", failure: failureOf(error) }),
     );
-  }, [visible]);
+  }, [visible, logged]);
 
   const view = load.kind === "ready" ? load.view : null;
 
   return (
     <main class="screen" aria-busy={load.kind === "loading"}>
       <h1>記録</h1>
+      <CallNotes onLogged={() => setLogged((n) => n + 1)} />
       {view && (
         <>
           {view.topics.length > 0 ? (

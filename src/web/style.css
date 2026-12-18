@@ -2828,3 +2828,128 @@ html:has(.sheet[open]) {
 .recalled li[data-mentioned="false"] p[lang="en"] {
   color: var(--muted);
 }
+
+/* 記録の画面のいちばん上の、通話のまとめを貼る欄。初めはたたみ、押すと開く。 */
+.call-notes > summary {
+  min-height: 52px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.call-notes > summary::-webkit-details-marker {
+  display: none;
+}
+
+.call-notes > summary span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.call-notes > summary::after {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(45deg) translate(-2px, -2px);
+}
+
+.call-notes[open] > summary::after {
+  transform: rotate(-135deg) translate(-2px, -2px);
+}
+
+.call-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 4px 16px 16px;
+}
+
+.call-session {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.6;
+}
+
+.call-session span {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.call-phrases {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.call-phrases ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.call-phrase {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 0 10px;
+  border-top: 1px solid var(--rule);
+}
+
+.call-pick {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.call-pick input {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+
+.call-phrase[data-chosen="false"] .call-pick span {
+  color: var(--muted);
+}
+
+.call-note {
+  margin: 0 0 0 34px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.call-phrase .text {
+  width: calc(100% - 34px);
+  margin-left: 34px;
+}
+
+.call-result {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.call-result:empty {
+  display: none;
+}

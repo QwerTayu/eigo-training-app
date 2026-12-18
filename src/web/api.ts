@@ -1,5 +1,6 @@
 import type { CardReply } from "../domain/again-reasons.ts";
 import type { PartLog } from "../domain/book.ts";
+import type { CallCard } from "../domain/call-notes.ts";
 import type { CardAttempt, CardCheckId, CardCheckView } from "../domain/card-checks.ts";
 import type { CardId, CardSession } from "../domain/cards.ts";
 import type { Job, JobId, JobOf } from "../domain/jobs.ts";
@@ -96,6 +97,9 @@ export const logPractice = (itemId: string, amount: number, attached: SourceLog 
       : { source: attached.source, ...(attached.difficulty === null ? {} : { difficulty: attached.difficulty }) }),
     ...(part === null ? {} : { part }),
   });
+/** 通話のまとめを、今日の記録 1 件と、選んだ表現のカードにする。毎週の練習なら `minutes` は数えない。 */
+export const sendCallNotes = (itemId: string, minutes: number, cards: readonly CallCard[]) =>
+  write<{ today: TodayView; added: number; skipped: number }>("/api/call-notes", { itemId, minutes, cards });
 export const undoEntry = (entryId: number) => write<TodayView>("/api/log/undo", { entryId });
 /** 記録を全部消す。メニュー・設定・場面から作ったカードの文は残る。 */
 export const resetRecords = () => write<TodayView>("/api/records/reset", {});
