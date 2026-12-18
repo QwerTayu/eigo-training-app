@@ -120,6 +120,9 @@ export interface CallCard {
   readonly en: string;
 }
 
+/** 1 回で記録を付けられる練習の数。毎日の練習に分を、毎週の練習に 1 回を、両方付けられる。 */
+export const MAX_CALL_ITEMS = 2;
+
 /** 届いたカードの並びを確かめて型に直す。日本語の面は日本語を、英語の面は日本語を含まない文を求める。 */
 export function parseCallCards(value: unknown, path: string): CallCard[] {
   if (!Array.isArray(value) || value.length > MAX_CALL_CARDS) {

@@ -530,14 +530,15 @@ export class Notebook extends DurableObject<Env> {
   }
 
   /**
-   * 英会話の通話のまとめを、記録 1 件と、選んだ表現のカードにする。記録は今日の分で、数え方は練習のもの（毎週なら 1 回、毎日なら分）。
-   * カードの場面は CALL_SCENE で、帳面にもう同じ英文があるものは飛ばす。記録とカードは一緒に書き、どちらかだけにはしない。
+   * 英会話の通話のまとめを、練習ごとの記録と、選んだ表現のカードにする。記録は今日の分で、数え方は練習のもの（毎週なら 1 回、毎日なら分）。
+   * カードの場面は CALL_SCENE で、帳面にもう同じ英文があるものは飛ばす。記録とカードは一緒に書き、どれかだけにはしない。
    */
-  addCallNotes(today: Day, itemId: string, minutes: number, cards: readonly CallCard[], now: number): CallNotesOutcome {
-    const item = this.menu().find(({ id }) => id === itemId);
-    if (!item) return { refused: "unknownItem" };
+  addCallNotes(today: Day, itemIds: readonly string[], minutes: number, cards: readonly CallCard[], now: number): CallNotesOutcome {
+    const menu = this.menu();
+    const items = itemIds.map((itemId) => menu.find(({ id }) => id === itemId));
+    if (items.some((item) => item === undefined)) return { refused: "unknownItem" };
     return this.ctx.storage.transactionSync(() => {
-      this.log(today, itemId, item.target.kind === "times" ? 1 : minutes, now);
+      for (const item of items) if (item) this.log(today, item.id, item.target.kind === "times" ? 1 : minutes, now);
       const drafts = cards.map(({ ja, en }) => ({ scene: CALL_SCENE, ja, en, alt: null, grammar: null, phrase: null, origin: null }));
       const { added, skipped } = this.#addCards(drafts, { jobId: null, level: null }, now);
       return { view: this.today(today), added, skipped };

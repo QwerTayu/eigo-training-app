@@ -30,8 +30,13 @@ interface ItemBase {
 }
 
 /** アプリの中の練習の画面。その画面で練習した分を、結び付けた毎日の練習に記録する。 */
-export type Activity = "cards" | "recording";
-const ACTIVITIES: ReadonlySet<unknown> = new Set<Activity>(["cards", "recording"]);
+export type ScreenActivity = "cards" | "recording";
+/**
+ * 練習に結び付けるもの。アプリの中の練習の画面か、英会話の通話のまとめ（`call`）。
+ * `call` を結び付けた練習のシートには、まとめを貼る欄を出し、通話の分をその練習に記録する。
+ */
+export type Activity = ScreenActivity | "call";
+const ACTIVITIES: ReadonlySet<unknown> = new Set<Activity>(["cards", "recording", "call"]);
 
 /** 毎日の練習は分で、毎週の練習は回で数える。 */
 export interface DailyItem extends ItemBase {
@@ -110,6 +115,6 @@ function readSteps(value: unknown, path: string): string[] {
 }
 
 function readActivity(value: unknown, path: string): Activity {
-  if (!ACTIVITIES.has(value)) throw new InvalidInput(`Set ${path} to "cards" or "recording"`);
+  if (!ACTIVITIES.has(value)) throw new InvalidInput(`Set ${path} to "cards", "recording" or "call"`);
   return value as Activity;
 }

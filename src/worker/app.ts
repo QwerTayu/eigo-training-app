@@ -1,6 +1,6 @@
 import { parseCardReply } from "../domain/again-reasons.ts";
 import { parsePartLog } from "../domain/book.ts";
-import { parseCallCards } from "../domain/call-notes.ts";
+import { MAX_CALL_ITEMS, parseCallCards } from "../domain/call-notes.ts";
 import { type CardCheckId, MAX_CHECK_MS, parseAttempts } from "../domain/card-checks.ts";
 import type { CardId } from "../domain/cards.ts";
 import { type Day, dayAt, parseDay } from "../domain/day.ts";
@@ -117,10 +117,14 @@ const ROUTES: readonly Route[] = [
   }),
   route("/api/call-notes", {
     POST: async ({ request, notebook, today }) => {
-      const { itemId, minutes, cards } = readRecord(await readBody(request), "the body");
-      const id = readMatching(itemId, "itemId", ITEM_ID, "a menu item id");
+      const { itemIds, minutes, cards } = readRecord(await readBody(request), "the body");
+      if (!Array.isArray(itemIds) || itemIds.length === 0 || itemIds.length > MAX_CALL_ITEMS) {
+        throw new InvalidInput(`Write itemIds as a list of 1 to ${MAX_CALL_ITEMS} menu item ids`);
+      }
+      const ids = itemIds.map((id: unknown, i) => readMatching(id, `itemIds[${i}]`, ITEM_ID, "a menu item id"));
+      if (new Set(ids).size !== ids.length) throw new InvalidInput("Give each item in itemIds once");
       const amount = readInteger(minutes, "minutes", 1, MAX_AMOUNT);
-      return answerCallNotes(await notebook.addCallNotes(today, id, amount, parseCallCards(cards, "cards"), Date.now()));
+      return answerCallNotes(await notebook.addCallNotes(today, ids, amount, parseCallCards(cards, "cards"), Date.now()));
     },
   }),
   route("/api/log/undo", {

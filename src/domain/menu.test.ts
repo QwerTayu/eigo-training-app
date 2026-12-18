@@ -70,6 +70,7 @@ describe("parseMenu", () => {
     expect(itemFor(parseMenu(sample), "cards")?.id).toBe("ja-to-en");
     expect(itemFor(parseMenu(sample), "recording")?.id).toBe("record-review");
     expect(parseMenu([{ ...daily, activity: "cards" }])[0]).toMatchObject({ activity: "cards" });
+    expect(parseMenu([{ ...daily, activity: "call" }])[0]).toMatchObject({ activity: "call" });
     expect(itemFor(parseMenu([daily]), "cards")).toBeUndefined();
   });
 

@@ -119,7 +119,7 @@ describe("POST /api/call-notes", () => {
   });
 
   test("毎週の練習に 1 回を付け、選んだ表現をカードにする。同じ英文のカードは 2 枚目を作らない", async () => {
-    const body = { itemId: "talk", minutes: 30, cards: [{ ja: "決めにくい選択", en: "tough call" }, { ja: "お金を貯める", en: "save up money" }] };
+    const body = { itemIds: ["talk"], minutes: 30, cards: [{ ja: "決めにくい選択", en: "tough call" }, { ja: "お金を貯める", en: "save up money" }] };
     const response = await send("/api/call-notes", { method: "POST", body });
     expect(response.status).toBe(200);
     const first = (await response.json()) as { today: TodayView; added: number; skipped: number };
@@ -141,13 +141,27 @@ describe("POST /api/call-notes", () => {
   });
 
   test("毎日の練習に付けると、通話の分を今日の分に足す", async () => {
-    const response = await send("/api/call-notes", { method: "POST", body: { itemId: "shadowing", minutes: 30, cards: [] } });
+    const response = await send("/api/call-notes", { method: "POST", body: { itemIds: ["shadowing"], minutes: 30, cards: [] } });
     expect(((await response.json()) as { today: TodayView }).today).toMatchObject({ minutes: 30 });
   });
 
+  test("毎日の練習と毎週の練習を両方渡すと、分と 1 回を両方記録する", async () => {
+    const response = await send("/api/call-notes", { method: "POST", body: { itemIds: ["record-review", "talk"], minutes: 54, cards: [] } });
+    const { today: view } = (await response.json()) as { today: TodayView };
+    expect(view).toMatchObject({ minutes: 54, streak: 1 });
+    expect(view.weekly[0]).toMatchObject({ count: 1 });
+  });
+
+  test("同じ練習を 2 度、3 つ以上の練習、空の並びは断る", async () => {
+    for (const itemIds of [["talk", "talk"], ["talk", "shadowing", "ja-to-en"], []]) {
+      expect((await send("/api/call-notes", { method: "POST", body: { itemIds, minutes: 30, cards: [] } })).status).toBe(400);
+    }
+    expect((await view(await send("/api/today"))).weekly[0]).toMatchObject({ count: 0 });
+  });
+
   test("ない練習と、形の違うカードは断り、記録もカードも書かない", async () => {
-    expect((await send("/api/call-notes", { method: "POST", body: { itemId: "nothing", minutes: 30, cards: [] } })).status).toBe(400);
-    const reversed = { itemId: "talk", minutes: 30, cards: [{ ja: "tough call", en: "決めにくい選択" }] };
+    expect((await send("/api/call-notes", { method: "POST", body: { itemIds: ["talk", "nothing"], minutes: 30, cards: [] } })).status).toBe(400);
+    const reversed = { itemIds: ["talk"], minutes: 30, cards: [{ ja: "tough call", en: "決めにくい選択" }] };
     expect((await send("/api/call-notes", { method: "POST", body: reversed })).status).toBe(400);
     expect((await view(await send("/api/today"))).weekly[0]).toMatchObject({ count: 0 });
     expect(await cardsOf()).toEqual([]);
