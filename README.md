@@ -114,6 +114,8 @@ An `id` uses lower-case letters, digits and `-`. Keep the same `id` for the same
 
 A daily item can carry `"activity": "cards"` or `"activity": "recording"`. That screen then logs the minutes you spend on it to that item. The cards screen counts while it shows a card. The recording screen counts from your first recording until you leave the screen. When the next item to do is linked to the cards or the recording screen, the button at the bottom of the 今日 screen opens that screen. For any other item, it opens the item's sheet. Each screen links to one item at most. On the settings screen, choose the link under 画面と結び付ける練習.
 
+A daily item with `"activity": "call"` (通話のまとめ on the settings screen) becomes your English call practice. Its sheet shows a box to paste the call summary into, and logging from it records the call minutes on that item and one time on the weekly item you pick. Make the item optional to keep the daily goal as it is while the minutes still count toward today's minutes and your streak.
+
 ## Practice sheet
 
 Tapping a practice on the 今日 screen does not log it. It opens a sheet with the item's progress, its steps, and the buttons to log it.
@@ -324,7 +326,7 @@ Every route sits behind Access in production. Every answer is JSON.
 | Method | Path | Body | Answer |
 |---|---|---|---|
 | `GET` | `/api/today` | | Today's view |
-| `POST` | `/api/call-notes` | `{"itemId": "talk", "minutes": 30, "cards": [{"ja": "決めにくい選択", "en": "tough call"}]}` | Logs today one time for a weekly item, or the minutes for a daily item, and adds the cards (skipping English already in the notebook): `{"today": ..., "added": 1, "skipped": 0}` |
+| `POST` | `/api/call-notes` | `{"itemIds": ["call", "talk"], "minutes": 30, "cards": [{"ja": "決めにくい選択", "en": "tough call"}]}` | Logs today on each item (1 or 2): one time for a weekly item, the minutes for a daily item. Adds the cards, skipping English already in the notebook: `{"today": ..., "added": 1, "skipped": 0}` |
 | `POST` | `/api/log` | `{"itemId": "shadowing", "amount": 10}`, or with `"source": {"url": "https://example.com/a", "memo": "..."}` and optionally `"difficulty": "fast"` | Today's view |
 | `POST` | `/api/log/undo` | `{"entryId": 12}` | Today's view |
 | `POST` | `/api/records/reset` | `{}` | Today's view, with every count back to 0 |
